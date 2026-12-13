@@ -15,14 +15,20 @@ local function decision(kind, rarity, confirmed, opt)
     return "fight"
 end
 local function bestMove(list)
-    local score, target = 0, nil
+    local complete=true
     for _,v in ipairs(list) do
-        local effectivePower=v.power*(v.effectiveness or 1)
-        if v.pp>0 and v.power>0 and effectivePower>score then
-            score,target=effectivePower,v.button
+        if v.pp>0 and v.fallback>0 and not v.low then complete=false end
+    end
+    local best,score=nil,0
+    for _,v in ipairs(list) do
+        if v.pp>0 and v.fallback>0 then
+            local value=complete and (v.low+v.high)/2 or v.fallback
+            if value>score or (value==score and best and v.fallback>best.fallback) then
+                best,score=v,value
+            end
         end
     end
-    return target
+    return best and best.button
 end
 
 -- Aqua | Anímon • Real / WindUI
@@ -267,6 +273,15 @@ local function cellAt(index)
     end)
     return slots[index]
 end
+local function movePP(v)
+    local n=tonumber(v:GetAttribute("MovePP"))
+    if n then return n end
+    local pp=at(v,"PPLabel")
+    if pp and (pp:IsA("TextLabel") or pp:IsA("TextButton")) then
+        return tonumber(pp.Text:match("(%d+)%s*/"))
+    end
+    return nil
+end
 local recovery={home=nil,last=nil,pending=false,locked=false,swap=false,waitUntil=0}
 function recovery.watch()
     if not opt.autoHeal or not (trainers.on or opt.farm) then
@@ -304,8 +319,7 @@ function recovery.watch()
             local power=tonumber(v:GetAttribute("MovePower"))
             if not power then return end
             if power>0 then
-                local pp=at(v,"PPLabel")
-                local n=pp and tonumber(pp.Text:match("(%d+)%s*/")) or tonumber(v:GetAttribute("MovePP"))
+                local n=movePP(v)
                 if n~=0 then return end
                 attacks=attacks+1
             end
@@ -396,6 +410,7 @@ local function dialogue()
     end
     return true
 end
+local moveScorer
 local function battleStep()
     local b=battleUI()
     local function readKind()
@@ -515,21 +530,17 @@ local function battleStep()
         return
     end
     local list={}
+    local scoreMove=moveScorer(b)
     for i=1,4 do
         local v=at(moves,"Move"..i)
         if usable(v) then
-            local pp=at(v,"PPLabel")
-            local n=pp and (pp:IsA("TextLabel") or pp:IsA("TextButton")) and tonumber(pp.Text:match("(%d+)%s*/"))
-            local tag=at(v,"TipTag")
-            local effectiveness=1
-            -- This icon was verified on the live DivergencePunch Super Effective badge.
-            if visible(tag) and tag:IsA("ImageLabel") and tag.Image:match("%d+$")=="116575040655603" then effectiveness=2 end
-            table.insert(list,{button=v,pp=n or tonumber(v:GetAttribute("MovePP")) or 0,power=tonumber(v:GetAttribute("MovePower")) or 0,effectiveness=effectiveness})
+            local fallback,low,high=scoreMove(v)
+            table.insert(list,{button=v,pp=movePP(v) or 0,fallback=fallback,low=low,high=high})
         end
     end
     if #list>0 then
         local move=bestMove(list)
-        if not move then say("No attack moves with PP"); return end
+        if not move then say("No usable attack • check PP or immunity"); return end
         say("Using "..tostring(move:GetAttribute("MoveId")))
         click(move,safe)
     else
@@ -1175,17 +1186,9 @@ local function estimatedStat(model,lv,index)
     if stats then return math.floor((2*stats[index]+15)*lv/100)+5 end
     return nil
 end
-local function updateDamageLabels()
-    for label in pairs(damageLabels) do
-        if label.Parent then label.Visible=false else damageLabels[label]=nil end
-    end
-    if not opt.showDamage or not inBattle() then return end
-    local b=battleUI()
-    local panel=at(b,"MovePanel")
-    if not panel then return end
+moveScorer=function(b)
     local levelLabel=at(b,"PlayerPanel","LevelLabel")
     local level=levelLabel and tonumber(levelLabel.Text:match("%d+"))
-    if not visible(panel) then return end
     local playerPanel=at(b,"PlayerPanel")
     local enemyPanel=at(b,"EnemyPanel")
     local enemyLevel=at(enemyPanel,"LevelLabel")
@@ -1196,6 +1199,44 @@ local function updateDamageLabels()
             if model:GetAttribute("ScoutSpecies")~=nil then foe=model else actor=model end
         end
     end
+    local horde=tostring(player:GetAttribute("BattleKind")):lower()=="horde"
+    return function(move)
+        local power=tonumber(move:GetAttribute("MovePower")) or 0
+        local tag=at(move,"TipTag")
+        local effect=1
+        if visible(tag) and tag:IsA("ImageLabel") then
+            if tag.ImageRectOffset.Y==0 then effect=2
+            elseif tag.ImageRectOffset.Y==140 then effect=.5
+            elseif tag.ImageRectOffset.Y==280 then effect=0 end
+        end
+        local special=specialMoves[tostring(move:GetAttribute("MoveId"))]==true
+        local attack=playerPanel and drawerStat(playerPanel,special and 3 or 1) or nil
+        local defense=enemyPanel and drawerStat(enemyPanel,special and 4 or 2) or nil
+
+        local estimated=not attack or not defense
+        attack=attack or estimatedStat(actor,level,special and 3 or 1)
+        defense=defense or estimatedStat(foe,enemyLv,special and 4 or 2)
+        local stab=matchesType(playerPanel,move:GetAttribute("MoveType")) and 1.5 or 1
+        local fallback=power*effect*stab
+        if power<=0 or horde or not level or not attack or attack<=0 or not defense or defense<=0 then
+            return fallback,nil,nil,estimated
+        end
+        local base=math.floor(((2*level/5+2)*power*math.max(1,attack)/math.max(1,defense))/50)+2
+        local low=effect==0 and 0 or math.max(1,math.floor(base*effect*stab*.85))
+        local high=effect==0 and 0 or math.max(low,math.floor(base*effect*stab))
+        return fallback,low,high,estimated
+    end
+end
+local function updateDamageLabels()
+    for label in pairs(damageLabels) do
+        if label.Parent then label.Visible=false else damageLabels[label]=nil end
+    end
+    if not opt.showDamage or not inBattle() then return end
+    local b=battleUI()
+    local panel=at(b,"MovePanel")
+    if not panel then return end
+    if not visible(panel) then return end
+    local scoreMove=moveScorer(b)
     for i=1,4 do
         local move=at(panel,"Move"..i)
         if move and move:IsA("GuiButton") then
@@ -1216,29 +1257,13 @@ local function updateDamageLabels()
             end
             damageLabels[label]=true
             local power=tonumber(move:GetAttribute("MovePower")) or 0
-            local tag=at(move,"TipTag")
-            local effect=1
-            if visible(tag) and tag:IsA("ImageLabel") then
-                if tag.ImageRectOffset.Y==0 then effect=2
-                elseif tag.ImageRectOffset.Y==140 then effect=.5
-                elseif tag.ImageRectOffset.Y==280 then effect=0 end
-            end
-            local special=specialMoves[tostring(move:GetAttribute("MoveId"))]==true
-            local attack=playerPanel and drawerStat(playerPanel,special and 3 or 1) or nil
-            local defense=enemyPanel and drawerStat(enemyPanel,special and 4 or 2) or nil
             if power<=0 then label.Text=""; continue end
-            local estimated=not attack or not defense
-            attack=attack or estimatedStat(actor,level,special and 3 or 1)
-            defense=defense or estimatedStat(foe,enemyLv,special and 4 or 2)
-            if not level or not attack or attack<=0 or not defense or defense<=0 or player:GetAttribute("BattleKind")=="horde" then
+            local _,low,high,estimated=scoreMove(move)
+            if not low then
                 label.Text=player:GetAttribute("BattleKind")=="horde" and "Horde" or "Missing stats"
-                label.Visible=visible(panel)
+                label.Visible=true
                 continue
             end
-            local stab=matchesType(playerPanel,move:GetAttribute("MoveType")) and 1.5 or 1
-            local base=math.floor(((2*level/5+2)*power*math.max(1,attack)/math.max(1,defense))/50)+2
-            local low=effect==0 and 0 or math.max(1,math.floor(base*effect*stab*.85))
-            local high=effect==0 and 0 or math.max(low,math.floor(base*effect*stab))
             label.Visible=opt.showDamage and visible(panel) and power>0
             label.Text=low==high and ("≈"..low.." HP") or ("≈"..low.."–"..high.." HP")
             if estimated then label.Text=label.Text.."*" end
@@ -1382,7 +1407,7 @@ switches.npc.ui=npcPage:Toggle({Title="Auto NPC",Desc="Visit selected trainers a
 end})
 toggle(npcPage,"Repeat NPC","repeatNPC","Repeat the route when rematches are available.")
 slider(npcPage,"Round Delay (seconds)","npcDelay",1,600)
-toggle(chat,"Auto Battle","battle","Choose moves automatically in battle.")
+toggle(chat,"Auto Battle","battle","Prefer the highest estimated damage. Skip immune targets and empty moves.")
 toggle(chat,"Show Damage Estimates","showDamage","Includes buffs, STAB and type matchups. * marks estimated stats. Excludes critical hits.")
 local function areas()
     updateMap()
