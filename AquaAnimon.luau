@@ -1438,10 +1438,10 @@ function karoo.tick()
             track.x,track.time=x,now
         end
         if track and track==karoo.tracks[i] and track.speed and not track.jumped and x>center
-            and (x-center)/track.speed<=.232 and now-karoo.jumpAt>.39
+            and (x-center)/track.speed<=.285 and now-karoo.jumpAt>.39
             and y>=karoo.ground-6 and not UIS:IsKeyDown(Enum.KeyCode.Space) then
             virtual:SendKey(true,Enum.KeyCode.Space,false)
-            task.delay(.04,function() virtual:SendKey(false,Enum.KeyCode.Space,false) end)
+            task.delay(.20,function() virtual:SendKey(false,Enum.KeyCode.Space,false) end)
             karoo.jumpAt,track.jumped=now,true
         end
     end
