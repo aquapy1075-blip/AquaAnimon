@@ -1401,12 +1401,45 @@ toggle(perf,"Tắt hình 3D khi chạy nền","hide3d","Tự bật lại khi qua
 button(perf,"Tự lưu mỗi 5 giây","Bấm để lưu ngay theo tài khoản.",function() notify(pcall(saveConfig) and "Đã lưu" or "Không lưu được") end)
 button(perf,"Gỡ Aqua • End","Dừng tất cả và khôi phục cài đặt đã thay đổi.",unload)
 if win.SelectTab then win:SelectTab(1) end
+local drawerAttempts={}
+local function openStats()
+    if not inBattle() then table.clear(drawerAttempts); return false end
+    if not opt.showDamage or not ready() or not supported or not virtual then return false end
+    local b=battleUI()
+    if not visible(b) or visible(at(pg,"Battle","SwapBattle","Main","Overview")) or visible(mainUI("AniCellSelect_Ui")) then return false end
+    for _,side in ipairs({"EnemyPanel","PlayerPanel"}) do
+        local panel=at(b,side)
+        local hit=at(panel,"DrawerHit")
+        if usable(hit) then
+            if panel:GetAttribute("DrawerOpen") then
+                drawerAttempts[side]=nil
+            else
+                local now=os.clock()
+                local state=drawerAttempts[side]
+                if not state or state.hit~=hit then
+                    state={hit=hit,tries=0,nextTry=now+.35}
+                    drawerAttempts[side]=state
+                end
+                if state.tries<3 then
+                    if now<state.nextTry or now<busyUntil then return true end
+                    state.tries+=1
+                    state.nextTry=now+1.1
+                    if click(hit,function()
+                        return ready() and inBattle() and usable(hit) and not panel:GetAttribute("DrawerOpen")
+                    end) then return true end
+                end
+            end
+        end
+    end
+    return false
+end
 local function update()
     if not active then return end
     local root,h=rig()
     performance(false)
     showPlayers(root)
     if not inBattle() and (target or lastBattle) then resetBattle() end
+    if not paused and openStats() then return end
     if not (opt.farm or opt.battle or opt.quest or opt.catch or opt.talk or opt.swap or opt.ending or opt.collect or #picks()>0) and not paused then
         halt()
         say("Sẵn sàng")
