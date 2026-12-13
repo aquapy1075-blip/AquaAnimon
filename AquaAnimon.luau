@@ -778,6 +778,157 @@ local function matchesType(panel,moveType)
     end
     return false
 end
+local baseStats={
+    ["Rubber Boy"]={65,40,35,45},
+    ["Ramen Boy"]={40,45,65,50},
+    ["Soul Boy"]={65,50,35,45},
+    ["Space Detective"]={80,70,35,58},
+    ["Blood Manipulator"]={40,50,60,45},
+    ["Blood Brother"]={55,80,95,80},
+    ["Shadow Sorcerer"]={50,42,50,42},
+    ["Shikigami Sorcerer"]={82,60,82,58},
+    ["Saiyan Kid"]={85,50,40,50},
+    ["Saiyan"]={102,60,51,61},
+    ["Dark Saiyan"]={135,80,70,80},
+    ["Saiyan Luz"]={135,80,70,80},
+    ["Saiyan Azul"]={135,80,70,80},
+    ["Saiyan Rojo"]={135,80,70,80},
+    ["Saiyan Primal"]={136,82,73,82},
+    ["Cursed Hammer"]={40,35,85,50},
+    ["Puppet Manipulator"]={40,60,50,55},
+    ["Restricted Robot"]={56,82,72,75},
+    ["Teen Vessel"]={62,43,30,40},
+    ["Lucky Coward"]={50,35,40,35},
+    ["Soul Manipulator"]={45,40,70,50},
+    ["Ramen Teen"]={66,66,102,70},
+    ["Soul Transfigurator"]={70,60,98,74},
+    ["Soul Reaper"]={100,72,54,66},
+    ["Mastered Puppet"]={72,100,95,93},
+    ["Panda"]={90,75,40,60},
+    ["Adminmon"]={150,150,150,150},
+    ["Lightning Warrior"]={68,40,58,42},
+    ["Brother"]={65,50,35,40},
+    ["Jacked Brother"]={95,70,45,55},
+    ["6 Eyed Prodigy"]={50,48,72,55},
+    ["The Honored One"]={62,62,100,72},
+    ["The Strongest"]={80,85,135,100},
+    ["Star Sorcerer"]={40,48,80,55},
+    ["Nova Sorcerer"]={50,65,110,83},
+    ["Lucky Normie"]={54,50,54,50},
+    ["Divine General"]={110,90,85,80},
+    ["True Vessel"]={88,58,42,55},
+    ["Traumatized Vessel"]={115,74,55,70},
+    ["True Brother"]={125,90,55,70},
+    ["Soul Mugetsu"]={120,80,66,76},
+    ["Fire Spirit"]={55,65,110,78},
+    ["Weak Student"]={50,44,70,55},
+    ["Cursed Student"]={68,61,98,73},
+    ["Rubber Boy (Cog 2)"]={97,60,51,66},
+    ["Rubber King"]={120,70,60,74},
+    ["Cursed King"]={80,55,75,55},
+    ["Star Student"]={60,81,121,101},
+    ["Ratio Teacher"]={45,48,62,50},
+    ["Overtime Teacher"]={68,64,90,66},
+    ["Lawyer"]={55,52,50,52},
+    ["Blood Commander"]={115,90,60,75},
+    ["Ant King"]={125,80,85,80},
+    ["Lightning Beast"]={96,56,77,61},
+    ["Ramen Sage"]={72,76,120,84},
+    ["Sorcerer Killer"]={120,70,35,52},
+    ["Spirit Manipulator"]={40,52,75,60},
+    ["Possessed Manipulator"]={50,75,110,90},
+    ["Immortal Being"]={60,100,105,110},
+    ["Restricted Sorcerer"]={75,65,15,50},
+    ["Heavenly Sorcerer"]={115,90,20,70},
+    ["King of Curses"]={124,81,115,77},
+    ["Light Lawyer"]={83,73,73,79},
+    ["Jane Juliet"]={60,60,75,60},
+    ["Corrupted Tyrant"]={90,95,125,100},
+    ["Gambler"]={75,55,40,50},
+    ["Lucky Gambler"]={100,75,60,65},
+    ["Restless Gambler"]={118,84,70,75},
+    ["War Chief"]={117,95,78,89},
+    ["Beast Titan"]={145,115,95,105},
+    ["Lord Bills"]={123,96,133,96},
+    ["Pirate Hunter"]={100,65,35,60},
+    ["Navigator"]={40,50,75,55},
+    ["Dead Musician"]={65,95,60,90},
+    ["Hawk Eyes"]={120,70,45,65},
+    ["Flame Emperor"]={60,65,100,70},
+    ["Longnose"]={55,50,60,45},
+    ["Master Navigator"]={45,60,100,65},
+    ["Sogeking"]={65,60,90,60},
+    ["Larp God"]={75,75,115,75},
+    ["Kid Esper"]={58,70,111,81},
+    ["Enraged Esper"]={91,87,137,96},
+    ["The Digger"]={75,55,40,45},
+    ["Starbound Digger"]={115,85,60,75},
+    ["Tengen Toppa"]={137,103,84,94},
+    ["Goliath"]={100,85,35,65},
+    ["Goliath Monarch"]={130,115,45,85},
+    ["King of Dragons"]={100,65,75,65},
+    ["Monarch of Destruction"]={135,90,80,85},
+    ["China's Strongest"]={120,85,60,75},
+    ["Beast King"]={100,75,85,70},
+    ["Adaptability Genius"]={70,60,75,63},
+    ["The Egoist"]={88,70,92,73},
+    ["The King"]={70,45,40,40},
+    ["King of the Field"]={100,65,55,60},
+    ["Lazy Genius"]={70,55,80,60},
+    ["Soccer Devil"]={80,50,70,50},
+    ["Zombie Player"]={70,70,55,60},
+    ["Sandal-Hat"]={55,50,65,55},
+    ["Mr. Hat-Clogs"]={90,70,105,75},
+    ["Last Great Mage"]={45,65,115,90},
+    ["Big Green"]={90,95,80,80},
+    ["Cutty Flam"]={85,80,80,65},
+    ["General Flam"]={110,100,110,70},
+    ["Sea Knight"]={95,90,50,80},
+    ["Fire Fist"]={110,65,85,65},
+    ["Red-Haired"]={135,90,80,90},
+    ["Dead Rockstar"]={85,105,80,105},
+    ["Mountain Tyrant"]={95,110,65,70},
+    ["Nightbeard"]={115,85,100,80},
+    ["Ice Admiral"]={95,105,115,100},
+    ["Magma Admiral"]={130,100,100,90},
+    ["Light Admiral"]={110,80,110,80},
+    ["Lord of the Sea"]={135,100,85,95},
+    ["Death God"]={70,85,145,110},
+    ["The Black Swordsman"]={147,103,54,93},
+    ["Demon Hunter"]={120,85,45,75},
+    ["Fullmetal Alchemist"]={115,135,65,120},
+    ["Cuatro Espada"]={105,85,125,85},
+    ["Hero of the Marines"]={145,110,50,95},
+    ["Young Lord of the Sea"]={110,80,70,75},
+    ["Clown Pirate"]={90,55,65,55},
+    ["Clown Prisoner"]={110,70,75,75},
+    ["Devil Swordsman"]={105,65,30,80},
+    ["Turtle Disciple"]={85,65,85,65},
+    ["Saiyan Prince"]={110,75,95,70},
+    ["Frost Overlord"]={95,90,110,80},
+    ["Young Emperor"]={45,50,75,55},
+    ["Galactic Emperor"]={60,65,95,70},
+    ["Full Power Emperor"]={75,80,110,80},
+    ["Golden Emperor"]={95,90,130,90},
+    ["Angel Attendant"]={80,95,115,95},
+    ["Bio Android"]={70,60,60,55},
+    ["Perfect Brood"]={85,75,85,70},
+    ["Perfect Being"]={105,90,105,85},
+    ["Future Warrior"]={75,55,50,55},
+    ["Hope of the Future"]={115,75,70,75},
+    ["The White Hawk"]={45,75,120,85},
+    ["Wings of Darkness"]={54,93,147,103},
+    ["Demon Pirate Hunter"]={115,75,40,70},
+    ["King of Hell"]={135,85,45,80},
+    ["Shark Devil"]={120,75,70,70},
+    ["Wishing Dragon"]={75,80,95,80},
+}
+local function estimatedStat(model,lv,index)
+    if not model or not lv then return nil end
+    local stats=baseStats[(model.Name:gsub("%s*%(Shiny%)$",""))]
+    if stats then return math.floor((2*stats[index]+15)*lv/100)+5 end
+    return nil
+end
 local function updateDamageLabels()
     for label in pairs(damageLabels) do
         if label.Parent then label.Visible=false else damageLabels[label]=nil end
@@ -788,8 +939,17 @@ local function updateDamageLabels()
     if not panel then return end
     local levelLabel=at(b,"PlayerPanel","LevelLabel")
     local level=levelLabel and tonumber(levelLabel.Text:match("%d+"))
+    if not visible(panel) then return end
     local playerPanel=at(b,"PlayerPanel")
     local enemyPanel=at(b,"EnemyPanel")
+    local enemyLevel=at(enemyPanel,"LevelLabel")
+    local enemyLv=enemyLevel and tonumber(enemyLevel.Text:match("%d+"))
+    local foe,actor
+    for _,model in ipairs(world:GetChildren()) do
+        if model:IsA("Model") and model:GetAttribute("BattleOwner")==player.UserId and at(model,"Visual") then
+            if model:GetAttribute("ScoutSpecies")~=nil then foe=model else actor=model end
+        end
+    end
     for i=1,4 do
         local move=at(panel,"Move"..i)
         if move and move:IsA("GuiButton") then
@@ -821,8 +981,11 @@ local function updateDamageLabels()
             local attack=playerPanel and drawerStat(playerPanel,special and 3 or 1) or nil
             local defense=enemyPanel and drawerStat(enemyPanel,special and 4 or 2) or nil
             if power<=0 then label.Text=""; continue end
+            local estimated=not attack or not defense
+            attack=attack or estimatedStat(actor,level,special and 3 or 1)
+            defense=defense or estimatedStat(foe,enemyLv,special and 4 or 2)
             if not level or not attack or attack<=0 or not defense or defense<=0 or player:GetAttribute("BattleKind")=="horde" then
-                label.Text="DMG ?"
+                label.Text=player:GetAttribute("BattleKind")=="horde" and "Horde" or "Thiếu stat"
                 label.Visible=visible(panel)
                 continue
             end
@@ -832,6 +995,7 @@ local function updateDamageLabels()
             local high=effect==0 and 0 or math.max(low,math.floor(base*effect*stab))
             label.Visible=opt.showDamage and visible(panel) and power>0
             label.Text=low==high and ("≈"..low.." HP") or ("≈"..low.."–"..high.." HP")
+            if estimated then label.Text=label.Text.."*" end
         end
     end
 end
@@ -913,7 +1077,7 @@ end
 local info=button(farm,"Sẵn sàng","Bấm để tạm dừng hoặc tiếp tục. RightShift chỉ ẩn hoặc hiện menu.",pause)
 toggle(farm,"Auto Farm","farm","Chỉ tìm bụi cỏ. Dừng di chuyển khi vào trận.")
 toggle(farm,"Auto Battle","battle","Tự chọn chiêu qua VirtualInput trong Roblox.")
-toggle(farm,"Hiện damage ước tính","showDamage","Đọc chỉ số từ bảng dưới HP, tính STAB và khắc hệ. Dùng chỉ số sau buff. DMG ? khi thiếu dữ liệu hoặc gặp nhóm. Chưa tính chí mạng.")
+toggle(farm,"Hiện damage ước tính","showDamage","Đọc chỉ số từ bảng dưới HP, tính STAB và khắc hệ. Dùng chỉ số sau buff. * dùng chỉ số ước tính theo loài và cấp. Chưa tính chí mạng.")
 local function areas()
     updateMap()
     local seen,options={},{"Gần nhất","Giữ khu"}
