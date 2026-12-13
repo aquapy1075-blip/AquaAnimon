@@ -76,7 +76,7 @@ local function trustedFocus()
 end
 local travelling=false
 local trainers={on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
-local opt={learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
+local opt={skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
@@ -1848,6 +1848,7 @@ slider(npcPage,"Round Delay (seconds)","npcDelay",1,600)
 toggle(chat,"Auto Battle","battle","Prefer the highest estimated damage. Skip immune targets and empty moves.")
 choice(chat,"Move Learning","learnMode",{"Manual","Smart","Skip"})
 chat:Paragraph({Title="Level-up moves",Desc="Smart upgrades similar attacks and skips uncertain choices. Skip keeps your four moves. Manual leaves the decision to you."})
+toggle(chat,"Run from Hordes","skipHorde","Auto Farm or Auto Battle will flee every horde, including shinies and catch targets.")
 toggle(chat,"Show Damage Estimates","showDamage","Includes buffs, STAB and type matchups. * marks estimated stats. Excludes critical hits.")
 local function areas()
     updateMap()
@@ -3009,6 +3010,37 @@ function side.confirm(box)
     end
     return false
 end
+function trainers.skipHorde()
+    if paused or not opt.skipHorde or not (opt.farm or opt.battle) or not inBattle()
+        or player:GetAttribute("InRaid") or tostring(player:GetAttribute("BattleKind")):lower()~="horde" then return false end
+    halt()
+    if player:GetAttribute("BattleNoRun") then say("Horde • escape disabled by game"); return true end
+    local b=battleUI()
+    local box=at(mainUI("ConfirmBox_Ui"),"Box")
+    local bubble=at(pg,"World","DialogueBubble","Bubble")
+    local run=at(b,"Buttons","Run")
+    say("Horde • running away")
+    if visible(box) then
+        local q=at(box,"QuestionPanel","Question")
+        if visible(q) and q.Text:upper():match("^%s*RUN AWAY%?%s*$") then
+            click(at(box,"YesButton"))
+        else say("Manual confirmation required") end
+    elseif visible(bubble) then
+        local line=at(bubble,"TextBox","TextClip","DialogueText")
+        if (run and run:GetAttribute("_asking")) or (line and line.Text:lower():find("are you sure you want to run",1,true)) then
+            trainers.continueText(bubble)
+        end
+    elseif visible(at(pg,"Battle","SwapBattle","Main","Overview")) then
+        autoSwap()
+    elseif usable(at(b,"MovePanel","BackBtn")) then
+        click(at(b,"MovePanel","BackBtn"))
+    elseif usable(run) and not run:GetAttribute("_asking") then
+        click(run)
+    elseif not visible(b) then
+        advance(at(pg,"BattleNotify"))
+    end
+    return true
+end
 local function update()
     switches.sync()
     drops.scan(rig())
@@ -3021,6 +3053,7 @@ local function update()
     showPlayers(root)
     if not inBattle() or not opt.weaken then soften.state=nil end
     if not inBattle() and (target or lastBattle) then resetBattle() end
+    if trainers.skipHorde() then return end
     if not paused then recovery.watch() end
     if opt.sideQuest and inBattle() then
         if side.focus and side.focus.Parent and side.groups[opt.sideId] then
