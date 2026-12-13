@@ -75,7 +75,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 local opt={skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
@@ -1848,7 +1848,11 @@ slider(npcPage,"Round Delay (seconds)","npcDelay",1,600)
 toggle(chat,"Auto Battle","battle","Prefer the highest estimated damage. Skip immune targets and empty moves.")
 choice(chat,"Move Learning","learnMode",{"Manual","Smart","Skip"})
 chat:Paragraph({Title="Level-up moves",Desc="Smart upgrades similar attacks and skips uncertain choices. Skip keeps your four moves. Manual leaves the decision to you."})
-toggle(chat,"Run from Hordes","skipHorde","Auto Farm or Auto Battle will flee every horde, including shinies and catch targets.")
+toggle(chat,"Run from Hordes","skipHorde","Flee normal hordes. Hold for shinies, Target Species or unverified groups.")
+chat:Input({Title="Discord Webhook • Horde Alerts",Desc="Optional. Session only. Clear to disable. Sends map and target names once per protected horde.",Value="",Placeholder="https://discord.com/api/webhooks/...",Callback=function(value)
+    local url=tostring(value or ""):match("^%s*(.-)%s*$")
+    trainers.webhook=url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$")
+end})
 toggle(chat,"Show Damage Estimates","showDamage","Includes buffs, STAB and type matchups. * marks estimated stats. Excludes critical hits.")
 local function areas()
     updateMap()
@@ -3010,10 +3014,75 @@ function side.confirm(box)
     end
     return false
 end
+function trainers.hordeCheck(fx)
+    if not fx.active() then return "wait" end
+    local count,unknown=0,false
+    local names={}
+    for slot=1,12 do
+        local mon,model=fx.member(slot)
+        if not mon then break end
+        count=count+1
+        local name=mon.name or (model and model.Name)
+        if type(name)~="string" or name=="" then unknown=true; name="Unknown" end
+        local base=name:gsub("%s*%(Shiny%)$","")
+        local wanted=table.find(picks(),base) or (model and selected(model))
+        local shiny=mon.shiny==true or mon.isShiny==true or name:lower():find("shiny",1,true)
+        if model then
+            shiny=shiny or model:GetAttribute("Shiny")==true or model:GetAttribute("IsShiny")==true
+        end
+        if shiny or wanted then
+            table.insert(names,(shiny and "Shiny " or "Target ")..base)
+        elseif mon.shiny~=false and mon.isShiny~=false then
+            local rarity=model and identify(model,nil) or "unknown"
+            if rarity=="shiny" then table.insert(names,"Shiny "..base)
+            elseif rarity~="normal" then unknown=true end
+        end
+    end
+    if #names>0 then return "hold",table.concat(names,", ") end
+    if count<2 or unknown then return "wait" end
+    return "run",tostring(count)
+end
+function trainers.hordeAlert(msg)
+    if not trainers.alerted then
+        trainers.alerted=true
+        notify("Horde paused • "..msg)
+    end
+    local url=trainers.webhook
+    if trainers.sent or not url then return end
+    trainers.sent=true
+    local body=http:JSONEncode({content="Anímon • Horde paused in "..tostring(player:GetAttribute("CurrentMap")).." • "..msg,allowed_mentions={parse={}}})
+    task.spawn(function()
+        local ok,r=pcall(request,{Url=url,Method="POST",Headers={["Content-Type"]="application/json"},Body=body})
+        if active and not (ok and r and tonumber(r.StatusCode) and r.StatusCode>=200 and r.StatusCode<300) then
+            notify("Discord alert failed. Check the webhook URL.")
+        end
+    end)
+end
 function trainers.skipHorde()
-    if paused or not opt.skipHorde or not (opt.farm or opt.battle) or not inBattle()
-        or player:GetAttribute("InRaid") or tostring(player:GetAttribute("BattleKind")):lower()~="horde" then return false end
+    if not inBattle() or player:GetAttribute("InRaid") or tostring(player:GetAttribute("BattleKind")):lower()~="horde" then
+        trainers.alerted,trainers.sent,trainers.held,trainers.stable,trainers.seenCount=false,false,nil,0,""
+        return false
+    end
+    if paused or not (opt.farm or opt.battle) then return false end
     halt()
+    local ok,result,msg=pcall(function()
+        local fx=require(at(game:GetService("ReplicatedStorage"),"Modules","BattleGuiModules","HordeFx"))
+        return trainers.hordeCheck(fx)
+    end)
+    if ok and result=="hold" then trainers.held=msg end
+    if trainers.held then
+        say("Horde paused • "..trainers.held)
+        trainers.hordeAlert(trainers.held)
+        return true
+    end
+    if not ok or result~="run" then
+        trainers.seenCount=""
+        say("Horde • waiting for verified members")
+        return true
+    end
+    if not opt.skipHorde then return false end
+    if trainers.seenCount~=msg then trainers.seenCount=msg; trainers.stable=os.clock() end
+    if os.clock()-trainers.stable<1 then return true end
     if player:GetAttribute("BattleNoRun") then say("Horde • escape disabled by game"); return true end
     local b=battleUI()
     local box=at(mainUI("ConfirmBox_Ui"),"Box")
@@ -3142,7 +3211,7 @@ end)
 local running=false
 local damageUpdatedAt=0
 connect(Run.Heartbeat,function()
-    if active and os.clock()-damageUpdatedAt>=.4 then
+    if active and player:GetAttribute("BattleKind")~="horde" and os.clock()-damageUpdatedAt>=.4 then
         damageUpdatedAt=os.clock()
         local ok,err=pcall(updateDamageLabels)
         if not ok and not env.AquaDamageWarning then env.AquaDamageWarning=true; warn(tostring(err)) end
