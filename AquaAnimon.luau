@@ -70,7 +70,7 @@ local function trustedFocus()
 end
 local travelling=false
 local trainers={on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
-local opt={healZone="Route 1",healLocations={},antiAFK=true, autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Gần nhất", range=250,
+local opt={healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Gần nhất", range=250,
     showDamage=true, catchOnce=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catch=false, slot=1, quest=false, talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
@@ -617,6 +617,14 @@ function trainers.stop()
     trainers.on=false
     trainers.target=nil
 end
+function trainers.label(v)
+    return v.Parent.Name.." / "..v.Name
+end
+function trainers.valid(v)
+    if not v:IsA("Model") or not (v:GetAttribute("TrainerParty") or v:GetAttribute("TrainerSpeciesId")) or not v:FindFirstChild("HumanoidRootPart") then return false end
+    local d=v:FindFirstChildWhichIsA("ClickDetector",true)
+    return d and d.MaxActivationDistance>0
+end
 function trainers.step(root,h)
     halt()
     local now=os.clock()
@@ -631,9 +639,10 @@ function trainers.step(root,h)
     if not group then say("Chờ Trainer trong map"); trainers.nextAt=now+3; return end
     local npc=trainers.target
     if npc then
-        local detector=npc:FindFirstChild("NPCClick",true)
-        if npc:IsDescendantOf(group) and detector and detector:IsA("ClickDetector") and detector.Parent:IsA("BasePart") then
-            local dist=(root.Position-detector.Parent.Position).Magnitude
+        local detector=npc:FindFirstChildWhichIsA("ClickDetector",true)
+        if npc:IsDescendantOf(group) and detector and npc:FindFirstChild("HumanoidRootPart") then
+            local hit=detector.Parent:IsA("BasePart") and detector.Parent or npc.HumanoidRootPart
+            local dist=(root.Position-hit.Position).Magnitude
             if dist<=detector.MaxActivationDistance and trainers.clicks<2 then
                 trainers.clicks=trainers.clicks+1
                 trainers.nextAt=now+5
@@ -646,15 +655,21 @@ function trainers.step(root,h)
     end
     local best,distance
     for _,v in ipairs(group:GetDescendants()) do
-        if v:IsA("Model") and v:GetAttribute("TrainerParty") and not trainers.seen[v:GetFullName()] then
+        if trainers.valid(v) and table.find(opt.npcChoices[map.Name] or {},trainers.label(v)) and not trainers.seen[v:GetFullName()] then
             local part=v:FindFirstChild("HumanoidRootPart")
-            if part and v:FindFirstChild("NPCClick",true) then
+            local detector=v:FindFirstChildWhichIsA("ClickDetector",true)
+            if part and detector and detector.MaxActivationDistance>0 then
                 local d=(part.Position-root.Position).Magnitude
                 if not distance or d<distance then best,distance=v,d end
             end
         end
     end
     if not best then
+        if not next(trainers.seen) then
+            say("Chưa có Trainer tương tác • quét lại sau 5s")
+            trainers.nextAt=now+5
+            return
+        end
         if opt.repeatNPC then
             trainers.seen={}
             trainers.nextAt=now+opt.npcDelay
@@ -1244,10 +1259,49 @@ local info=button(farm,"Sẵn sàng","Bấm để tạm dừng hoặc tiếp t�
 toggle(farm,"Auto Farm","farm","Tìm vùng gặp quái, gồm cả rêu Sewer. Dừng di chuyển khi vào trận.")
 toggle(farm,"Auto Heal • NPC và farm cỏ","autoHeal","Về AniCenter sau trận khi slot đã chọn gục hoặc hết PP chiêu tấn công. Tắt rồi bật để thử lại nếu bị dừng.")
 slider(farm,"Slot Party cần hồi","healSlot",1,5)
+do
+    local picker,zone,refreshing,checkAt,last
+    local function refresh(force)
+        if not force and checkAt and os.clock()<checkAt then return end
+        checkAt=os.clock()+4
+        local m=currentMap()
+        if not m then return end
+        local g=at(m,"NPCs","Trainers")
+        local names={}
+        if g then
+            for _,v in ipairs(g:GetDescendants()) do
+                if trainers.valid(v) then table.insert(names,trainers.label(v)) end
+            end
+        end
+        table.sort(names)
+        local key=m.Name.."|"..table.concat(names,"|")
+        if not force and key==last then return end
+        zone=m.Name
+        refreshing=true
+        local saved=table.clone(opt.npcChoices[zone] or {})
+        picker:Refresh(names)
+        picker:Select(saved)
+        refreshing=false
+        last=key
+    end
+    picker=farm:Dropdown({Title="NPC muốn farm",Desc="Chọn một hoặc nhiều Trainer trong map. Lưu riêng từng map.",Values={},Value={},Multi=true,AllowNone=true,Callback=function(v)
+        if refreshing or not zone or type(v)~="table" then return end
+        opt.npcChoices[zone]=table.clone(v)
+        trainers.target=nil
+        trainers.seen={}
+        trainers.nextAt=os.clock()+1
+        if #v==0 and trainers.on then trainers.stop(); notify("Đã bỏ chọn tất cả NPC") end
+    end})
+    trainers.refresh=refresh
+    refresh(true)
+    button(farm,"Cập nhật NPC","Quét lại Trainer trong map hiện tại.",function() refresh(true) end)
+end
 button(farm,"Auto NPC • Bật / Tắt","Tele và đấu từng Trainer trong map. Ưu tiên hơn farm cỏ. Chỉ bật trong phiên này.",function()
     if trainers.on then trainers.stop(); notify("Đã tắt Auto NPC"); return end
     local m=currentMap()
     if not m or not at(m,"NPCs","Trainers") or opt.fly or inBattle() or travelling then notify("Đợi map có Trainer, hết trận và tắt Fly"); return end
+    if #(opt.npcChoices[m.Name] or {})==0 then notify("Chọn NPC muốn farm trước"); return end
+    paused=false
     trainers.on,trainers.zone,trainers.seen,trainers.nextAt=true,m.Name,{},os.clock()+1
     notify("Đã bật Auto NPC • "..m.Name)
 end)
@@ -1998,6 +2052,7 @@ local function update()
     if not inBattle() and (target or lastBattle) then resetBattle() end
     if not paused then recovery.watch() end
     if trainers.on and inBattle() then trainers.target=nil; trainers.nextAt=os.clock()+3 end
+    if not inBattle() and trainers.refresh then trainers.refresh(false) end
     if not paused and openStats() then return end
     if not (trainers.on or opt.farm or opt.battle or opt.quest or opt.catch or opt.talk or opt.swap or opt.ending or opt.collect or #picks()>0) and not paused then
         halt()
