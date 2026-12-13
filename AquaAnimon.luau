@@ -1240,6 +1240,54 @@ local function estimatedStat(model,lv,index)
     if stats then return math.floor((2*stats[index]+15)*lv/100)+5 end
     return nil
 end
+-- Attacker rows from the supplied Animon chart. A shared TipTag cannot describe both foes.
+trainers.matchups={
+ Fire={"Ice Leaf Weapon","Fire Water Dragon"},
+ Water={"Fire Ground","Water Leaf Dragon"},
+ Ice={"Ground Air Leaf Dragon","Fire Water Ice Weapon"},
+ Ground={"Fire Electric Weapon","Leaf","Air"},
+ Air={"Leaf Fighting","Electric Weapon"},
+ Leaf={"Water Ground","Fire Air Leaf Dragon Weapon"},
+ Electric={"Water Air","Leaf Electric Dragon","Ground"},
+ Dragon={"Dragon Summon Power","Weapon Light"},
+ Normal={"","Weapon","Shadow"},
+ Summon={"Fighting Shadow Dark Demon","Light Psychic"},
+ Fighting={"Ice Normal Weapon Dark","Air Summon Power Light Psychic"},
+ Power={"Ice Fighting","Dragon Power Weapon Shadow Psychic"},
+ Weapon={"Ice Air Leaf Dragon Power","Fire Water Ground Fighting"},
+ Shadow={"Light Psychic","Summon Dark","Normal"},
+ Light={"Dragon Shadow Dark Demon","Power Weapon Light"},
+ Dark={"Summon Psychic","Fighting Light Dark"},
+ Psychic={"Fighting Power","Shadow Dark Psychic"},
+ Demon={"Normal Light","Shadow Dark Demon"},
+}
+function trainers.panelEffect(panel,kind)
+    local row=trainers.matchups[kind]
+    if not row then return end
+    local effect,seen=1,{}
+    for i=1,2 do
+        local pin=at(panel,"TypePin"..i)
+        if pin and pin.Visible then
+            local name
+            for _,icon in ipairs(pin:GetDescendants()) do
+                if icon:IsA("ImageLabel") and icon.Visible then
+                    for key,id in pairs(typeIcons) do
+                        if icon.Image:find(id,1,true) then name=key; break end
+                    end
+                end
+                if name then break end
+            end
+            if not name then return end
+            if not seen[name] then
+                seen[name]=true
+                if name==row[3] then return 0 end
+                if row[1]:find(name,1,true) then effect=effect*2 end
+                if row[2]:find(name,1,true) then effect=effect*.5 end
+            end
+        end
+    end
+    if next(seen) then return effect end
+end
 moveScorer=function(b)
     local levelLabel=at(b,"PlayerPanel","LevelLabel")
     local level=levelLabel and tonumber(levelLabel.Text:match("%d+"))
@@ -1254,25 +1302,29 @@ moveScorer=function(b)
         end
     end
     local horde=tostring(player:GetAttribute("BattleKind")):lower()=="horde"
-    return function(move)
+    return function(move,targetPanel)
         local power=tonumber(move:GetAttribute("MovePower")) or 0
         local tag=at(move,"TipTag")
         local effect=1
-        if visible(tag) and tag:IsA("ImageLabel") then
+        if targetPanel then
+            if not visible(targetPanel) then return 0 end
+            effect=trainers.panelEffect(targetPanel,move:GetAttribute("MoveType"))
+            if not effect then return 0 end
+        elseif visible(tag) and tag:IsA("ImageLabel") then
             if tag.ImageRectOffset.Y==0 then effect=2
             elseif tag.ImageRectOffset.Y==140 then effect=.5
             elseif tag.ImageRectOffset.Y==280 then effect=0 end
         end
         local special=specialMoves[tostring(move:GetAttribute("MoveId"))]==true
         local attack=playerPanel and drawerStat(playerPanel,special and 3 or 1) or nil
-        local defense=enemyPanel and drawerStat(enemyPanel,special and 4 or 2) or nil
+        local defense=drawerStat(targetPanel or enemyPanel,special and 4 or 2) or nil
 
         local estimated=not attack or not defense
         attack=attack or estimatedStat(actor,level,special and 3 or 1)
-        defense=defense or estimatedStat(foe,enemyLv,special and 4 or 2)
+        if not targetPanel then defense=defense or estimatedStat(foe,enemyLv,special and 4 or 2) end
         local stab=matchesType(playerPanel,move:GetAttribute("MoveType")) and 1.5 or 1
         local fallback=power*effect*stab
-        if power<=0 or horde or not level or not attack or attack<=0 or not defense or defense<=0 then
+        if power<=0 or (horde and not targetPanel) or not level or not attack or attack<=0 or not defense or defense<=0 then
             return fallback,nil,nil,estimated
         end
         local base=math.floor(((2*level/5+2)*power*math.max(1,attack)/math.max(1,defense))/50)+2
@@ -1421,6 +1473,22 @@ local function updateDamageLabels()
             damageLabels[label]=true
             local power=tonumber(move:GetAttribute("MovePower")) or 0
             if power<=0 then label.Text=""; continue end
+            local second=at(b,"EnemyPanel2")
+            if visible(second) then
+                local function rangeFor(foePanel)
+                    if not foePanel then return "?" end
+                    local _,lo,hi,approx=scoreMove(move,foePanel)
+                    if not lo then return "?" end
+                    return tostring(lo)..(lo==hi and "" or "–"..hi)..(approx and "*" or "")
+                end
+                label.Size=UDim2.fromScale(.40,.39)
+                label.Position=UDim2.fromScale(.57,.39)
+                label.Text="1  "..rangeFor(at(b,"EnemyPanel")).."\n2  "..rangeFor(second)
+                label.Visible=true
+                continue
+            end
+            label.Size=UDim2.fromScale(.36,.22)
+            label.Position=UDim2.fromScale(.60,.54)
             local _,low,high,estimated=scoreMove(move)
             if not low then
                 label.Text=player:GetAttribute("BattleKind")=="horde" and "Horde" or "Missing stats"
@@ -2604,7 +2672,7 @@ local function openStats()
     if not (opt.showDamage or (opt.weaken and selected(opponent()))) or not ready() or not supported or not virtual then return false end
     local b=battleUI()
     if not visible(b) or visible(at(pg,"Battle","SwapBattle","Main","Overview")) or visible(mainUI("AniCellSelect_Ui")) then return false end
-    for _,side in ipairs({"EnemyPanel","PlayerPanel"}) do
+    for _,side in ipairs({"EnemyPanel","EnemyPanel2","PlayerPanel"}) do
         local panel=at(b,side)
         local hit=at(panel,"DrawerHit")
         if usable(hit) then
