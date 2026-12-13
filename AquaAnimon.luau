@@ -76,7 +76,7 @@ local function trustedFocus()
 end
 local travelling=false
 local trainers={on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
-local opt={eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
+local opt={learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catch=false, slot=1, quest=false, talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
@@ -1580,6 +1580,8 @@ end})
 toggle(npcPage,"Repeat NPC","repeatNPC","Repeat the route when rematches are available.")
 slider(npcPage,"Round Delay (seconds)","npcDelay",1,600)
 toggle(chat,"Auto Battle","battle","Prefer the highest estimated damage. Skip immune targets and empty moves.")
+choice(chat,"Move Learning","learnMode",{"Manual","Smart","Skip"})
+chat:Paragraph({Title="Level-up moves",Desc="Smart upgrades similar attacks and skips uncertain choices. Skip keeps your four moves. Manual leaves the decision to you."})
 toggle(chat,"Show Damage Estimates","showDamage","Includes buffs, STAB and type matchups. * marks estimated stats. Excludes critical hits.")
 local function areas()
     updateMap()
@@ -2326,6 +2328,158 @@ function switches.sync()
         end
     end
 end
+local learn={untilAt=0,recent=0,wait=0,expected="",mode="",picker=nil,started=0,index=nil,chars={}}
+function learn.key(name)
+    return name:upper():gsub("[^A-Z0-9]","")
+end
+function learn.glyph(icon)
+    return icon.Image.."@"..tostring(icon.ImageRectOffset)
+end
+function learn.init()
+    local rs=game:GetService("ReplicatedStorage")
+    local font=require(at(rs,"UI","AnimonBitmapFont"))
+    local defs=require(at(rs,"Data","AnimonData")).Moves
+    local index={}
+    for _,def in pairs(defs) do
+        if type(def)=="table" and type(def.name)=="string" then
+            local key=learn.key(def.name)
+            if index[key]~=nil then index[key]=false else index[key]=def end
+        end
+    end
+    for c in ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"):gmatch(".") do
+        local frame=Instance.new("Frame")
+        frame.Size=UDim2.fromOffset(200,60)
+        font.renderStable(frame,c,.9,{align="left",wrap=1,zindex=2})
+        local icon=frame:FindFirstChildWhichIsA("ImageLabel",true)
+        if icon then learn.chars[learn.glyph(icon)]=c end
+        frame:Destroy()
+    end
+    learn.index=index
+end
+function learn.read(card)
+    if not learn.index then learn.init() end
+    local holder=at(card,"MoveName")
+    if not holder then return nil end
+    local letters={}
+    for _,v in ipairs(holder:GetDescendants()) do
+        if v:IsA("TextLabel") and v.Visible and v.Text~="" then return learn.index[learn.key(v.Text)] end
+        if v:IsA("ImageLabel") and v.Visible then
+            local letter=learn.chars[learn.glyph(v)]
+            if not letter then return nil end
+            table.insert(letters,{x=v.AbsolutePosition.X,c=letter})
+        end
+    end
+    table.sort(letters,function(a,b) return a.x<b.x end)
+    local key=""
+    for _,v in ipairs(letters) do key=key..v.c end
+    return learn.index[key]
+end
+function learn.rank(new,old)
+    if not new or not old or not new.type or new.type~=old.type or new.category~=old.category then return end
+    if new.category~="Physical" and new.category~="Special" then return end
+    if old.name=="Surf" or (old.priority or 0)~=0 or (new.priority or 0)<0 then return end
+    local desc=(new.description or ""):lower()
+    for _,word in ipairs({"recoil","next turn","recharge","faints","hurts itself","its partner","two turns","charges up"}) do
+        if desc:find(word,1,true) then return end
+    end
+    if (new.pp or 0)<5 or (new.pp or 0)<(old.pp or 0)*.5 then return end
+    local before,after=tonumber(old.power),tonumber(new.power)
+    local acc,prev=tonumber(new.accuracy),tonumber(old.accuracy)
+    if not before or before<=0 or not after or not acc or not prev or acc<prev or prev<=0 then return end
+    if after>=before+5 and after>=before*1.1 then return after-before end
+    return nil
+end
+function learn.pick(root)
+    local new,old=nil,{}
+    for _,card in ipairs(root:GetChildren()) do
+        if card.Name=="MoveCard" and visible(card) and usable(at(card,"Button")) then
+            local y=card.Position.Y.Scale
+            if math.abs(y-.195)<.025 then new=card
+            elseif math.abs(y-.44)<.025 or math.abs(y-.68)<.025 then table.insert(old,card) end
+        end
+    end
+    if not new or #old~=4 then return end
+    local def=learn.read(new)
+    if not def then return end
+    local best,gain
+    for _,card in ipairs(old) do
+        local prev=learn.read(card)
+        if not prev then return end
+        local score=learn.rank(def,prev)
+        if score and (not gain or score>gain) then
+            best,gain={button=card.Button,name=prev.name,new=def.name},score
+        end
+    end
+    return best
+end
+function learn.step()
+    local now=os.clock()
+    if inBattle() then learn.recent=now+20 end
+    if opt.learnMode~=learn.mode then
+        learn.mode=opt.learnMode
+        learn.expected,learn.picker,learn.untilAt,learn.wait="",nil,0,0
+    end
+    local skipMode=opt.learnMode=="Skip"
+    if (opt.learnMode~="Smart" and not skipMode) or paused or not ready() then return false end
+    local root=at(pg,"MoveLearnPicker","Root")
+    local bubble=at(pg,"World","DialogueBubble","Bubble")
+    local text=at(bubble,"TextBox","TextClip","DialogueText")
+    local msg=visible(bubble) and text and text.Text:lower() or ""
+    local box=at(mainUI("ConfirmBox_Ui"),"Box")
+    local question=at(box,"QuestionPanel","Question")
+    local q=visible(question) and question.Text:upper():match("^%s*(.-)%s*$") or ""
+    if now>learn.untilAt then learn.expected="" end
+    if now>learn.recent and now>learn.untilAt then return false end
+    if q~="" then
+        local ans,expected
+        if q=="LEARN MOVE?" then
+            ans=opt.learnMode=="Smart" and "YesButton" or "NoButton"
+            expected=ans=="NoButton" and "GIVE UP MOVE?" or ""
+        elseif q=="GIVE UP MOVE?" and (learn.expected==q or opt.learnMode=="Skip") then
+            ans="YesButton"
+        elseif q:match("^FORGET .+%?$") and visible(root) then
+            if opt.learnMode=="Smart" and learn.picker==root and learn.expected==q then ans="YesButton"
+            elseif skipMode or learn.expected~="" then ans="NoButton"
+            else return false end
+        else return false end
+        say("Move learning • "..opt.learnMode.." • "..q)
+        if now>=learn.wait and click(at(box,ans),function() return visible(question) and question.Text:upper():match("^%s*(.-)%s*$")==q and not paused end) then
+            learn.expected=expected or ""
+            learn.untilAt,learn.wait=now+25,now+1.1
+        end
+        return true
+    end
+    if visible(box) then return false end
+    if visible(bubble) and (msg:find("wants to learn",1,true) or msg:find("already knows four",1,true) or msg:find("should a move be deleted",1,true) or msg:find("which move should",1,true) or msg:find("give up on learning",1,true) or msg:find("in order to learn",1,true) or msg:find("did not learn",1,true) or msg:find(" learned ",1,true) or msg:find(" forgot ",1,true)) then
+        learn.untilAt=now+25
+        trainers.continueText(bubble)
+        return true
+    end
+    if visible(root) then
+        if learn.picker~=root then learn.picker,learn.started,learn.expected=root,now,"" end
+        learn.untilAt=now+25
+        if now<learn.wait or now-learn.started<1.25 or visible(bubble) then return true end
+        local choice
+        if opt.learnMode=="Smart" then
+            local ok,result=pcall(learn.pick,root)
+            if ok then choice=result end
+            if not choice and now-learn.started<2.5 then return true end
+        end
+        local button=choice and choice.button or at(root,"GiveUp")
+        if not choice and not usable(button) then
+            for _,card in ipairs(root:GetChildren()) do
+                if card.Name=="MoveCard" and math.abs(card.Position.Y.Scale-.195)<.025 then button=at(card,"Button") end
+            end
+        end
+        say(choice and ("Learn "..choice.new.." • replace "..choice.name) or "Skip new move")
+        if click(button,function() return visible(root) and not visible(box) and not paused end) then
+            learn.expected=choice and ("FORGET "..choice.name:upper().."?") or "GIVE UP MOVE?"
+            learn.wait=now+1.2
+        end
+        return true
+    end
+    return false
+end
 local function update()
     switches.sync()
     drops.scan(rig())
@@ -2340,6 +2494,7 @@ local function update()
     if not paused then recovery.watch() end
     if trainers.on and inBattle() then trainers.target=nil; trainers.nextAt=os.clock()+3 end
     if not inBattle() and trainers.refresh then trainers.refresh(false) end
+    if learn.step() then halt(); return end
     if not paused and openStats() then return end
     if not (opt.eventAuto or trainers.on or opt.farm or opt.battle or opt.quest or opt.catch or opt.talk or opt.swap or opt.ending or opt.collect or #picks()>0) and not paused then
         halt()
