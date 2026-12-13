@@ -1238,7 +1238,7 @@ button(move,"Tele tới chỗ Heal","Tới cửa AniCenter hoặc gần Nurse n�
     pcall(saveConfig)
     notify("Đã tele • Auto Farm và Quest đã tắt. Nói chuyện với Nurse để hồi máu.")
 end)
-local dance={on=false,played=false,nextStart=0,notes={}}
+local dance={on=false,played=false,nextStart=0,notes={},frame=0}
 function dance.machine()
     local cabinet=at(currentMap(),"Ani-Dance On")
     return cabinet and cabinet:FindFirstChild("AniDanceStart",true)
@@ -1309,6 +1309,9 @@ function dance.tick()
         end
         return
     end
+    local dt=math.clamp(now-(dance.frame or now-1/60),1/240,.05)
+    dance.frame=now
+    local pressed={}
     for i=1,24 do
         local note=at(f,"Note"..i)
         if not note or not note.Visible then dance.notes[i]=nil; continue end
@@ -1322,8 +1325,21 @@ function dance.tick()
                 if math.abs(delta.X)<best then best,lane,dy=math.abs(delta.X),j,delta.Y end
             end
         end
-        local hit=last and last.hit and math.abs(dy-last.y)<f.AbsoluteSize.Y*.3
-        if lane and best<40 and not hit and (math.abs(dy)<=10 or (last and last.y*dy<0 and math.abs(dy)<45)) then
+        if not lane then continue end
+        local target=f["Target"..lane]
+        local scale=math.max(1,target.AbsoluteSize.Y)
+        if last and (last.lane~=lane or last.note~=note or dy<last.y-3 or now-last.time>.25) then last=nil end
+        local hit=last and last.hit or false
+        local speed=last and last.speed or 0
+        if last and dy>last.y and now>last.time then
+            local sample=(dy-last.y)/(now-last.time)
+            speed=speed>0 and .6*speed+.4*sample or sample
+        end
+        local lead=math.clamp(speed*dt*.7,3,math.max(10,scale*.32))
+        local crossed=last and last.y<0 and dy>=0
+        local due=dy>=-lead and dy<=math.max(10,scale*.22)
+        if best<math.max(15,target.AbsoluteSize.X*.5) and not hit and not pressed[lane]
+            and (due or (crossed and dy<math.max(45,scale*.65))) then
             local tap=at(f,"Tap"..lane)
             if usable(tap) then
                 hit=dancePress(tap)
@@ -1331,12 +1347,13 @@ function dance.tick()
                 local key=Enum.KeyCode[({ "A","S","W","D" })[lane]]
                 if supported and virtual and not UIS:IsKeyDown(key) then
                     virtual:SendKey(true,key,false)
-                    task.delay(.035,function() pcall(function() virtual:SendKey(false,key,false) end) end)
+                    task.delay(.016,function() pcall(function() virtual:SendKey(false,key,false) end) end)
                     hit=true
                 end
             end
         end
-        dance.notes[i]={y=dy,hit=hit}
+        if hit and not (last and last.hit) then pressed[lane]=true end
+        dance.notes[i]={y=dy,hit=hit,lane=lane,note=note,time=now,speed=speed}
     end
 end
 button(move,"Tele tới AniDance","Từ Shibuya hoặc Mall. Tắt farm, quest, bay và nhặt đồ.",dance.travel)
