@@ -1350,6 +1350,113 @@ connect(Run.RenderStepped,function()
     local ok,err=pcall(dance.tick)
     if not ok then dance.on=false; warn(tostring(err)); notify("AniDance đã dừng vì lỗi") end
 end)
+local karoo={on=false,nextStart=0,tracks={},jumpAt=0}
+local function karooMachine()
+    local root=rig()
+    local games=at(currentMap(),"ArcadeGames")
+    local best,nearest=nil,math.huge
+    if root and games then
+        for _,machine in ipairs(games:GetChildren()) do
+            if machine.Name=="KarooRun" then
+                local prompt=machine:FindFirstChildWhichIsA("ProximityPrompt",true)
+                if prompt and prompt.Enabled and prompt.Parent:IsA("BasePart") then
+                    local dist=(root.Position-prompt.Parent.Position).Magnitude
+                    if dist<nearest then best,nearest=prompt,dist end
+                end
+            end
+        end
+    end
+    return best,nearest
+end
+local function karooTravel()
+    if inBattle() or player:GetAttribute("InRaid") then notify("Đợi hết trận"); return end
+    local gate=at(currentMap(),"ToShibuyaMall")
+    if not gate and not karooMachine() then notify("Tới Shibuya hoặc Shibuya Mall trước"); return end
+    local root=rig()
+    if not root or root.Anchored then return end
+    opt.farm,opt.fly,opt.quest,opt.collect=false,false,false,false
+    halt()
+    restoreMove()
+    if gate then player.Character:PivotTo(gate.CFrame*CFrame.new(0,2,0)) end
+    local deadline=os.clock()+25
+    repeat
+        if not active or paused or inBattle() then return end
+        local q=karooMachine()
+        root=rig()
+        if q and root and not root.Anchored and not player:GetAttribute("InCutscene") then
+            local t=q.Parent.Position
+            player.Character:PivotTo(CFrame.lookAt(t+Vector3.new(0,0,3),t))
+            root.AssemblyLinearVelocity=Vector3.zero
+            notify("Đã tới Karoo Run")
+            return
+        end
+        task.wait(.3)
+    until os.clock()>deadline
+    notify("Chưa thấy máy Karoo Run")
+end
+function karoo.tick()
+    if not ready() or inBattle() or not supported or not virtual then return end
+    local now=os.clock()
+    local ui=at(pg,"MiniGames","KarooRun_Ui")
+    if not visible(ui) then
+        if now<karoo.nextStart or visible(at(pg,"AniDance_Ui")) then return end
+        karoo.nextStart=now+3
+        local q,dist=karooMachine()
+        if q and dist<=q.MaxActivationDistance and not UIS:IsKeyDown(Enum.KeyCode.E) then
+            virtual:SendKey(true,Enum.KeyCode.E,false)
+            task.delay(math.max(.08,q.HoldDuration+.04),function() virtual:SendKey(false,Enum.KeyCode.E,false) end)
+        end
+        return
+    end
+    local start=at(ui,"Main","Side","Start")
+    local sprites=at(ui,"Main","Board","Sprites")
+    local bird=at(sprites,"Karoo")
+    if not bird then return end
+    if usable(start) then
+        if now>=karoo.nextStart then
+            karoo.nextStart=now+2
+            table.clear(karoo.tracks)
+            karoo.ground=bird.AbsolutePosition.Y
+            dancePress(start)
+        end
+        return
+    end
+    local y=bird.AbsolutePosition.Y
+    karoo.ground=math.max(karoo.ground or y,y)
+    local center=bird.AbsolutePosition.X+bird.AbsoluteSize.X*.5
+    for i=1,8 do
+        local o=at(sprites,"Obstacle"..i)
+        if not o or not o.Visible then karoo.tracks[i]=nil; continue end
+        local x=o.AbsolutePosition.X+o.AbsoluteSize.X*.5
+        local track=karoo.tracks[i]
+        if not track or x>track.x+5 then
+            karoo.tracks[i]={x=x,time=now}
+        elseif now-track.time>=.045 and x<track.x then
+            local speed=(track.x-x)/(now-track.time)
+            track.speed=track.speed and track.speed*.55+speed*.45 or speed
+            track.x,track.time=x,now
+        end
+        if track and track==karoo.tracks[i] and track.speed and not track.jumped and x>center
+            and (x-center)/track.speed<=.275 and now-karoo.jumpAt>.39
+            and y>=karoo.ground-6 and not UIS:IsKeyDown(Enum.KeyCode.Space) then
+            virtual:SendKey(true,Enum.KeyCode.Space,false)
+            task.delay(.04,function() virtual:SendKey(false,Enum.KeyCode.Space,false) end)
+            karoo.jumpAt,track.jumped=now,true
+        end
+    end
+end
+button(move,"Tele tới Karoo Run","Từ Shibuya hoặc Mall. Tắt farm, quest, bay và nhặt đồ.",karooTravel)
+move:Toggle({Title="Karoo Run • Auto Jump + Start",Desc="Đứng cạnh máy để tự chơi liên tục. Có thể tiêu Berry. F8 tạm dừng.",Value=false,Callback=function(v)
+    karoo.on=v
+    karoo.ground=nil
+    table.clear(karoo.tracks)
+    if v then halt() end
+end})
+connect(Run.RenderStepped,function()
+    if not active or not karoo.on then return end
+    local ok,err=pcall(karoo.tick)
+    if not ok then karoo.on=false; warn(tostring(err)); notify("Karoo Run đã dừng vì lỗi") end
+end)
 local routeDestination=opt.zone
 move:Dropdown({Title="Khu muốn tới",Values=zones,Value=routeDestination,Multi=false,Callback=function(v)
     routeDestination=type(v)=="table" and v[1] or v
@@ -1546,7 +1653,7 @@ local function openStats()
     return false
 end
 local function update()
-    if dance.on and not inBattle() then halt(); return end
+    if (dance.on or karoo.on) and not inBattle() then halt(); return end
     if not active then return end
     local root,h=rig()
     performance(false)
