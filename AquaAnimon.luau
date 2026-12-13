@@ -69,7 +69,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local opt={antiAFK=true, farm=false, battle=false, area="Gần nhất", range=250,
-    dmgAtk=18, dmgDef=8, showDamage=true,
+    dmgAtk=18, dmgDef=8, showDamage=true, catchOnce=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catch=false, slot=1, quest=false, talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
     esp=false, names=true, health=true, dist=true, limit=350, custom=nil, color="Ngọc",
@@ -236,8 +236,11 @@ local function resetBattle()
     target,verified,lastCaught,openedCatch,chosenSwap,lastBattle=nil,nil,nil,nil,nil,nil
 end
 local caughtModels=setmetatable({}, {__mode="k"})
+local watchCatch
+local watched=setmetatable({}, {__mode="k"})
 local function currentTarget()
     local enemy=opponent()
+    if enemy and watchCatch then watchCatch(enemy) end
     local stamp=player:GetAttribute("BattleActivityAt")
     if target~=enemy or stamp~=lastBattle then
         resetBattle()
@@ -328,6 +331,7 @@ local function battleStep()
     local rarity=readRarity()
     if kind=="horde" and rarity=="unknown" then say("Chờ xác minh nhóm"); return end
     local action=decision(kind,rarity,enemy~=nil and verified==enemy,opt)
+    if enemy and enemy:GetAttribute("BattleCaught") then return end
     local wanted=kind=="wild" and selected(enemy)
     if wanted then action="catch" end
     local function stillHere()
@@ -827,6 +831,7 @@ local function stop()
     if not active then return end
     if loaded then pcall(saveConfig) end
     active=false
+    for _,connection in pairs(watched) do connection:Disconnect() end
     for label in pairs(damageLabels) do if label.Parent then label:Destroy() end end
     for _,v in ipairs(conns) do v:Disconnect() end
     if added then added:Disconnect() end
@@ -963,6 +968,26 @@ local function filtered(name)
 end
 filtered(opt.zone)
 local unitPicker
+watchCatch=function(enemy)
+    if watched[enemy] or not opt.catchOnce or not selected(enemy) then return end
+    local zone=opt.zone
+    local name=enemy.Name:gsub("%s*%(Shiny%)$","")
+    local function confirmed()
+        if not active or not opt.catchOnce or not enemy:GetAttribute("BattleCaught") then return end
+        local list=opt.targets[zone]
+        local index=list and table.find(list,name)
+        if not index then return end
+        table.remove(list,index)
+        local saved=pcall(saveConfig)
+        if zone==opt.zone and unitPicker then
+            pcall(function() unitPicker:Select(table.clone(list)) end)
+        end
+        notify("Đã bắt "..name.." • Đã bỏ chọn ở "..zone..(saved and "" or " • Lỗi lưu"))
+    end
+    watched[enemy]=enemy:GetAttributeChangedSignal("BattleCaught"):Connect(confirmed)
+    confirmed()
+end
+toggle(shiny,"Catch Once","catchOnce","Bắt thành công sẽ bỏ chọn unit ở khu hiện tại. Chọn lại để bắt thêm.")
 local zonePicker=shiny:Dropdown({Title="Khu vực bắt",Values=zones,Value=opt.zone,Multi=false,Callback=function(v)
     local name=type(v)=="table" and v[1] or v
     if not folders[name] or name==opt.zone then return end
