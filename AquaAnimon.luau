@@ -238,12 +238,12 @@ end
 
 local target,verified,seenAt,lastBattle=nil,nil,0,nil
 local pendingThrow
-local weakenSkipped
+local soften={state=nil}
 local chosenCell,chosenEnemy
 local lastCaught,openedCatch,chosenSwap,swapAt=nil,nil,nil,0
 local function resetBattle()
     pendingThrow=nil
-    chosenCell,chosenEnemy,weakenSkipped=nil,nil,nil
+    chosenCell,chosenEnemy=nil,nil
     target,verified,lastCaught,openedCatch,chosenSwap,lastBattle=nil,nil,nil,nil,nil,nil
 end
 local caughtModels=setmetatable({}, {__mode="k"})
@@ -327,9 +327,64 @@ function recovery.watch()
     end
     if attacks>0 then request(); recovery.swap=true end
 end
+function soften.hp(panel)
+    local label=at(panel,"HPNumbers")
+    if not label then return nil end
+    if label:GetAttribute("Animating") then return -1 end
+    local hp,max=tonumber(label:GetAttribute("TargetHP")),tonumber(label:GetAttribute("MaxHP"))
+    if not hp or not max then
+        local a,b=label.Text:match("(%d+)%s*/%s*(%d+)")
+        hp,max=tonumber(a),tonumber(b)
+    end
+    if hp and max and max>0 and hp<=max then return hp,max end
+    return nil
+end
+function soften.cost(m,hp,goal,lo,hi)
+    if not m or not lo or not hi or lo<1 or hi<lo or 2*hi>=hp then return end
+    if m.category~="Physical" and m.category~="Special" then return end
+    local desc=(m.description or ""):lower()
+    if m.multiHit or m.hits or m.fixedDamage or m.recoil or m.charge or m.trap then return end
+    for _,word in ipairs({"times","twice","multiple","multi-hit","hits the target two","burn","poison","bleed","confus","trap","recoil","critical","next turn","each turn","every turn","consecutive","in a row","more damage","power doubles","variable","faints","counter","recharge","switches out"}) do
+        if desc:find(word,1,true) then return end
+    end
+    return math.abs(hp-lo-goal)+math.max(0,goal-(hp-hi))*.25
+end
+function soften.swap(view)
+    local s=soften.state
+    if not s or not s.request then return false end
+    local e=s.enemy
+    local hp=at(battleUI(),"PlayerPanel","HPNumbers")
+    if not opt.weaken or not inBattle() or opponent()~=e or not selected(e) or (hp and hp.Text:match("^%s*0%s*/")) then
+        s.request=nil
+        return false
+    end
+    local now=os.clock()
+    if now<s.wait then return true end
+    if s.submitted and now<s.deadline then return true end
+    local card
+    for i=2,5 do
+        local c=at(view,"Card"..i)
+        if visible(c) and c:GetAttribute("SwapIndex")==s.request.slot and c:GetAttribute("Fainted")==false
+            and c:GetAttribute("Species")==s.request.name then card=c; break end
+    end
+    if now>s.deadline or not card then
+        if not card and now<s.deadline-5 then return true end
+        if click(at(view.Parent,"Header","Close")) then s.request=nil; s.wait=now+1 end
+        return true
+    end
+    say("Weaken • swap to "..s.request.name)
+    if s.card~=card then
+        if click(at(card,"Hit")) then s.card=card; s.wait=now+1 end
+    elseif click(at(view,"Swap"),function() return visible(view) and card:GetAttribute("Fainted")==false and opponent()==e end) then
+        s.wait=now+2
+        s.submitted=true
+    end
+    return true
+end
 local function autoSwap()
     local view=at(pg,"Battle","SwapBattle","Main","Overview")
     if not visible(view) then chosenSwap=nil; return false end
+    if soften.swap(view) then return true end
     say("Choosing a teammate")
     local hp=at(battleUI(),"PlayerPanel","HPNumbers")
     local fainted=hp and hp.Text:match("^%s*0%s*/")~=nil
@@ -411,6 +466,7 @@ local function dialogue()
     return true
 end
 local moveScorer
+local chooseSoftMove
 local function battleStep()
     local b=battleUI()
     local function readKind()
@@ -477,6 +533,25 @@ local function battleStep()
         if not remote or not remote:IsA("RemoteEvent") then say("Battle_ThrowBall unavailable"); return end
         if not canCatch() or not ready() then return end
         if pendingThrow then return end
+        if opt.weaken and wanted and rarity=="normal" and not visible(picker) then
+            local hp,max=soften.hp(panel)
+            if hp and hp<=0 then say("Waiting for HP"); return end
+            if not soften.state or soften.state.enemy~=enemy then
+                soften.state={enemy=enemy,tried={},wait=0}
+            end
+            local s=soften.state
+            if os.clock()<s.wait then return end
+            if hp and hp*100>max*opt.catchHP then
+                local function guard()
+                    return opt.weaken and not paused and canCatch() and selected(enemy) and identify(enemy,panel)=="normal"
+                        and soften.hp(panel)==hp and not enemy:GetAttribute("BattleCaught")
+                end
+                local ok,handled=pcall(chooseSoftMove,b,panel,enemy,moves,s,hp,max,guard)
+                if ok and handled then return end
+                if not ok then warn("[Aqua] Skipping weaken: "..tostring(handled)) end
+                if not canCatch() then return end
+            end
+        end
         local countRoot=at(picker,"Inventory","MiddleOption","Slots")
         local function counts()
             local result={}
@@ -1227,6 +1302,115 @@ moveScorer=function(b)
         return fallback,low,high,estimated
     end
 end
+chooseSoftMove=function(b,panel,e,moves,s,hp,max,guard)
+    local now=os.clock()
+    if now<s.wait then return true end
+    if s.submitted then s.request=nil; s.submitted=nil; s.card=nil end
+    if s.request then
+        if now>s.deadline then s.request=nil; return false end
+        if usable(at(moves,"BackBtn")) then click(at(moves,"BackBtn"),guard)
+        elseif usable(at(b,"Buttons","Animon")) then
+            if click(at(b,"Buttons","Animon"),guard) then s.wait=now+.8 end
+        end
+        return true
+    end
+    if not visible(moves) then
+        if usable(at(b,"Buttons","Fight")) then click(at(b,"Buttons","Fight"),guard) end
+        return true
+    end
+    if s.panel~=moves then s.panel=moves; s.since=now; return true end
+    if now-s.since<.55 then return true end
+    local data=require(at(game:GetService("ReplicatedStorage"),"Data","AnimonData"))
+    local species=data.Anidex[tonumber(e:GetAttribute("ScoutSpecies")) or -1]
+    if not species or species.name~=e.Name then
+        species=nil
+        for _,v in pairs(data.Anidex) do
+            if type(v)=="table" and v.name==e.Name then species=v; break end
+        end
+    end
+    local goal=math.max(1,math.floor(max*opt.catchHP/100))
+    local function effect(t)
+        if not species or not species.type1 or not t then return nil end
+        return data.GetEffectiveness(t,species.type1,species.type2)
+    end
+    local best,score
+    local enemyLevel=at(panel,"LevelLabel")
+    local foeLevel=enemyLevel and tonumber(enemyLevel.Text:match("%d+"))
+    local scoreMove=moveScorer(b)
+    local ids={}
+    for i=1,4 do
+        local v=at(moves,"Move"..i)
+        if usable(v) then
+            local id=v:GetAttribute("MoveId")
+            ids[i]=id
+            local def=data.Moves[id]
+            if def and (movePP(v) or 0)>0 then
+                local _,lo,hi,estimated=scoreMove(v)
+                local mult=effect(def.type)
+                if lo and mult and mult>0 then
+                    local tag=at(v,"TipTag")
+                    local shown=1
+                    if visible(tag) and tag:IsA("ImageLabel") then
+                        shown=tag.ImageRectOffset.Y==0 and 2 or (tag.ImageRectOffset.Y==140 and .5 or 0)
+                    end
+                    if shown>0 then
+                        hi=math.ceil(hi*math.max(1,mult/shown)*(estimated and 1.25 or 1))
+                        local cost=soften.cost(def,hp,goal,lo,hi)
+                        if cost and (not score or cost<score) then best,score=v,cost end
+                    end
+                end
+            end
+        end
+    end
+    if best then
+        if s.hitHP==hp then return false end
+        say("Weaken • "..tostring(best:GetAttribute("MoveId")))
+        if click(best,guard) then s.hitHP=hp; s.wait=now+2; s.panel=nil end
+        return true
+    end
+    if not species or s.failed then return false end
+    if not s.party then
+        if not s.loading then
+            s.loading=now
+            task.spawn(function()
+                local ok,result=pcall(function()
+                    local r=at(game:GetService("ReplicatedStorage"),"Remotes","AniCenterRemotes","AniCenter_GetParty")
+                    return r:InvokeServer()
+                end)
+                if ok and type(result)=="table" then s.party=result else s.failed=true end
+            end)
+        end
+        return now-s.loading<5
+    end
+    local choice
+    for slot,unit in ipairs(s.party) do
+        local same=true
+        for i,m in ipairs(unit.moves or {}) do if ids[i]~=m.id then same=false end end
+        if same then s.tried[slot]=true end
+        if not s.tried[slot] and (unit.hp or 0)>0 and unit.level then
+            for _,m in ipairs(unit.moves or {}) do
+                local special=m.category=="Special"
+                local atk=special and unit.spAttack or unit.attack
+                local def=drawerStat(panel,special and 4 or 2)
+                local margin=def and 1 or 1.25
+                def=def or estimatedStat(e,foeLevel,special and 4 or 2)
+                local mult=effect(m.type)
+                if atk and def and def>0 and mult and mult>0 and (m.pp or 0)>0 and (m.power or 0)>0 then
+                    local stab=(unit.type1==m.type or unit.type2==m.type) and 1.5 or 1
+                    local raw=(math.floor((2*unit.level/5+2)*m.power*atk/def/50)+2)*mult*stab
+                    local cost=soften.cost(m,hp,goal,math.max(1,math.floor(raw*.85)),math.ceil(raw*margin))
+                    if cost and (not score or cost<score) then
+                        choice,score={slot=slot,name=unit.name},cost
+                    end
+                end
+            end
+        end
+    end
+    if not choice then return false end
+    s.tried[choice.slot]=true
+    s.request,s.card,s.deadline=choice,nil,now+10
+    return true
+end
 local function updateDamageLabels()
     for label in pairs(damageLabels) do
         if label.Parent then label.Visible=false else damageLabels[label]=nil end
@@ -1670,6 +1854,22 @@ watchCatch=function(enemy)
     watched[enemy]=enemy:GetAttributeChangedSignal("BattleCaught"):Connect(confirmed)
     confirmed()
 end
+button(shiny,"Open AniDex","Open the in-game AniDex. Right Shift hides Aqua.",function()
+    local dex=at(pg,"Menus","AnidexV2_Ui")
+    local event=game:GetService("ReplicatedStorage"):FindFirstChild("ToggleAnidex")
+    if not dex or not event or not event:IsA("BindableEvent") then
+        notify("AniDex is not ready yet.")
+        return
+    end
+    if dex.Enabled then notify("AniDex is already open."); return end
+    if world:GetAttribute("NoAnidex") or inBattle() or travelling or player:GetAttribute("DialogueOpen") or player:GetAttribute("InCutscene") then
+        notify("AniDex is unavailable right now.")
+        return
+    end
+    event:Fire()
+end)
+toggle(shiny,"Weaken Before Catch","weaken","Use safe attacks or swap teammates first. Shinies and uncertain targets are never attacked.")
+slider(shiny,"Target HP (%)","catchHP",1,60)
 toggle(shiny,"Catch Once","catchOnce","Remove each caught species from this area’s selection.")
 local zonePicker=shiny:Dropdown({Title="Catch Area",Values=zones,Value=opt.zone,Multi=false,Callback=function(v)
     local name=type(v)=="table" and v[1] or v
@@ -1697,7 +1897,7 @@ syncZone=function(area)
     local name=zoneFor(area)
     if name and name~=opt.zone then zonePicker:Select(name) end
 end
-toggle(shiny,"Auto Catch Shinies","catch","Throw one standard AniCell per shiny. Direct throws skip HP reduction.")
+toggle(shiny,"Auto Catch Shinies","catch","Throw one standard AniCell per shiny without attacking.")
 shiny:Paragraph({Title="Shiny Protection",Desc="Always on. If rarity is unclear, attacks pause. Press F7 only if the target is normal."})
 toggle(story,"Auto Main Quest","quest","Follow the active main quest marker and advance dialogue.")
 toggle(story,"Auto Dialogue","talk","Advance text without choosing purchases or move changes.")
@@ -2287,7 +2487,7 @@ if win.SelectTab then win:SelectTab(1) end
 local drawerAttempts={}
 local function openStats()
     if not inBattle() then table.clear(drawerAttempts); return false end
-    if not opt.showDamage or not ready() or not supported or not virtual then return false end
+    if not (opt.showDamage or (opt.weaken and selected(opponent()))) or not ready() or not supported or not virtual then return false end
     local b=battleUI()
     if not visible(b) or visible(at(pg,"Battle","SwapBattle","Main","Overview")) or visible(mainUI("AniCellSelect_Ui")) then return false end
     for _,side in ipairs({"EnemyPanel","PlayerPanel"}) do
@@ -2490,6 +2690,7 @@ local function update()
     local root,h=rig()
     performance(false)
     showPlayers(root)
+    if not inBattle() or not opt.weaken then soften.state=nil end
     if not inBattle() and (target or lastBattle) then resetBattle() end
     if not paused then recovery.watch() end
     if trainers.on and inBattle() then trainers.target=nil; trainers.nextAt=os.clock()+3 end
