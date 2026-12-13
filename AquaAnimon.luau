@@ -68,7 +68,7 @@ local function mainUI(name) return at(pg,"Menus","MenuGui","MainGui",name) end
 local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
-local opt={antiAFK=true, farm=false, battle=false, area="Gần nhất", range=250,
+local opt={healZone="Route 1",healLocations={},antiAFK=true, farm=false, battle=false, area="Gần nhất", range=250,
     showDamage=true, catchOnce=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catch=false, slot=1, quest=false, talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
@@ -1203,40 +1203,124 @@ toggle(chat,"Tự đổi đồng đội","swap","Auto Battle cũng tự chọn �
 toggle(chat,"Tiếp tục cuối trận","ending","Tự bấm Next hoặc Continue.")
 toggle(item,"Đi đến vật phẩm gần đây","collect","Đi tới AniCell hoặc StarCandy ngoài trời và tương tác trong game.")
 slider(item,"Khoảng cách nhặt (studs)","radius",5,120)
-button(move,"Tele tới chỗ Heal","Tới cửa AniCenter hoặc gần Nurse nếu đang ở trong phòng.",function()
-    if inBattle() or player:GetAttribute("InRaid") then notify("Đợi kết thúc trận trước khi tele"); return end
-    local root,h=rig()
-    if not root or not h or h.Health<=0 or root.Anchored then notify("Nhân vật chưa thể di chuyển"); return end
-    local destination
-    if player:GetAttribute("InIndoorArea") then
-        local room=at(world,"SharedRooms","Room(AniCenter)")
-        local nurse=at(room,"Nurse","HumanoidRootPart")
-        if nurse and (nurse.Position-root.Position).Magnitude<250 then
-            destination=CFrame.lookAt(nurse.Position+nurse.CFrame.LookVector*5,nurse.Position)
-        end
-    end
-    if not destination then
-        local m=currentMap()
-        local best=math.huge
-        if m then
-            for _,obj in ipairs(m:GetDescendants()) do
-                if obj:IsA("BasePart") and obj.Name=="EntranceTrigger" and obj.Parent.Name:lower():find("anicenter") and not obj:FindFirstAncestor("BattleScenes") then
-                    local distance=(obj.Position-root.Position).Magnitude
-                    if distance<best then best=distance; destination=obj.CFrame*CFrame.new(0,1,0) end
-                end
+local healMaps={["Route 1"]="Map1(TimberTown)",Shibuya="Map2(Shibuya)",["Dawn Island"]="Map3(DawnIsland)",["Marine Ford"]="Map4(MarineOutpost)"}
+local function mapPath(destination)
+    local exits={
+        ["Map2(ShibuyaMall)"]={["Map2(Shibuya)"]={"ToShibuya"}},
+        ["Map1(TimberTown)"]={ ["Map2(Tunnel)"]={"Section(Route1)","TunnelEnter"}, ["Map1(Route1Cave)"]={"Triggers","CaveStart"} },
+        ["Map2(Tunnel)"]={ ["Map1(TimberTown)"]={"Tunnel","ToRoute1"}, ["Map2(Shibuya)"]={"Tunnel","ToShibuya"} },
+        ["Map2(Shibuya)"]={ ["Map2(Tunnel)"]={"ToTunnel"}, ["Map2(ShibuyaStation)"]={"ToShibuyaStation"} },
+        ["Map2(ShibuyaStation)"]={ ["Map2(Shibuya)"]={"ToShibuya"}, ["Map2(DevilsSewer)"]={"ShibuyaStation","DevilsSewerEntrance","DevilsSewerEnter"}, ["Map3(DawnIsland)"]={"StoryHelpers","21_WaPieceTrain","WaPieceTrain","BoardingCart"} },
+        ["Map2(DevilsSewer)"]={ ["Map2(ShibuyaStation)"]={"ToShibuyaStation"} },
+        ["Map3(DawnIsland)"]={ ["Map2(ShibuyaStation)"]={"MapBuilds","TrainEntering","WaPieceTrain"}, ["Map4(MarineOutpost)"]={"Surf","ToMarineFord"} },
+        ["Map4(MarineOutpost)"]={ ["Map3(DawnIsland)"]={"ToDawnIsland"} },
+        ["Map1(Route1Cave)"]={ ["Map1(TimberTown)"]={"Section(Route1Cave)","CaveExit"} },
+    }
+    local start=player:GetAttribute("CurrentMap")
+    if not start then return nil end
+    local queue={start}
+    local paths={[start]={}}
+    for i=1,20 do
+        local current=queue[i]
+        if not current or current==destination then break end
+        for nextMap,path in pairs(exits[current] or {}) do
+            if not paths[nextMap] then
+                paths[nextMap]=table.clone(paths[current])
+                table.insert(paths[nextMap],{from=current,to=nextMap,path=path})
+                table.insert(queue,nextMap)
             end
         end
     end
-    if not destination then notify("Không tìm thấy AniCenter trong bản đồ đang tải"); return end
-    opt.farm,opt.quest,opt.fly=false,false,false
+    return paths[destination]
+end
+local function healDoor(map)
+    local saved=opt.healLocations[map.Name]
+    local reference=map.Name=="Map2(Shibuya)" and Vector3.new(-13.53,.397,-68.32)
+    if type(saved)=="table" and #saved==3 then reference=Vector3.new(saved[1],saved[2],saved[3]) end
+    local door,score=nil,math.huge
+    for _,v in ipairs(map:GetDescendants()) do
+        if v.Name=="EntranceTrigger" and v:IsA("BasePart") and v.Parent.Name=="AniCenter" and not v:FindFirstAncestor("BattleScenes") then
+            local cost=reference and (v.Position-reference).Magnitude or v.Position.X
+            if cost<score then door,score=v,cost end
+        end
+    end
+    if door then
+        local pos=door.Position
+        opt.healLocations[map.Name]={pos.X,pos.Y,pos.Z}
+    end
+    return door
+end
+if not healMaps[opt.healZone] then opt.healZone="Route 1" end
+choice(move,"Điểm Heal","healZone",{"Route 1","Shibuya","Dawn Island","Marine Ford"})
+local healing=false
+local function travelHeal()
+    local zone=opt.healZone
+    local dest=healMaps[zone]
+    local path=mapPath(dest)
+    if not path then notify("Chưa có đường từ bản đồ này tới "..zone); return end
+    local function allowed()
+        local root,h=rig()
+        return active and not paused and not inBattle() and not player:GetAttribute("InRaid") and root and h and h.Health>0
+    end
+    if not allowed() then notify("Đợi hết trận hoặc bỏ tạm dừng"); return end
+    if player:GetAttribute("InIndoorArea") then
+        local nurse=at(world,"SharedRooms","Room(AniCenter)","Nurse","HumanoidRootPart")
+        local root=rig()
+        if #path==0 and nurse and (nurse.Position-root.Position).Magnitude<250 then
+            player.Character:PivotTo(CFrame.lookAt(nurse.Position+nurse.CFrame.LookVector*5,nurse.Position))
+        else notify("Ra ngoài phòng trước khi đổi khu") end
+        return
+    end
+    opt.farm,opt.quest,opt.fly,opt.collect=false,false,false,false
     halt()
     restoreMove()
-    local character=player.Character
-    character:PivotTo(destination)
-    root.AssemblyLinearVelocity=Vector3.zero
-    root.AssemblyAngularVelocity=Vector3.zero
     pcall(saveConfig)
-    notify("Đã tele • Auto Farm và Quest đã tắt. Nói chuyện với Nurse để hồi máu.")
+    for i=1,#path+1 do
+        local leg=path[i]
+        local expected=leg and leg.from or dest
+        local deadline=os.clock()+30
+        local point
+        repeat
+            if not allowed() then return end
+            local map=currentMap()
+            local root=rig()
+            if map and map.Name==expected and not root.Anchored and not player:GetAttribute("InCutscene") then
+                if leg then
+                    point=map
+                    for _,key in ipairs(leg.path) do point=point and point:FindFirstChild(key,true) end
+                else point=healDoor(map) end
+                if point and point:IsA("PVInstance") then break end
+            end
+            point=nil
+            task.wait(.5)
+        until os.clock()>deadline
+        if not point then notify("Chưa tải được "..(leg and "cổng tại "..expected or "AniCenter "..zone)); return end
+        local root=rig()
+        player.Character:PivotTo(point:GetPivot()*CFrame.new(0,leg and 2 or 1,0))
+        root.AssemblyLinearVelocity=Vector3.zero
+        root.AssemblyAngularVelocity=Vector3.zero
+        if leg then
+            local timeout=os.clock()+25
+            while player:GetAttribute("CurrentMap")~=leg.to and os.clock()<timeout do
+                if not allowed() then return end
+                task.wait(.2)
+            end
+            if player:GetAttribute("CurrentMap")~=leg.to then notify("Chưa qua được cổng tới "..leg.to); return end
+            task.wait(1)
+        else
+            pcall(saveConfig)
+            notify("Đã tới cửa AniCenter • "..zone)
+        end
+    end
+end
+button(move,"Tele tới điểm Heal","Tắt farm, quest, bay và nhặt đồ. Chọn Route 1 để tới Timber Town.",function()
+    if healing then return end
+    healing=true
+    task.spawn(function()
+        local ok,err=pcall(travelHeal)
+        healing=false
+        if not ok then warn(tostring(err)); notify("Chuyển tới AniCenter bị gián đoạn") end
+    end)
 end)
 local dance={on=false,played=false,nextStart=0,notes={},frame=0}
 function dance.machine()
@@ -1532,31 +1616,7 @@ button(move,"Tele tới khu","Yêu cầu game tải khu đích rồi đưa nhân
         }
         local dest=destinations[routeDestination]
         if not dest then notify("Chưa tìm được đường tới "..tostring(routeDestination)); return end
-        local exits={
-            ["Map1(TimberTown)"]={ ["Map2(Tunnel)"]={"Section(Route1)","TunnelEnter"}, ["Map1(Route1Cave)"]={"Triggers","CaveStart"} },
-            ["Map2(Tunnel)"]={ ["Map1(TimberTown)"]={"Tunnel","ToRoute1"}, ["Map2(Shibuya)"]={"Tunnel","ToShibuya"} },
-            ["Map2(Shibuya)"]={ ["Map2(Tunnel)"]={"ToTunnel"}, ["Map2(ShibuyaStation)"]={"ToShibuyaStation"} },
-            ["Map2(ShibuyaStation)"]={ ["Map2(Shibuya)"]={"ToShibuya"}, ["Map2(DevilsSewer)"]={"ShibuyaStation","DevilsSewerEntrance","DevilsSewerEnter"}, ["Map3(DawnIsland)"]={"StoryHelpers","21_WaPieceTrain","WaPieceTrain","BoardingCart"} },
-            ["Map2(DevilsSewer)"]={ ["Map2(ShibuyaStation)"]={"ToShibuyaStation"} },
-            ["Map3(DawnIsland)"]={ ["Map2(ShibuyaStation)"]={"MapBuilds","TrainEntering","WaPieceTrain"}, ["Map4(MarineOutpost)"]={"Surf","ToMarineFord"} },
-            ["Map4(MarineOutpost)"]={ ["Map3(DawnIsland)"]={"ToDawnIsland"} },
-            ["Map1(Route1Cave)"]={ ["Map1(TimberTown)"]={"Section(Route1Cave)","CaveExit"} },
-        }
-        local start=player:GetAttribute("CurrentMap")
-        local queue={start}
-        local paths={[start]={}}
-        for i=1,20 do
-            local current=queue[i]
-            if not current or current==dest[1] then break end
-            for nextMap,path in pairs(exits[current] or {}) do
-                if not paths[nextMap] then
-                    paths[nextMap]=table.clone(paths[current])
-                    table.insert(paths[nextMap],{from=current,to=nextMap,path=path})
-                    table.insert(queue,nextMap)
-                end
-            end
-        end
-        local route=paths[dest[1]]
+        local route=mapPath(dest[1])
         if not route then notify("Chưa tìm được đường từ khu hiện tại tới "..routeDestination); return end
         opt.farm,opt.quest,opt.fly=false,false,false
         halt()
