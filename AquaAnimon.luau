@@ -1238,6 +1238,118 @@ button(move,"Tele tới chỗ Heal","Tới cửa AniCenter hoặc gần Nurse n�
     pcall(saveConfig)
     notify("Đã tele • Auto Farm và Quest đã tắt. Nói chuyện với Nurse để hồi máu.")
 end)
+local dance={on=false,played=false,nextStart=0,notes={}}
+function dance.machine()
+    local cabinet=at(currentMap(),"Ani-Dance On")
+    return cabinet and cabinet:FindFirstChild("AniDanceStart",true)
+end
+function dance.travel()
+    if inBattle() or player:GetAttribute("InRaid") then notify("Đợi hết trận"); return end
+    local map=currentMap()
+    if not map then return end
+    local gate=at(map,"ToShibuyaMall")
+    if not gate and not dance.machine() then notify("Hãy tới Shibuya hoặc Shibuya Mall trước"); return end
+    local root,h=rig()
+    if not root or not h or h.Health<=0 or root.Anchored then return end
+    halt()
+    opt.farm,opt.quest,opt.fly,opt.collect=false,false,false,false
+    restoreMove()
+    if gate then player.Character:PivotTo(gate.CFrame*CFrame.new(0,2,0)) end
+    local deadline=os.clock()+25
+    repeat
+        if not active or paused or inBattle() then return end
+        root,h=rig()
+        local detector=dance.machine()
+        if detector and root and not root.Anchored and not player:GetAttribute("InCutscene") then
+            local t=detector.Parent.Position
+            local pos=Vector3.new(13,6.6,t.Z)
+            player.Character:PivotTo(CFrame.lookAt(pos,Vector3.new(t.X,pos.Y,t.Z)))
+            root.AssemblyLinearVelocity=Vector3.zero
+            notify("Đã tới AniDance")
+            return
+        end
+        task.wait(.3)
+    until os.clock()>deadline
+    notify("Chưa tải được máy AniDance")
+end
+local function dancePress(btn)
+    local pos=clickable(btn)
+    if not pos or not virtual or not supported then return false end
+    virtual:SendMouseButton(pos,Enum.UserInputType.MouseButton1,true,0)
+    task.defer(function() pcall(function() virtual:SendMouseButton(pos,Enum.UserInputType.MouseButton1,false,0) end) end)
+    return true
+end
+function dance.tick()
+    if not dance.on or not ready() or inBattle() then return end
+    local screen=at(pg,"AniDance_Ui")
+    local f=at(screen,"Field")
+    local now=os.clock()
+    if not visible(f) then
+        if now<dance.nextStart then return end
+        dance.nextStart=now+4
+        local d=dance.machine()
+        local root=rig()
+        if root and d then
+            local dist=(root.Position-d.Parent.Position).Magnitude
+            if dist<=d.MaxActivationDistance then
+                fireclickdetector(d,dist,"mouseclick")
+            elseif dance.played and dist<45 and not root.Anchored then
+                dance.played=false
+                task.spawn(dance.travel)
+            end
+        end
+        return
+    end
+    dance.played=true
+    if usable(at(f,"Start")) then
+        if now>=dance.nextStart then
+            dance.nextStart=now+2
+            table.clear(dance.notes)
+            dancePress(f.Start)
+        end
+        return
+    end
+    for i=1,24 do
+        local note=at(f,"Note"..i)
+        if not note or not note.Visible then dance.notes[i]=nil; continue end
+        local center=note.AbsolutePosition+note.AbsoluteSize/2
+        local last=dance.notes[i]
+        local best,lane,dy=math.huge,nil,0
+        for j=1,4 do
+            local target=at(f,"Target"..j)
+            if target then
+                local delta=center-target.AbsolutePosition-target.AbsoluteSize/2
+                if math.abs(delta.X)<best then best,lane,dy=math.abs(delta.X),j,delta.Y end
+            end
+        end
+        local hit=last and last.hit and math.abs(dy-last.y)<f.AbsoluteSize.Y*.3
+        if lane and best<40 and not hit and (math.abs(dy)<=10 or (last and last.y*dy<0 and math.abs(dy)<45)) then
+            local tap=at(f,"Tap"..lane)
+            if usable(tap) then
+                hit=dancePress(tap)
+            else
+                local key=Enum.KeyCode[({ "A","S","W","D" })[lane]]
+                if supported and virtual and not UIS:IsKeyDown(key) then
+                    virtual:SendKey(true,key,false)
+                    task.delay(.035,function() pcall(function() virtual:SendKey(false,key,false) end) end)
+                    hit=true
+                end
+            end
+        end
+        dance.notes[i]={y=dy,hit=hit}
+    end
+end
+button(move,"Tele tới AniDance","Từ Shibuya hoặc Mall. Tắt farm, quest, bay và nhặt đồ.",dance.travel)
+move:Toggle({Title="AniDance • Auto Play + Start",Desc="Tự chơi và bắt đầu ván tiếp theo. Có thể tiêu Berry. F8 tạm dừng.",Value=false,Callback=function(v)
+    dance.on=v
+    dance.played=false
+    if v then halt() end
+end})
+connect(Run.RenderStepped,function()
+    if not active or not dance.on then return end
+    local ok,err=pcall(dance.tick)
+    if not ok then dance.on=false; warn(tostring(err)); notify("AniDance đã dừng vì lỗi") end
+end)
 local routeDestination=opt.zone
 move:Dropdown({Title="Khu muốn tới",Values=zones,Value=routeDestination,Multi=false,Callback=function(v)
     routeDestination=type(v)=="table" and v[1] or v
@@ -1434,6 +1546,7 @@ local function openStats()
     return false
 end
 local function update()
+    if dance.on and not inBattle() then halt(); return end
     if not active then return end
     local root,h=rig()
     performance(false)
