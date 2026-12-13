@@ -69,7 +69,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local opt={antiAFK=true, farm=false, battle=false, area="Gần nhất", range=250,
-    dmgAtk=18, dmgDef=8, showDamage=true, catchOnce=false,
+    showDamage=true, catchOnce=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catch=false, slot=1, quest=false, talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
     esp=false, names=true, health=true, dist=true, limit=350, custom=nil, color="Ngọc",
@@ -737,26 +737,32 @@ end
 local env=getgenv()
 local old=env.AquaAnimonClose
 if type(old)=="function" then pcall(old) end
-local damageLabels={}
+local damageLabels=setmetatable({}, {__mode="k"})
 local specialMoves={}
 for id in string.gmatch("AirPunch,FireArrow,WorldCuttingSlash,DismantleCross,FallingLights,Fuga,SpiderWeb,MalevolentShrine,FrozenDeath,SlashVoid,RiftSlashes,Shadowstorm,PortalHit,DimensionCuts,OrbsOfDarkness,AtomicPortal,KitchenSlicer,TripleLife,AetherShot,SoulArrows,ArcBolt,CruelSun,SolarExplosion,TimeStopGear,SpiralShurikenGear,GiganticRoar,GiganticMeteor,PsychicBlast,YellowExplosion,EraserShotVolley,GetsugaRequiem,ElThor,ElTora,ElRaigo,JudgementCut,AbyssalExcalibur,CrimsonBarrage,SoulSnatcher,CosmicNuke,Kamehameha,CellBarrier,CelestialBeam,HeavensBolt,PiercingBlood,JudgementVoidSlash,DivineRoar,Rasengan,ReversalRed1,RasenganCombo,MeteorStrike,AngryKamehameha,SpiritShot,FoxSummon,FoxRoar,CurseQueenCalamity,DuskCannon,UmbralBomb,UmbraVolley,MoonFang,CrossFang,DreadCannon,BlackMoonFang,RecoilBlast,AbyssMaw,StormBrand,OozeBeam,BlazeShot,PyreEruption,MindWallCrush,RepulseWave,MeteorRain,StringCage,MirrorVolley,Surf,RimuruVortex,RimuruLightning,RimuruGluttony,TripleShot,DirectPull,BloodShower,Supernova,DismantleTechnique,CollateralStream,CursedElectricalCurrent,NailBullet,AtomicRadiation,SphereOfDestruction,CataclysmicOrb,DestroyersWrath,Hakai,KiBlast,GodKamehameha,UniversalSpiritBomb,CutsceneLordBills,CutsceneSaiyan,CutsceneBlackSwordsmanArmor,CutsceneBlackSwordsmanStrike,CutsceneSoulReaper,CutsceneSoulReaperBankai,Cutscene01,Cutscene02,Cutscene03,Cutscene04,CutsceneEnragedEsper,CutsceneDevilSwordsman,Cutscene05,CutsceneKingOfCurses,CutsceneHawkEyes,Cutscene06,Cutscene07,Cutscene08,Cutscene09,Cutscene10,Cutscene11,Cutscene12,Cutscene13,Cutscene14,Cutscene15,CutsceneLightAdmiral,CutsceneKingOfCurses2,Cutscene16,CutsceneRestlessGambler,CutsceneLawyer,Cutscene17,Cutscene18,Cutscene19,Cutscene20,Cutscene21,Cutscene22,Cutscene23,Cutscene24,Cutscene25,Cutscene26,Cutscene27,Cutscene28,CutsceneSoulReaper2,Cutscene29,Cutscene30,Cutscene31,Cutscene32,Cutscene33,Cutscene34,Cutscene35,Cutscene36,Cutscene37,Cutscene38,Cutscene39,Cutscene40,UchihaMight,ItoItoBarrage,ItoItoClash,GravitionAttack,StrongPunch,MageBlast,MageBlast2,MageSpike,MageTornado,MarineShot,MarineBarrage,SpiderAcid,SpiderWebShot,DemonKingLava,DemonKingMeteor,DemonKingRoar,CurseSpit,CurseBlast,CoyotePistolGear,HakaiGear,HollowPurpleGear,CutsceneExplosionGear,CutsceneHakiGear,FullPowerKamehameha,IceForm","[^,]+") do specialMoves[id]=true end
 local digitOffsets={["6,6"]="0",["133,6"]="1",["207,6"]="2",["338,6"]="3",["455,6"]="4",["590,6"]="5",["6,145"]="6",["122,145"]="7",["261,145"]="8",["379,145"]="9"}
 local typeIcons={Air="79483558907638",Dark="88147736516014",Demon="111087426444874",Dragon="104519483308971",Electric="103119584110113",Fighting="128226159489576",Fire="76572390654306",Ground="130569807304194",Ice="134896520755004",Leaf="110251585006823",Light="133525458711681",Normal="89962051438076",Power="129180709907244",Psychic="130256126834577",Shadow="128610041160515",Summon="72238382321921",Water="122293559553940",Weapon="77617206390189"}
 local function drawerStat(panel,index)
-    local frame=at(panel,"DrawerStripClip","Strip")
-    frame=frame and frame:FindFirstChild("Value"..index,true)
+    local strip=at(panel,"DrawerStripClip","Strip")
+    local frame=strip and strip:FindFirstChild("Value"..index,true)
     if not frame then return nil end
     local glyphs={}
     for _,icon in ipairs(frame:GetDescendants()) do
-        if icon:IsA("ImageLabel") and icon.Visible and icon.Image:find("125556263208319",1,true) then
-            local key=icon.ImageRectOffset.X..","..icon.ImageRectOffset.Y
-            local digit=digitOffsets[key]
-            if digit then table.insert(glyphs,{x=icon.AbsolutePosition.X,digit=digit}) end
+        if icon:IsA("ImageLabel") and icon.Visible then
+            if not icon.Image:find("125556263208319",1,true) then return nil end
+            local digit=digitOffsets[icon.ImageRectOffset.X..","..icon.ImageRectOffset.Y]
+            if not digit then return nil end
+            table.insert(glyphs,{x=icon.AbsolutePosition.X,digit=digit})
+        elseif icon:IsA("TextLabel") and icon.Visible and icon.Text~="" then
+            return tonumber(icon.Text:match("^%s*(%d+)%s*$"))
         end
     end
     table.sort(glyphs,function(a,b) return a.x<b.x end)
     local digits={}
-    for _,glyph in ipairs(glyphs) do table.insert(digits,glyph.digit) end
+    for i,glyph in ipairs(glyphs) do
+        if i>1 and glyphs[i-1].x==glyph.x then return nil end
+        digits[i]=glyph.digit
+    end
     return tonumber(table.concat(digits))
 end
 local function matchesType(panel,moveType)
@@ -773,11 +779,15 @@ local function matchesType(panel,moveType)
     return false
 end
 local function updateDamageLabels()
+    for label in pairs(damageLabels) do
+        if label.Parent then label.Visible=false else damageLabels[label]=nil end
+    end
+    if not opt.showDamage or not inBattle() then return end
     local b=battleUI()
     local panel=at(b,"MovePanel")
     if not panel then return end
     local levelLabel=at(b,"PlayerPanel","LevelLabel")
-    local level=levelLabel and tonumber(levelLabel.Text:match("%d+")) or 1
+    local level=levelLabel and tonumber(levelLabel.Text:match("%d+"))
     local playerPanel=at(b,"PlayerPanel")
     local enemyPanel=at(b,"EnemyPanel")
     for i=1,4 do
@@ -810,8 +820,12 @@ local function updateDamageLabels()
             local special=specialMoves[tostring(move:GetAttribute("MoveId"))]==true
             local attack=playerPanel and drawerStat(playerPanel,special and 3 or 1) or nil
             local defense=enemyPanel and drawerStat(enemyPanel,special and 4 or 2) or nil
-            attack=attack or opt.dmgAtk
-            defense=defense or opt.dmgDef
+            if power<=0 then label.Text=""; continue end
+            if not level or not attack or attack<=0 or not defense or defense<=0 or player:GetAttribute("BattleKind")=="horde" then
+                label.Text="DMG ?"
+                label.Visible=visible(panel)
+                continue
+            end
             local stab=matchesType(playerPanel,move:GetAttribute("MoveType")) and 1.5 or 1
             local base=math.floor(((2*level/5+2)*power*math.max(1,attack)/math.max(1,defense))/50)+2
             local low=effect==0 and 0 or math.max(1,math.floor(base*effect*stab*.85))
@@ -899,9 +913,7 @@ end
 local info=button(farm,"Sẵn sàng","Bấm để tạm dừng hoặc tiếp tục. RightShift chỉ ẩn hoặc hiện menu.",pause)
 toggle(farm,"Auto Farm","farm","Chỉ tìm bụi cỏ. Dừng di chuyển khi vào trận.")
 toggle(farm,"Auto Battle","battle","Tự chọn chiêu qua VirtualInput trong Roblox.")
-toggle(farm,"Hiện damage ước tính","showDamage","Đọc chỉ số từ bảng dưới HP, tính STAB và khắc hệ. Chưa tính chí mạng và buff.")
-slider(farm,"Attack dự phòng khi chưa đọc được","dmgAtk",1,500)
-slider(farm,"Defense dự phòng khi chưa đọc được","dmgDef",1,500)
+toggle(farm,"Hiện damage ước tính","showDamage","Đọc chỉ số từ bảng dưới HP, tính STAB và khắc hệ. Dùng chỉ số sau buff. DMG ? khi thiếu dữ liệu hoặc gặp nhóm. Chưa tính chí mạng.")
 local function areas()
     updateMap()
     local seen,options={},{"Gần nhất","Giữ khu"}
@@ -1285,7 +1297,8 @@ local damageUpdatedAt=0
 connect(Run.Heartbeat,function()
     if active and os.clock()-damageUpdatedAt>=.4 then
         damageUpdatedAt=os.clock()
-        pcall(updateDamageLabels)
+        local ok,err=pcall(updateDamageLabels)
+        if not ok and not env.AquaDamageWarning then env.AquaDamageWarning=true; warn(tostring(err)) end
     end
 end)
 connect(Run.Heartbeat,function()
