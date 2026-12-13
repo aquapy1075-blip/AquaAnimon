@@ -78,7 +78,7 @@ local travelling=false
 local trainers={on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 local opt={learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
-    zone="Route 1", targets={}, weaken=true, catchHP=25, catch=false, slot=1, quest=false, talk=false, swap=false, ending=false,
+    zone="Route 1", targets={}, weaken=true, catchHP=25, catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
     esp=false, names=true, health=true, dist=true, limit=350, custom=nil, color="Mint",
     cap=false, fps=60, background=false, bgfps=15, hide3d=false}
@@ -457,9 +457,9 @@ local function dialogue()
     local bubble=at(pg,"World","DialogueBubble","Bubble")
     if not visible(bubble) then return false end
     say("Dialogue")
-    if trainers.on then
+    if trainers.on or opt.sideQuest then
         trainers.continueText(bubble)
-    elseif opt.talk or opt.quest then
+    elseif opt.talk then
         local skip=at(bubble,"Skip")
         if usable(skip) then click(skip) else advance(bubble.Parent) end
     end
@@ -479,7 +479,7 @@ local function battleStep()
     if kind=="horde" and selectedInGroup() then say("Selected target in horde • catch manually"); return end
     if not visible(b) or (enemy and enemy:GetAttribute("BattleEnding")) then
         say("Waiting for transition")
-        if opt.ending or opt.quest or trainers.on then
+        if opt.ending or opt.sideQuest or trainers.on then
             if not advance(at(pg,"Battle","LevelUp_Ui")) then advance(at(pg,"BattleNotify")) end
         end
         return
@@ -624,12 +624,11 @@ local function battleStep()
     end
 end
 
-local marked,items,bushes={},{},{}
+local items,bushes={},{}
 local map,added,anchor,lockedArea=nil,nil,nil,nil
 local pickupTarget,pickupUntil
 local function index(x)
-    if x.Name=="QuestGuideMarker" and x:IsA("BillboardGui") then marked[x]=true
-    elseif x:IsA("ClickDetector") or (x:IsA("ProximityPrompt") and x.ActionText=="Interact") then
+    if x:IsA("ClickDetector") or (x:IsA("ProximityPrompt") and x.ActionText=="Interact") then
         local model=x.Parent
         while model and model~=map do
             local name=model.Name:lower():gsub("%W","")
@@ -651,7 +650,7 @@ local function updateMap()
     local m=currentMap()
     if map==m then return end
     if added then added:Disconnect(); added=nil end
-    map,marked,items,bushes,anchor,lockedArea=m,{},{},{},nil,nil
+    map,items,bushes,anchor,lockedArea=m,{},{},nil,nil
     if m then
         added=m.DescendantAdded:Connect(index)
         for _,x in ipairs(m:GetDescendants()) do index(x) end
@@ -847,32 +846,11 @@ function trainers.step(root,h)
     root.AssemblyLinearVelocity=Vector3.zero
     say("Approaching trainer • "..best.Name)
 end
-local function navigate(root,h)
+local function navigate(root,h,questArea)
     updateMap()
     if not map then halt(); say("Waiting for map"); return end
     local pos=root.Position
-    if opt.quest then
-        local best,point,source=math.huge,nil,nil
-        for x in pairs(marked) do
-            if not x:IsDescendantOf(map) then marked[x]=nil
-            elseif x.Enabled then
-                local obj=x.Adornee or x.Parent
-                local dst=where(obj)
-                if dst and (dst-pos).Magnitude<best then best,point,source=(dst-pos).Magnitude,dst,obj end
-            end
-        end
-        if point then
-            say("Quest marker • "..math.floor(best).." studs")
-            if best>4 then go(root,h,point) else
-                halt()
-                local model=source:FindFirstAncestorOfClass("Model")
-                local prompt=(model or source):FindFirstChildWhichIsA("ProximityPrompt",true)
-                if prompt and prompt.ActionText=="Talk" and where(prompt.Parent) and (where(prompt.Parent)-pos).Magnitude<=prompt.MaxActivationDistance then interact(prompt) end
-            end
-            return
-        end
-    end
-    if opt.collect then
+    if opt.collect and not questArea then
         local best,part,pick,object=opt.radius,nil,nil,nil
         local now=os.clock()
         for obj,entry in pairs(items) do
@@ -907,14 +885,15 @@ local function navigate(root,h)
         end
     end
     if pickupTarget then pickupTarget=nil; halt() end
-    if opt.quest and not opt.farm then halt(); say("Waiting for quest marker"); return end
-    if not opt.farm then halt(); say("Waiting for battle or items"); return end
+    if not opt.farm and not questArea then halt(); say("Waiting for battle or items"); return end
+    local searchArea=questArea or opt.area
     if anchor and math.abs(anchor.Y-pos.Y)>60 then anchor,bush,avoid,lockedArea=nil,nil,nil,nil end
     anchor=anchor or pos
     local areaFound=false
     for obj,area in pairs(bushes) do
-        if obj.Parent and area==opt.area then areaFound=true; break end
+        if obj.Parent and area==searchArea then areaFound=true; break end
     end
+    if bush and questArea and bushes[bush]~=questArea then bush=nil end
     if bush and (not bush:IsDescendantOf(map) or os.clock()>stuckAt or (flat(where(bush),pos)<3.5 and math.abs(where(bush).Y-pos.Y)<6)) then
         avoid,bush=bush,nil
     end
@@ -924,7 +903,7 @@ local function navigate(root,h)
         local forward=velocity.Magnitude>2 and velocity.Unit or Vector3.zero
         for obj,area in pairs(bushes) do
             if not obj:IsDescendantOf(map) then bushes[obj]=nil
-            elseif (opt.area=="Nearest" or opt.area=="Lock Area" or area==opt.area or (not areaFound and area=="Shibuya Sewers")) and (not lockedArea or area==lockedArea) and (where(obj)-anchor).Magnitude<=opt.range then
+            elseif (searchArea=="Nearest" or searchArea=="Lock Area" or area==searchArea or (not questArea and not areaFound and area=="Shibuya Sewers")) and (questArea or not lockedArea or area==lockedArea) and (questArea or (where(obj)-anchor).Magnitude<=opt.range) then
                 local d=flat(where(obj),pos)
                 if obj~=avoid and d>=4 and os.clock()>(tries[obj] or 0) and math.abs(where(obj).Y-pos.Y)<20 then
                     local direction=(where(obj)-pos)*Vector3.new(1,0,1)/d
@@ -936,7 +915,7 @@ local function navigate(root,h)
         stuckAt=os.clock()+math.max(12,best/math.max(h.WalkSpeed,1)*2+4)
     end
     if not bush then halt(); avoid=nil; say("No encounters within range"); return end
-    if opt.area=="Lock Area" then lockedArea=bushes[bush] end
+    if searchArea=="Lock Area" then lockedArea=bushes[bush] end
     say("Wild • "..bushes[bush])
     local selectedPatch=bush
     local dst=where(bush)
@@ -1687,6 +1666,109 @@ local function choice(page,title,k,vals)
         end
     end})
 end
+local side={rows={},labels={},byId={},givers={},defs={},seen={},nextAt=0,refreshAt=0,revision=0,claimAt=0,
+    loading=false,ready=false,menu=nil,sync=false,stamp="",key="",focus=nil,focusAt=0,attempts=0,mask="",goal=nil}
+function side.reset()
+    side.seen={}
+    side.focus=nil
+    side.attempts=0
+    side.nextAt=os.clock()+.7
+    side.goal=nil
+    side.claimAt=0
+end
+function side.render()
+    if not side.menu then return end
+    local names,ids,labels={},{},{}
+    local function add(id)
+        local row=side.rows[id]
+        local def=side.defs[id]
+        local giver=side.givers[id]
+        if not row and not giver then return end
+        local name=(def and def.name) or (row and row.name) or id
+        local status=row and (row.done and "[Done] " or "[Active] ") or ""
+        local area=giver and tostring(giver.map):match("%((.-)%)")
+        local title=status..(area and area.." / " or "")..(giver and giver.npc.." • " or "")..name
+        if ids[title] then title=title.." ("..id..")" end
+        ids[title],labels[id]=id,title
+        table.insert(names,title)
+    end
+    for id in pairs(side.defs) do add(id) end
+    for id in pairs(side.rows) do if not labels[id] then add(id) end end
+    table.sort(names)
+    local key=table.concat(names,"|")
+    if key==side.key then return end
+    side.labels,side.byId=ids,labels
+    side.sync=true
+    local ok,err=pcall(function()
+        side.menu:Refresh(names)
+        if labels[opt.sideId] then side.menu:Select(labels[opt.sideId]) end
+    end)
+    side.sync=false
+    if ok then side.key=key else warn(tostring(err)) end
+end
+function side.receive(data)
+    if type(data)~="table" or type(data.sideQuests)~="table" then return end
+    local rows={}
+    for _,q in pairs(data.sideQuests) do
+        if type(q)=="table" and q.id then rows[q.id]=q end
+    end
+    side.rows=rows
+    side.revision=side.revision+1
+    side.ready=true
+    side.render()
+end
+function side.refresh()
+    if side.loading then return end
+    side.loading=true
+    side.refreshAt=os.clock()+12
+    local rev=side.revision
+    task.spawn(function()
+        local ok,err=pcall(function()
+            local rs=game:GetService("ReplicatedStorage")
+            local rem=at(rs,"Remotes","QuestRemotes")
+            if not rem then return end
+            local defs=require(at(rs,"Data","QuestData"))
+            side.defs=defs.SideQuests
+            local raw=rem:GetAttribute("SideGivers")
+            if raw then
+                for id,list in pairs(http:JSONDecode(raw)) do
+                    if list[1] then side.givers[id]=list[1] end
+                end
+            end
+            local data=rem.Quest_GetState:InvokeServer()
+            if not active then return end
+            if rev==side.revision then side.receive(data) else side.render() end
+        end)
+        side.loading=false
+        if not ok then warn("[Aqua] Side quests: "..tostring(err)) end
+    end)
+end
+function side.done(id)
+    local q=side.rows[id]
+    return q and q.done==true
+end
+function side.setup(page)
+    side.menu=page:Dropdown({Title="Side Quest • NPC",Values={},Multi=false,AllowNone=true,Callback=function(v)
+        if side.sync then return end
+        local id=side.labels[type(v)=="table" and v[1] or v]
+        if id and id~=opt.sideId then
+            opt.sideId=id
+            side.reset()
+            if side.done(id) then opt.sideQuest=false end
+        end
+    end})
+    toggle(page,"Auto Side Quest","sideQuest","Visit the selected NPC, follow supported objectives and return for rewards. Enable Auto Battle for fights.")
+    button(page,"Refresh Quests","Reload quest progress. [Done] means the objective is complete.",side.refresh)
+    button(page,"Show Objective","Show the selected quest step and restart navigation.",function()
+        local q=side.rows[opt.sideId]
+        notify(q and q.text or side.byId[opt.sideId] or "Select a quest first.")
+        side.reset()
+        side.refresh()
+    end)
+    local event=at(game:GetService("ReplicatedStorage"),"Remotes","QuestRemotes","Quest_Update")
+    if event then connect(event.OnClientEvent,side.receive) end
+    side.refresh()
+end
 local farm=win:Tab({Title="Farming",Icon="leaf"})
 local npcPage=win:Tab({Title="Trainers",Icon="users"})
 local chat=win:Tab({Title="Battle",Icon="swords"})
@@ -1899,7 +1981,7 @@ syncZone=function(area)
 end
 toggle(shiny,"Auto Catch Shinies","catch","Throw one standard AniCell per shiny without attacking.")
 shiny:Paragraph({Title="Shiny Protection",Desc="Always on. If rarity is unclear, attacks pause. Press F7 only if the target is normal."})
-toggle(story,"Auto Main Quest","quest","Follow the active main quest marker and advance dialogue.")
+side.setup(story)
 toggle(story,"Auto Dialogue","talk","Advance text without choosing purchases or move changes.")
 toggle(chat,"Auto Swap","swap","Auto Battle also selects a teammate when prompted.")
 toggle(chat,"Auto Continue","ending","Advance battle results and level-up screens.")
@@ -1954,7 +2036,7 @@ local function healDoor(map)
 end
 if not healMaps[opt.healZone] then opt.healZone="Route 1" end
 choice(travelPage,"Healing Center","healZone",{"Route 1","Shibuya","Dawn Island","Marine Ford"})
-local function followMaps(path,dest,zone,heal)
+local function followMaps(path,dest,zone,heal,keepGoing)
     for i=1,#path+1 do
         local leg=path[i]
         local expected=leg and leg.from or dest
@@ -1962,6 +2044,7 @@ local function followMaps(path,dest,zone,heal)
         local stable,previous,previousRoot,previousMap
         local stage=("Step %d/%d • %s"):format(i,#path+1,expected)
         while true do
+            if keepGoing and not keepGoing() then return end
             if not active or paused or inBattle() or player:GetAttribute("InRaid") then return end
             local map=currentMap()
             local root,h=rig()
@@ -2103,7 +2186,7 @@ local function travelHeal()
         return
     end
     trainers.stop()
-    opt.farm,opt.quest,opt.fly,opt.collect=false,false,false,false
+    opt.farm,opt.sideQuest,opt.fly,opt.collect=false,false,false,false
     halt()
     restoreMove()
     pcall(saveConfig)
@@ -2127,7 +2210,7 @@ function dance.travel()
     if not root or not h or h.Health<=0 or root.Anchored then return end
     halt()
     trainers.stop()
-    opt.farm,opt.quest,opt.fly,opt.collect=false,false,false,false
+    opt.farm,opt.sideQuest,opt.fly,opt.collect=false,false,false,false
     restoreMove()
     if gate then player.Character:PivotTo(gate.CFrame*CFrame.new(0,2,0)) end
     local deadline=os.clock()+25
@@ -2269,7 +2352,7 @@ local function karooTravel()
     local root=rig()
     if not root or root.Anchored then return end
     trainers.stop()
-    opt.farm,opt.fly,opt.quest,opt.collect=false,false,false,false
+    opt.farm,opt.fly,opt.sideQuest,opt.collect=false,false,false,false
     halt()
     restoreMove()
     if gate then player.Character:PivotTo(gate.CFrame*CFrame.new(0,2,0)) end
@@ -2416,7 +2499,7 @@ button(travelPage,"Teleport to Area","Wait for each map to load before continuin
         local route=mapPath(dest[1])
         if not route then notify("No route from here to "..routeDestination); return end
         trainers.stop()
-    opt.farm,opt.quest,opt.fly=false,false,false
+    opt.farm,opt.sideQuest,opt.fly=false,false,false
         halt()
         restoreMove()
         local zone=routeDestination
@@ -2432,7 +2515,7 @@ button(travelPage,"Teleport to Area","Wait for each map to load before continuin
     local hit=world:Raycast(origin,Vector3.new(0,-12,0),params)
     if not hit then notify("No ground found at "..routeDestination); return end
     trainers.stop()
-    opt.farm,opt.quest,opt.fly=false,false,false
+    opt.farm,opt.sideQuest,opt.fly=false,false,false
     halt()
     restoreMove()
     player.Character:PivotTo(CFrame.new(hit.Position+Vector3.new(0,4,0)))
@@ -2680,6 +2763,252 @@ function learn.step()
     end
     return false
 end
+side.targets={
+    gramps_wife={{"Granny"}},parent_kid={{"Kid2","Room(Lab)"}},dash_mom={{"Mr.Dash"}},
+    hunter_license={{"Hunter License","Room(AniCenter)"}},running_late={{"GateBoyfriend"}},
+    not_speaking={{"Brian"}},the_line={{"LineFront"}},
+    shelby_creep={{"Rob Banks|Chris P. Bacon","Room(ShibuyaPoliceStation)"}},
+    case_delivery={{"Receoptionest|Receptionist|AniCorpReceptionist","Room(AniCorpLobby)"}},
+    dealer_deals={{"Random Cop"}},mr_cool_tribute={{"MrCool|GraffitiArtist|Artist"}},
+    dawn_quality_control={{"LeftoversChef"},{"Zalekoth"}},
+    dawn_whats_chasing={{"SeaKnight|Sea Knight"}},dawn_route2_giant={{"GiantLongnose|LongnoseGiant"}},
+    dawn_festival={[2]={"FestivalChampion"}},picnic_delivery={{"GrassWatcher"}},
+    station_delivery={{"FountainLoner"}},
+}
+side.groups={
+    street_pot={"streetbattlerdaichi","streetbattlerrei"},
+    road_rage={"siteguard","constructiongrunt","constructionworker","constructionboy"},
+    lab_pests={"lablawyer","labratio","labovertime","labpest"},
+    dawn_bandit_waters={"booeybandit","buoybandit"},
+    dawn_road_champion={"islanderpair","route2islander"},
+    kid_pirates={"kidpirate","piratekid"},
+    medic_rounds={"hurtmarine","injuredmarine","woundedmarine"}
+}
+function side.room(name)
+    if not name or name=="" then return "" end
+    return tostring(name):match("^Room%((.+)%)$") or name
+end
+function side.door(m,room)
+    local key=side.room(room)
+    for _,v in ipairs(m:GetDescendants()) do
+        if v.Name=="EntranceTrigger" and v:IsA("BasePart") and not v:FindFirstAncestor("BattleScenes") then
+            local a=v.Parent
+            for _=1,3 do
+                if not a or a==m then break end
+                if side.room(a:GetAttribute("RoomName") or a.Name)==key then return v end
+                a=a.Parent
+            end
+        end
+    end
+    return nil
+end
+function side.exit(room)
+    if not room then return end
+    for _,v in ipairs(room:GetDescendants()) do
+        if v:IsA("BasePart") and (v.Name=="ExitTrigger" or v.Name=="DoorExit" or v.Name=="RoomExit" or (v.Name:match("Door$") and v.Size.Y<1)) then return v end
+    end
+    return nil
+end
+function side.matches(v,id,group)
+    if not v:IsA("Model") or not v:FindFirstChild("HumanoidRootPart") then return false end
+    if id=="road_rage" and v:GetAttribute("StoryEvent") then return false end
+    if v:GetAttribute("Defeated")==true or v:GetAttribute("Fainted")==true then return false end
+    local name=(v.Name.." "..tostring(v:GetAttribute("TrainerClass")).." "..tostring(v:GetAttribute("TrainerName"))):lower():gsub("%W","")
+    for _,word in ipairs(group) do if name:find(word,1,true) then return true end end
+    return id=="lab_pests" and v:GetAttribute("ScoutSpecies")~=nil
+end
+function side.find(area,id,names,group,root)
+    if not area then return end
+    local best,distance
+    for _,v in ipairs(area:GetDescendants()) do
+        if not v:FindFirstAncestor("BattleScenes") and not v:FindFirstAncestor("BattleScene") and (area.Name:match("^Room%(") or not v:FindFirstAncestor("Rooms"))
+            and (v:IsA("Model") or v:IsA("BasePart")) and not side.seen[v:GetFullName()] then
+            local match=false
+            if group then match=side.matches(v,id,group)
+            elseif names then
+                for name in names:gmatch("[^|]+") do if v.Name==name then match=true; break end end
+            end
+            if match then
+                local dist=(v:GetPivot().Position-root.Position).Magnitude
+                if not distance or dist<distance then best,distance=v,dist end
+            end
+        end
+    end
+    return best
+end
+function side.approach(x,root,h,trigger)
+    local part=x:FindFirstChild("HumanoidRootPart") or x
+    local pos=part:GetPivot().Position
+    local d=(root.Position-pos).Magnitude
+    local cd=x:FindFirstChildWhichIsA("ClickDetector",true)
+    local prompt=x:FindFirstChildWhichIsA("ProximityPrompt",true)
+    local reach=trigger and 3.5 or math.min(8,cd and cd.MaxActivationDistance>0 and cd.MaxActivationDistance or 5)
+    say("Side quest • "..x.Name.." • "..math.floor(d).." studs")
+    if d>reach then
+        if trigger and d<9 then halt(); h:MoveTo(pos) else go(root,h,pos) end
+        return
+    end
+    halt()
+    if trigger then
+        h:MoveTo(pos)
+        side.nextAt=os.clock()+1.5
+        return
+    end
+    side.focus=x
+    side.focusAt=os.clock()
+    side.attempts=side.attempts+1
+    side.nextAt=os.clock()+4
+    if cd and cd.MaxActivationDistance>0 then
+        pcall(fireclickdetector,cd,d,"mouseclick")
+    elseif prompt and prompt.Enabled then
+        pcall(function()
+            prompt:InputHoldBegin()
+            task.delay(prompt.HoldDuration+.1,function() if prompt.Parent then prompt:InputHoldEnd() end end)
+        end)
+    else
+        h:MoveTo(pos)
+    end
+end
+function side.wait(msg)
+    halt()
+    say("Side quest • "..msg)
+    side.nextAt=os.clock()+1.5
+end
+function side.step(root,h)
+    local now=os.clock()
+    if now<side.nextAt then halt(); return end
+    if now>=side.refreshAt then side.refresh() end
+    if opt.sideId=="" then opt.sideQuest=false; halt(); notify("Choose a side quest first."); return end
+    if not side.ready then side.wait("Loading quest progress"); return end
+    local id=opt.sideId
+    local q=side.rows[id]
+    local info=side.givers[id]
+    local def=side.defs[id]
+    local stage=q and q.currentStep or 0
+    local stamp=id.."|"..tostring(stage).."|"..tostring(q and q.done)
+    if stamp~=side.stamp then
+        side.stamp=stamp
+        side.reset()
+        halt()
+        return
+    end
+    if side.done(id) then
+        halt()
+        if not q.claimed and def and def.rewards and side.claimAt==0 then
+            side.claimAt=now
+            local claim=at(game:GetService("ReplicatedStorage"),"Remotes","QuestRemotes","Quest_ClaimReward")
+            if claim and claim:IsA("RemoteEvent") then claim:FireServer(id) end
+            side.nextAt=now+2
+            side.refreshAt=0
+            return
+        end
+        opt.sideQuest=false
+        notify("[Done] "..(q.name or id)..(def and def.rewards and not q.claimed and " • Check reward in journal" or ""))
+        return
+    end
+    if not info then
+        opt.sideQuest=false
+        notify(q and q.text or "No NPC for this quest")
+        side.wait(q and q.text or "Select a side quest")
+        return
+    end
+    if opt.fly or h.WalkSpeed<=0 or root.Anchored or player:GetAttribute("InCutscene") or player:GetAttribute("InRaid") then
+        side.wait("Waiting for movement")
+        return
+    end
+    local m=currentMap()
+    if not m then side.wait("Waiting for map"); return end
+    local room,who,dest=info.room,info.npc,info.map
+    local group
+    local wild=q and stage==1 and (id=="dawn_clear_shallows" or id=="dawn_buster_call")
+    if wild then room=nil
+    elseif q then
+        local taskInfo=side.targets[id] and side.targets[id][stage]
+        if taskInfo then who,room=taskInfo[1],taskInfo[2]
+        elseif stage==1 and side.groups[id] then group=side.groups[id]
+        end
+    end
+    local cur=player:GetAttribute("CurrentRoom")
+    if type(cur)~="string" or cur=="" then cur=nil end
+    if player:GetAttribute("InIndoorArea") and not cur then
+        local door=at(world,"SharedRooms","Room(AniCenter)","AniDoor")
+        if door and (root.Position-door.Position).Magnitude<160 then cur="Room(AniCenter)"
+        else side.wait("Leave the current room"); return end
+    end
+    if cur and (side.room(cur)~=side.room(room) or dest~=m.Name) then
+        local exit=side.exit(at(m,"Rooms","Room("..side.room(cur)..")") or at(world,"SharedRooms","Room("..side.room(cur)..")"))
+        if exit then side.approach(exit,root,h,true) else side.wait("Exit "..cur.." to continue") end
+        return
+    end
+    if dest~=m.Name then
+        local route=mapPath(dest)
+        if not route then side.wait("Travel to "..tostring(dest)); return end
+        halt()
+        side.nextAt=now+6
+        travelTask(function() followMaps(route,dest,"Side Quest",false,function() return opt.sideQuest and opt.sideId==id end) end)
+        return
+    end
+    if wild then
+        if not opt.battle then side.wait("Enable Auto Battle for Route 2"); return end
+        navigate(root,h,"Dawn Island")
+        return
+    end
+    if room and not cur then
+        local entry=side.door(m,room)
+        if entry then side.approach(entry,root,h,true) else side.wait("Enter "..room) end
+        return
+    end
+    local area=room and (at(m,"Rooms",room) or at(world,"SharedRooms",room)) or m
+    if room and area==m then side.wait("Loading "..room); return end
+    local x=side.goal
+    if not x or not x:IsDescendantOf(area) or side.seen[x:GetFullName()] then
+        x=side.find(area,id,who,group,root)
+        if not x and group and next(side.seen) then x=side.find(area,id,info.npc,nil,root) end
+        side.goal=x
+        side.attempts=0
+    end
+    if not x then
+        side.wait(q and q.text or "Looking for "..tostring(who))
+        return
+    end
+    if side.attempts>=2 then
+        if group and x.Name~=info.npc then
+            side.seen[x:GetFullName()]=true
+            side.goal=nil
+        else
+            opt.sideQuest=false
+            side.attempts=0
+            side.nextAt=now+20
+            halt()
+            local msg=q and q.text or "Check prerequisites for "..who
+            say(msg)
+            notify(msg)
+        end
+        return
+    end
+    side.approach(x,root,h,false)
+end
+function side.confirm(box)
+    if not opt.sideQuest or not side.focus or os.clock()-side.focusAt>45 then return false end
+    local q=at(box,"QuestionPanel","Question")
+    if not visible(q) then return false end
+    local line=q.Text:upper():match("^%s*(.-)%s*$")
+    if line=="REMATCH?" then
+        local x=side.focus
+        if click(at(box,"NoButton")) then
+            side.seen[x:GetFullName()]=true
+            side.goal=nil
+            side.focus=nil
+            side.nextAt=os.clock()+2
+        end
+        return true
+    end
+    if line=="ACCEPT QUEST?" or line=="ACCEPT SIDE QUEST?" or line=="START QUEST?" or line=="BATTLE?" then
+        click(at(box,"YesButton"))
+        return true
+    end
+    return false
+end
 local function update()
     switches.sync()
     drops.scan(rig())
@@ -2693,11 +3022,22 @@ local function update()
     if not inBattle() or not opt.weaken then soften.state=nil end
     if not inBattle() and (target or lastBattle) then resetBattle() end
     if not paused then recovery.watch() end
+    if opt.sideQuest and inBattle() then
+        if side.focus and side.focus.Parent and side.groups[opt.sideId] then
+            side.seen[side.focus:GetFullName()]=true
+            side.goal=nil
+        end
+        side.focus=nil
+        side.refreshAt=0
+        side.nextAt=os.clock()+2
+    end
     if trainers.on and inBattle() then trainers.target=nil; trainers.nextAt=os.clock()+3 end
+    if opt.sideQuest and trainers.on then trainers.stop() end
+    if not opt.sideQuest and side.stamp~="" then side.stamp=""; side.reset(); halt() end
     if not inBattle() and trainers.refresh then trainers.refresh(false) end
     if learn.step() then halt(); return end
     if not paused and openStats() then return end
-    if not (opt.eventAuto or trainers.on or opt.farm or opt.battle or opt.quest or opt.catch or opt.talk or opt.swap or opt.ending or opt.collect or #picks()>0) and not paused then
+    if not (opt.eventAuto or trainers.on or opt.farm or opt.battle or opt.sideQuest or opt.catch or opt.talk or opt.swap or opt.ending or opt.collect or #picks()>0) and not paused then
         halt()
         say("Ready")
         return
@@ -2710,11 +3050,11 @@ local function update()
     end
     if not root or not h or h.Health<=0 then halt(); say("Waiting for respawn"); return end
     local confirm=at(mainUI("ConfirmBox_Ui"),"Box")
-    if visible(confirm) then halt(); trainers.rematch(confirm); return end
+    if visible(confirm) then halt(); if not side.confirm(confirm) then trainers.rematch(confirm) end; return end
     if trainers.on and dialogue() then halt(); trainers.nextAt=os.clock()+2; return end
     if inBattle() then halt(); battleStep(); return end
-    if dialogue() then halt(); return end
-    if (opt.ending or opt.quest or trainers.on) and visible(at(pg,"Battle","LevelUp_Ui")) then halt(); advance(at(pg,"Battle","LevelUp_Ui")); return end
+    if dialogue() then halt(); if opt.sideQuest then side.nextAt=os.clock()+1; side.refreshAt=0 end; return end
+    if (opt.ending or opt.sideQuest or trainers.on) and visible(at(pg,"Battle","LevelUp_Ui")) then halt(); advance(at(pg,"Battle","LevelUp_Ui")); return end
     if opt.autoHeal and (opt.farm or trainers.on) then
         if recovery.pending then
             halt()
@@ -2730,9 +3070,10 @@ local function update()
             recovery.home={cf=player.Character:GetPivot(),zone=m.Name}
         end
     end
+    if opt.sideQuest then side.step(root,h); return end
     if opt.eventAuto and drops.step(root,h) then return end
     if trainers.on then trainers.step(root,h); return end
-    if opt.fly or (not opt.farm and not opt.quest and not opt.collect) then halt(); say("Ready"); return end
+    if opt.fly or (not opt.farm and not opt.sideQuest and not opt.collect) then halt(); say("Ready"); return end
     if h.WalkSpeed<=0 or root.Anchored then
         halt()
         say("Waiting for movement")
