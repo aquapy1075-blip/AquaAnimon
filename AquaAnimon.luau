@@ -1296,7 +1296,71 @@ local function healDoor(map)
 end
 if not healMaps[opt.healZone] then opt.healZone="Route 1" end
 choice(move,"Điểm Heal","healZone",{"Route 1","Shibuya","Dawn Island","Marine Ford"})
-local healing=false
+local travelling=false
+local function followMaps(path,dest,zone,heal)
+    for i=1,#path+1 do
+        local leg=path[i]
+        local expected=leg and leg.from or dest
+        local untilTime=os.clock()+120
+        local stable,previous,previousRoot,previousMap
+        local stage=("Chặng %d/%d • %s"):format(i,#path+1,expected)
+        while true do
+            if not active or paused or inBattle() or player:GetAttribute("InRaid") then return end
+            local map=currentMap()
+            local root,h=rig()
+            local fade=at(pg,"ChunkFadeGui")
+            local cover=fade and fade:FindFirstChildWhichIsA("Frame")
+            local loading=cover and visible(cover) and cover.BackgroundTransparency<.98
+            local point
+            local reason="đợi bản đồ"
+            if map and map.Name==expected then
+                reason="đợi chuyển cảnh"
+                if root and h and h.Health>0 and h.WalkSpeed>0 and not root.Anchored and not player:GetAttribute("InCutscene") and not loading then
+                    if leg then
+                        point=map
+                        for _,key in ipairs(leg.path) do point=point and (point:FindFirstChild(key) or point:FindFirstChild(key,true)) end
+                        reason="đợi cổng "..leg.path[#leg.path]
+                    elseif heal then
+                        point=healDoor(map)
+                        reason="đợi AniCenter"
+                    else
+                        point=map:FindFirstChildWhichIsA("BasePart",true) and map
+                        reason="đợi địa hình"
+                    end
+                end
+            end
+            if point and (point==map or point:IsA("PVInstance")) then
+                if point~=previous or root~=previousRoot or map~=previousMap then stable=os.clock() end
+                previous,previousRoot,previousMap=point,root,map
+                if os.clock()-stable>=1.2 then
+                    if leg or heal then
+                        player.Character:PivotTo(point:GetPivot()*CFrame.new(0,leg and 2 or 1,0))
+                        root.AssemblyLinearVelocity=Vector3.zero
+                        root.AssemblyAngularVelocity=Vector3.zero
+                    end
+                    break
+                end
+                reason="đợi ổn định"
+            else
+                previous=nil
+            end
+            say(stage.." • "..reason)
+            if os.clock()>=untilTime then notify(stage.." • Hết 120 giây "..reason); return end
+            task.wait(.25)
+        end
+    end
+    if heal then pcall(saveConfig) end
+    notify((heal and "Đã tới cửa AniCenter • " or "Đã tới bản đồ ")..zone)
+end
+local function travelTask(callback)
+    if travelling then notify("Đang chuyển khu"); return end
+    travelling=true
+    task.spawn(function()
+        local ok,err=pcall(callback)
+        travelling=false
+        if not ok then warn(tostring(err)); notify("Chuyển khu bị gián đoạn") end
+    end)
+end
 local function travelHeal()
     local zone=opt.healZone
     local dest=healMaps[zone]
@@ -1319,52 +1383,10 @@ local function travelHeal()
     halt()
     restoreMove()
     pcall(saveConfig)
-    for i=1,#path+1 do
-        local leg=path[i]
-        local expected=leg and leg.from or dest
-        local deadline=os.clock()+30
-        local point
-        repeat
-            if not allowed() then return end
-            local map=currentMap()
-            local root=rig()
-            if map and map.Name==expected and not root.Anchored and not player:GetAttribute("InCutscene") then
-                if leg then
-                    point=map
-                    for _,key in ipairs(leg.path) do point=point and point:FindFirstChild(key,true) end
-                else point=healDoor(map) end
-                if point and point:IsA("PVInstance") then break end
-            end
-            point=nil
-            task.wait(.5)
-        until os.clock()>deadline
-        if not point then notify("Chưa tải được "..(leg and "cổng tại "..expected or "AniCenter "..zone)); return end
-        local root=rig()
-        player.Character:PivotTo(point:GetPivot()*CFrame.new(0,leg and 2 or 1,0))
-        root.AssemblyLinearVelocity=Vector3.zero
-        root.AssemblyAngularVelocity=Vector3.zero
-        if leg then
-            local timeout=os.clock()+25
-            while player:GetAttribute("CurrentMap")~=leg.to and os.clock()<timeout do
-                if not allowed() then return end
-                task.wait(.2)
-            end
-            if player:GetAttribute("CurrentMap")~=leg.to then notify("Chưa qua được cổng tới "..leg.to); return end
-            task.wait(1)
-        else
-            pcall(saveConfig)
-            notify("Đã tới cửa AniCenter • "..zone)
-        end
-    end
+    followMaps(path,dest,zone,true)
 end
 button(move,"Tele tới điểm Heal","Tắt farm, quest, bay và nhặt đồ. Chọn Route 1 để tới Timber Town.",function()
-    if healing then return end
-    healing=true
-    task.spawn(function()
-        local ok,err=pcall(travelHeal)
-        healing=false
-        if not ok then warn(tostring(err)); notify("Chuyển tới AniCenter bị gián đoạn") end
-    end)
+    travelTask(travelHeal)
 end)
 local dance={on=false,played=false,nextStart=0,notes={},frame=0}
 function dance.machine()
@@ -1608,6 +1630,7 @@ move:Dropdown({Title="Khu muốn tới",Values=zones,Value=routeDestination,Mult
     routeDestination=type(v)=="table" and v[1] or v
 end})
 button(move,"Tele tới khu","Yêu cầu game tải khu đích rồi đưa nhân vật tới điểm đến.",function()
+    if travelling then notify("Đang chuyển khu"); return end
     if inBattle() or player:GetAttribute("InRaid") then notify("Đợi kết thúc trận trước khi tele"); return end
     local root,h=rig()
     if not root or not h or h.Health<=0 or root.Anchored then notify("Nhân vật chưa thể di chuyển"); return end
@@ -1665,21 +1688,8 @@ button(move,"Tele tới khu","Yêu cầu game tải khu đích rồi đưa nhân
         opt.farm,opt.quest,opt.fly=false,false,false
         halt()
         restoreMove()
-        task.spawn(function()
-            for _,step in ipairs(route) do
-                local current=at(world,"Maps",step.from)
-                local gate=current
-                for _,name in ipairs(step.path) do gate=gate and gate:FindFirstChild(name,true) end
-                if not gate or not gate:IsA("PVInstance") then notify("Không thấy cổng chuyển vùng ở "..step.from); return end
-                local c=player.Character
-                if not c then return end
-                c:PivotTo(gate:GetPivot()*CFrame.new(0,2,0))
-                local deadline=os.clock()+18
-                while player:GetAttribute("CurrentMap")~=step.to and os.clock()<deadline do task.wait(.2) end
-                if player:GetAttribute("CurrentMap")~=step.to then notify("Game chưa cho qua cổng tới "..step.to); return end
-            end
-            notify("Đã tới bản đồ "..routeDestination)
-        end)
+        local zone=routeDestination
+        travelTask(function() followMaps(route,dest[1],zone,false) end)
         pcall(saveConfig)
         return
     end
@@ -1775,6 +1785,7 @@ local function openStats()
     return false
 end
 local function update()
+    if travelling then halt(); return end
     if (dance.on or karoo.on) and not inBattle() then halt(); return end
     if not active then return end
     local root,h=rig()
