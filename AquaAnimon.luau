@@ -1381,7 +1381,7 @@ switches.npc.ui=npcPage:Toggle({Title="Auto NPC",Desc="Visit selected trainers a
     notify("Auto NPC on • "..m.Name)
 end})
 toggle(npcPage,"Repeat NPC","repeatNPC","Repeat the route when rematches are available.")
-slider(npcPage,"Round Delay (seconds)","npcDelay",15,600)
+slider(npcPage,"Round Delay (seconds)","npcDelay",1,600)
 toggle(chat,"Auto Battle","battle","Choose moves automatically in battle.")
 toggle(chat,"Show Damage Estimates","showDamage","Includes buffs, STAB and type matchups. * marks estimated stats. Excludes critical hits.")
 local function areas()
