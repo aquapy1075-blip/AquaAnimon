@@ -68,7 +68,9 @@ local function mainUI(name) return at(pg,"Menus","MenuGui","MainGui",name) end
 local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
-local opt={healZone="Route 1",healLocations={},antiAFK=true, farm=false, battle=false, area="Gần nhất", range=250,
+local travelling=false
+local trainers={on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local opt={healZone="Route 1",healLocations={},antiAFK=true, autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Gần nhất", range=250,
     showDamage=true, catchOnce=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catch=false, slot=1, quest=false, talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
@@ -262,13 +264,59 @@ local function cellAt(index)
     end)
     return slots[index]
 end
+local recovery={home=nil,last=nil,pending=false,locked=false,swap=false,waitUntil=0}
+function recovery.watch()
+    if not opt.autoHeal or not (trainers.on or opt.farm) then
+        recovery.pending,recovery.locked,recovery.swap=false,false,false
+        return
+    end
+    if not inBattle() then recovery.swap=false; return end
+    if player:GetAttribute("InRaid") then return end
+    local b=battleUI()
+    local panel=at(b,"PlayerPanel")
+    local view=at(pg,"Battle","SwapBattle","Main","Overview")
+    local card=at(mainUI("PartyV2_Ui"),"Main","Overview","Card"..opt.healSlot)
+    local species=card and card:GetAttribute("Species")
+    local label=at(panel,"NameLabel")
+    local hp=at(panel,"HPNumbers")
+    local function request()
+        recovery.pending=true
+        recovery.waitUntil=os.clock()+2
+    end
+    if visible(view) then
+        for i=1,5 do
+            local c=at(view,"Card"..i)
+            if visible(c) and c:GetAttribute("Slot")==opt.healSlot and c:GetAttribute("Fainted")==true then request() end
+        end
+    end
+    if not visible(panel) then return end
+    if not label or not species or species=="" or not label.Text:lower():find(species:lower(),1,true) then recovery.swap=false; return end
+    if hp and hp.Text:match("^%s*0%s*/") then request(); return end
+    local moves=at(b,"MovePanel")
+    if not visible(moves) then return end
+    local attacks=0
+    for i=1,4 do
+        local v=at(moves,"Move"..i)
+        if visible(v) and v:GetAttribute("MoveId") then
+            local power=tonumber(v:GetAttribute("MovePower"))
+            if not power then return end
+            if power>0 then
+                local pp=at(v,"PPLabel")
+                local n=pp and tonumber(pp.Text:match("(%d+)%s*/")) or tonumber(v:GetAttribute("MovePP"))
+                if n~=0 then return end
+                attacks=attacks+1
+            end
+        end
+    end
+    if attacks>0 then request(); recovery.swap=true end
+end
 local function autoSwap()
     local view=at(pg,"Battle","SwapBattle","Main","Overview")
     if not visible(view) then chosenSwap=nil; return false end
     say("Đang chọn đồng đội")
     local hp=at(battleUI(),"PlayerPanel","HPNumbers")
     local fainted=hp and hp.Text:match("^%s*0%s*/")~=nil
-    if not (opt.swap or opt.battle or (opt.farm and fainted)) then return true end
+    if not (recovery.swap or opt.swap or trainers.on or opt.battle or (opt.farm and fainted)) then return true end
     if chosenSwap and chosenSwap.Parent==view and chosenSwap:GetAttribute("Fainted")==false and os.clock()-swapAt<5 then
         if os.clock()-swapAt>1 and os.clock()-swapAt<5 and chosenSwap:GetAttribute("Fainted")==false then
             if click(at(view,"Swap")) then swapAt=os.clock()+1 end
@@ -277,7 +325,7 @@ local function autoSwap()
     end
     for i=1,5 do
         local card=at(view,"Card"..i)
-        if visible(card) and card:GetAttribute("Fainted")==false and (fainted or card:GetAttribute("Slot")~=player:GetAttribute("FollowerPartyIndex")) then
+        if visible(card) and (not recovery.swap or card:GetAttribute("Slot")~=opt.healSlot) and card:GetAttribute("Fainted")==false and (fainted or card:GetAttribute("Slot")~=player:GetAttribute("FollowerPartyIndex")) then
             if click(at(card,"Hit")) then chosenSwap,swapAt=card,os.clock() end
             break
         end
@@ -298,7 +346,7 @@ local function dialogue()
     local bubble=at(pg,"World","DialogueBubble","Bubble")
     if not visible(bubble) then return false end
     say("Hội thoại")
-    if opt.talk or opt.quest then
+    if trainers.on or opt.talk or opt.quest then
         local skip=at(bubble,"Skip")
         if usable(skip) then click(skip) else advance(bubble.Parent) end
     end
@@ -316,12 +364,12 @@ local function battleStep()
     if kind=="horde" and selectedInGroup() then say("Có unit đã chọn • bắt tay trong nhóm"); return end
     if not visible(b) or (enemy and enemy:GetAttribute("BattleEnding")) then
         say("Chờ chuyển cảnh")
-        if opt.ending or opt.quest then
+        if opt.ending or opt.quest or trainers.on then
             if not advance(at(pg,"Battle","LevelUp_Ui")) then advance(at(pg,"BattleNotify")) end
         end
         return
     end
-    if not (opt.battle or opt.catch or #picks()>0) then say("Đang đấu • thủ công"); return end
+    if not (trainers.on or opt.battle or opt.catch or #picks()>0) then say("Đang đấu • thủ công"); return end
     local panel=at(b,"EnemyPanel")
     if (kind~="raid" and kind~="horde" and not visible(panel)) or os.clock()-seenAt<1.4 then say("Đợi đối thủ"); return end
     local function readRarity()
@@ -395,13 +443,19 @@ local function battleStep()
         say("Đã gửi ném AniCell • chờ xác nhận")
         return
     end
-    if not opt.battle then say("Đánh thủ công • theo dõi shiny"); return end
+    if not (opt.battle or trainers.on) then say("Đánh thủ công • theo dõi shiny"); return end
     if action=="verify" then say("Chưa rõ shiny • F7 nếu thường"); return end
     if action~="fight" or visible(mainUI("AniCellSelect_Ui")) then say("Chờ bạn chọn"); return end
     local function safe()
         if (kind=="wild" and selected(enemy)) or (kind=="horde" and selectedInGroup()) then return false end
-        if not stillHere() or not opt.battle or (kind~="raid" and kind~="horde" and not visible(panel)) then return false end
+        if not stillHere() or not (opt.battle or trainers.on) or (kind~="raid" and kind~="horde" and not visible(panel)) then return false end
         return decision(kind,readRarity(),enemy~=nil and verified==enemy,opt)=="fight"
+    end
+    if recovery.swap then
+        local swap=at(b,"Buttons","Animon")
+        if usable(swap) then click(swap,safe) else click(at(moves,"BackBtn") or at(b,"Back"),safe) end
+        say("Hết PP • đổi Anímon để kết thúc trận")
+        return
     end
     local targets=at(b,"TargetButtons")
     if visible(targets) then
@@ -559,6 +613,73 @@ local function interact(prompt)
     virtual:SendKey(false,Enum.KeyCode.E,false)
 end
 local bush,avoid,stuckAt,tries=nil,nil,0,{}
+function trainers.stop()
+    trainers.on=false
+    trainers.target=nil
+end
+function trainers.step(root,h)
+    halt()
+    local now=os.clock()
+    local map=currentMap()
+    if not map or root.Anchored or h.WalkSpeed<=0 or player:GetAttribute("InCutscene") or player:GetAttribute("InRaid") then
+        trainers.nextAt=now+2
+        return
+    end
+    if map.Name~=trainers.zone or opt.fly then trainers.stop(); say("Dừng NPC • đổi map hoặc bật Fly"); return end
+    if now<trainers.nextAt then return end
+    local group=at(map,"NPCs","Trainers")
+    if not group then say("Chờ Trainer trong map"); trainers.nextAt=now+3; return end
+    local npc=trainers.target
+    if npc then
+        local detector=npc:FindFirstChild("NPCClick",true)
+        if npc:IsDescendantOf(group) and detector and detector:IsA("ClickDetector") and detector.Parent:IsA("BasePart") then
+            local dist=(root.Position-detector.Parent.Position).Magnitude
+            if dist<=detector.MaxActivationDistance and trainers.clicks<2 then
+                trainers.clicks=trainers.clicks+1
+                trainers.nextAt=now+5
+                pcall(fireclickdetector,detector,dist,"mouseclick")
+                say("Chờ đấu • "..npc.Name)
+                return
+            end
+        end
+        trainers.target=nil
+    end
+    local best,distance
+    for _,v in ipairs(group:GetDescendants()) do
+        if v:IsA("Model") and v:GetAttribute("TrainerParty") and not trainers.seen[v:GetFullName()] then
+            local part=v:FindFirstChild("HumanoidRootPart")
+            if part and v:FindFirstChild("NPCClick",true) then
+                local d=(part.Position-root.Position).Magnitude
+                if not distance or d<distance then best,distance=v,d end
+            end
+        end
+    end
+    if not best then
+        if opt.repeatNPC then
+            trainers.seen={}
+            trainers.nextAt=now+opt.npcDelay
+            say("NPC • chờ "..opt.npcDelay.."s rồi quét lại")
+        else
+            trainers.stop()
+            say("Đã quét xong Trainer trong map")
+        end
+        return
+    end
+    trainers.seen[best:GetFullName()]=true
+    trainers.nextAt=now+1.5
+    local part=best.HumanoidRootPart
+    local pos=(part.CFrame*CFrame.new(0,0,-4)).Position
+    local params=RaycastParams.new()
+    params.FilterDescendantsInstances={player.Character,best}
+    params.RespectCanCollide=true
+    local ground=world:Raycast(pos+Vector3.new(0,2,0),Vector3.new(0,-10,0),params)
+    if not ground or ground.Normal.Y<0.6 then say("Bỏ qua vị trí không có nền • "..best.Name); return end
+    trainers.target,trainers.clicks=best,0
+    local stand=ground.Position+Vector3.new(0,3,0)
+    root.CFrame=CFrame.lookAt(stand,Vector3.new(part.Position.X,stand.Y,part.Position.Z))
+    root.AssemblyLinearVelocity=Vector3.zero
+    say("Tới Trainer • "..best.Name)
+end
 local function navigate(root,h)
     updateMap()
     if not map then halt(); say("Đợi bản đồ"); return end
@@ -765,13 +886,13 @@ local beforeCap,appliedCap,hidden=nil,nil,false
 local function performance(reset)
     local back=not isrbxactive()
     local on=not reset and not paused
-    local cap=on and ((back and opt.background and math.max(opt.bgfps,(opt.farm or opt.battle) and 20 or 5)) or (opt.cap and opt.fps)) or nil
+    local cap=on and ((back and opt.background and math.max(opt.bgfps,(trainers.on or opt.farm or opt.battle) and 20 or 5)) or (opt.cap and opt.fps)) or nil
     if cap~=appliedCap then
         if beforeCap==nil then beforeCap=getfpscap() end
         if cap then setfpscap(cap) else setfpscap(beforeCap); beforeCap=nil end
         appliedCap=cap
     end
-    local off=on and opt.hide3d and back and not (opt.battle or opt.farm)
+    local off=on and opt.hide3d and back and not (trainers.on or opt.battle or opt.farm)
     if off~=hidden then
         local ok=pcall(function() Run:Set3dRenderingEnabled(not off) end)
         if ok then hidden=off else opt.hide3d=false; say("Không hỗ trợ tắt 3D") end
@@ -1084,6 +1205,7 @@ end
 local function toggle(page,title,k,desc)
     return page:Toggle({Title=title,Desc=desc,Value=opt[k],Callback=function(v)
         opt[k]=v
+        if k=="autoHeal" and not v then recovery.pending,recovery.locked,recovery.swap=false,false,false end
         if k=="farm" then anchor,bush,avoid,lockedArea=nil,nil,nil,nil end
     end})
 end
@@ -1120,6 +1242,17 @@ local function pause()
 end
 local info=button(farm,"Sẵn sàng","Bấm để tạm dừng hoặc tiếp tục. RightShift chỉ ẩn hoặc hiện menu.",pause)
 toggle(farm,"Auto Farm","farm","Tìm vùng gặp quái, gồm cả rêu Sewer. Dừng di chuyển khi vào trận.")
+toggle(farm,"Auto Heal • NPC và farm cỏ","autoHeal","Về AniCenter sau trận khi slot đã chọn gục hoặc hết PP chiêu tấn công. Tắt rồi bật để thử lại nếu bị dừng.")
+slider(farm,"Slot Party cần hồi","healSlot",1,5)
+button(farm,"Auto NPC • Bật / Tắt","Tele và đấu từng Trainer trong map. Ưu tiên hơn farm cỏ. Chỉ bật trong phiên này.",function()
+    if trainers.on then trainers.stop(); notify("Đã tắt Auto NPC"); return end
+    local m=currentMap()
+    if not m or not at(m,"NPCs","Trainers") or opt.fly or inBattle() or travelling then notify("Đợi map có Trainer, hết trận và tắt Fly"); return end
+    trainers.on,trainers.zone,trainers.seen,trainers.nextAt=true,m.Name,{},os.clock()+1
+    notify("Đã bật Auto NPC • "..m.Name)
+end)
+toggle(farm,"Repeat NPC","repeatNPC","Quét lại sau mỗi vòng. Chỉ đấu lại được khi game cho phép.")
+slider(farm,"Chờ giữa các vòng NPC (giây)","npcDelay",15,600)
 toggle(farm,"Auto Battle","battle","Tự chọn chiêu qua VirtualInput trong Roblox.")
 toggle(farm,"Hiện damage ước tính","showDamage","Đọc chỉ số từ bảng dưới HP, tính STAB và khắc hệ. Dùng chỉ số sau buff. * dùng chỉ số ước tính theo loài và cấp. Chưa tính chí mạng.")
 local function areas()
@@ -1296,7 +1429,6 @@ local function healDoor(map)
 end
 if not healMaps[opt.healZone] then opt.healZone="Route 1" end
 choice(move,"Điểm Heal","healZone",{"Route 1","Shibuya","Dawn Island","Marine Ford"})
-local travelling=false
 local function followMaps(path,dest,zone,heal)
     for i=1,#path+1 do
         local leg=path[i]
@@ -1351,6 +1483,7 @@ local function followMaps(path,dest,zone,heal)
     end
     if heal then pcall(saveConfig) end
     notify((heal and "Đã tới cửa AniCenter • " or "Đã tới bản đồ ")..zone)
+    return true
 end
 local function travelTask(callback)
     if travelling then notify("Đang chuyển khu"); return end
@@ -1360,6 +1493,72 @@ local function travelTask(callback)
         travelling=false
         if not ok then warn(tostring(err)); notify("Chuyển khu bị gián đoạn") end
     end)
+end
+function recovery.run()
+    local origin=currentMap()
+    local root=rig()
+    local home=recovery.home
+    local function allowed()
+        return active and not paused and opt.autoHeal and (opt.farm or trainers.on) and not inBattle() and not player:GetAttribute("InRaid")
+    end
+    local function waitFor(check,seconds)
+        local deadline=os.clock()+seconds
+        repeat
+            if not allowed() then return false end
+            if check() then return true end
+            task.wait(.2)
+        until os.clock()>deadline
+        return false
+    end
+    if not origin or not root or not home or not allowed() then return end
+    local dest=healMaps[opt.healZone]
+    for _,name in pairs(healMaps) do if origin.Name==name then dest=name end end
+    if origin.Name=="Map2(DevilsSewer)" or origin.Name=="Map2(ShibuyaStation)" then dest=healMaps.Shibuya end
+    if origin.Name=="Map1(Route1Cave)" then dest=healMaps["Route 1"] end
+    local path=mapPath(dest)
+    if not path or not followMaps(path,dest,"Auto Heal",true) then return end
+    local room=at(world,"SharedRooms","Room(AniCenter)")
+    local nurse=at(room,"Nurse","HumanoidRootPart")
+    local detector=at(room,"Nurse","ClickDetector")
+    local door=at(room,"AniDoor")
+    if not nurse or not detector or not door then return end
+    if not waitFor(function()
+        local r,h=rig()
+        return r and h and h.WalkSpeed>0 and not r.Anchored and (r.Position-nurse.Position).Magnitude<150
+    end,45) then return end
+    task.wait(1)
+    if not allowed() then return end
+    player.Character:PivotTo(CFrame.lookAt(nurse.Position+nurse.CFrame.LookVector*5,nurse.Position))
+    task.wait(.8)
+    if not allowed() then return end
+    say("Auto Heal • gặp y tá")
+    fireclickdetector(detector,5,"mouseclick")
+    local started=false
+    local quiet=os.clock()
+    if not waitFor(function()
+        local r,h=rig()
+        local bubble=at(pg,"World","DialogueBubble","Bubble")
+        if visible(bubble) then
+            started=true
+            local skip=at(bubble,"Skip")
+            if usable(skip) then click(skip) else advance(bubble.Parent) end
+            quiet=os.clock()
+        elseif not r or not h or h.WalkSpeed<=0 or r.Anchored or player:GetAttribute("InCutscene") then
+            quiet=os.clock()
+        elseif started and os.clock()-quiet>3 then return true end
+        return false
+    end,45) then return end
+    player.Character:PivotTo(door.CFrame+Vector3.new(0,3,0))
+    if not waitFor(function()
+        local r,h=rig()
+        return r and h and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InIndoorArea") and (r.Position-door.Position).Magnitude>150
+    end,45) then return end
+    local back=mapPath(home.zone)
+    if not back or not followMaps(back,home.zone,"Quay lại farm",false) or not allowed() then return end
+    player.Character:PivotTo(home.cf)
+    trainers.nextAt=os.clock()+2
+    recovery.pending,recovery.locked=false,false
+    recovery.last=os.clock()
 end
 local function travelHeal()
     local zone=opt.healZone
@@ -1379,6 +1578,7 @@ local function travelHeal()
         else notify("Ra ngoài phòng trước khi đổi khu") end
         return
     end
+    trainers.stop()
     opt.farm,opt.quest,opt.fly,opt.collect=false,false,false,false
     halt()
     restoreMove()
@@ -1402,6 +1602,7 @@ function dance.travel()
     local root,h=rig()
     if not root or not h or h.Health<=0 or root.Anchored then return end
     halt()
+    trainers.stop()
     opt.farm,opt.quest,opt.fly,opt.collect=false,false,false,false
     restoreMove()
     if gate then player.Character:PivotTo(gate.CFrame*CFrame.new(0,2,0)) end
@@ -1541,6 +1742,7 @@ local function karooTravel()
     if not gate and not karooMachine() then notify("Tới Shibuya hoặc Shibuya Mall trước"); return end
     local root=rig()
     if not root or root.Anchored then return end
+    trainers.stop()
     opt.farm,opt.fly,opt.quest,opt.collect=false,false,false,false
     halt()
     restoreMove()
@@ -1685,7 +1887,8 @@ button(move,"Tele tới khu","Yêu cầu game tải khu đích rồi đưa nhân
         if not dest then notify("Chưa tìm được đường tới "..tostring(routeDestination)); return end
         local route=mapPath(dest[1])
         if not route then notify("Chưa tìm được đường từ khu hiện tại tới "..routeDestination); return end
-        opt.farm,opt.quest,opt.fly=false,false,false
+        trainers.stop()
+    opt.farm,opt.quest,opt.fly=false,false,false
         halt()
         restoreMove()
         local zone=routeDestination
@@ -1700,6 +1903,7 @@ button(move,"Tele tới khu","Yêu cầu game tải khu đích rồi đưa nhân
     params.FilterDescendantsInstances={player.Character,marker}
     local hit=world:Raycast(origin,Vector3.new(0,-12,0),params)
     if not hit then notify("Không tìm được mặt đất tại "..routeDestination); return end
+    trainers.stop()
     opt.farm,opt.quest,opt.fly=false,false,false
     halt()
     restoreMove()
@@ -1792,8 +1996,10 @@ local function update()
     performance(false)
     showPlayers(root)
     if not inBattle() and (target or lastBattle) then resetBattle() end
+    if not paused then recovery.watch() end
+    if trainers.on and inBattle() then trainers.target=nil; trainers.nextAt=os.clock()+3 end
     if not paused and openStats() then return end
-    if not (opt.farm or opt.battle or opt.quest or opt.catch or opt.talk or opt.swap or opt.ending or opt.collect or #picks()>0) and not paused then
+    if not (trainers.on or opt.farm or opt.battle or opt.quest or opt.catch or opt.talk or opt.swap or opt.ending or opt.collect or #picks()>0) and not paused then
         halt()
         say("Sẵn sàng")
         return
@@ -1808,7 +2014,23 @@ local function update()
     if visible(at(mainUI("ConfirmBox_Ui"),"Box")) then halt(); say("Cần xác nhận thủ công"); return end
     if inBattle() then halt(); battleStep(); return end
     if dialogue() then halt(); return end
-    if (opt.ending or opt.quest) and visible(at(pg,"Battle","LevelUp_Ui")) then halt(); advance(at(pg,"Battle","LevelUp_Ui")); return end
+    if (opt.ending or opt.quest or trainers.on) and visible(at(pg,"Battle","LevelUp_Ui")) then halt(); advance(at(pg,"Battle","LevelUp_Ui")); return end
+    if opt.autoHeal and (opt.farm or trainers.on) then
+        if recovery.pending then
+            halt()
+            if recovery.locked then say("Auto Heal dừng • kiểm tra y tá, PP và đường về"); return end
+            if os.clock()<recovery.waitUntil or root.Anchored or h.WalkSpeed<=0 or player:GetAttribute("InCutscene") then return end
+            recovery.locked=true
+            if recovery.last and os.clock()-recovery.last<30 then return end
+            travelTask(recovery.run)
+            return
+        end
+        local m=currentMap()
+        if m and not root.Anchored and not player:GetAttribute("InIndoorArea") and not player:GetAttribute("InCutscene") then
+            recovery.home={cf=player.Character:GetPivot(),zone=m.Name}
+        end
+    end
+    if trainers.on then trainers.step(root,h); return end
     if opt.fly or (not opt.farm and not opt.quest and not opt.collect) then halt(); say("Sẵn sàng"); return end
     if h.WalkSpeed<=0 or root.Anchored then
         halt()
