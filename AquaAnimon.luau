@@ -442,15 +442,25 @@ end
 
 local marked,items,bushes={},{},{}
 local map,added,anchor,lockedArea=nil,nil,nil,nil
+local pickupTarget,pickupUntil
 local function index(x)
     if x.Name=="QuestGuideMarker" and x:IsA("BillboardGui") then marked[x]=true
-    elseif x:IsA("ClickDetector") then
-        local model=x:FindFirstAncestorOfClass("Model")
-        local name=model and model.Name:lower() or ""
-        if name=="anicell" or name=="starcandy" or name:find("pickup",1,true) or name:find("itemdrop",1,true) then items[model]=x end
+    elseif x:IsA("ClickDetector") or (x:IsA("ProximityPrompt") and x.ActionText=="Interact") then
+        local model=x.Parent
+        while model and model~=map do
+            local name=model.Name:lower():gsub("%W","")
+            if (model:IsA("Model") or model:IsA("BasePart")) and (name:match("anicell$") or name:match("starcandy$") or name:match("^pickup") or name:match("^itemdrop")) then
+                local entry=items[model] or {}
+                entry[x.ClassName]=x
+                items[model]=entry
+                break
+            end
+            model=model.Parent
+        end
     elseif x.Parent and x.Parent.Name=="WildEncounters" and x:IsA("PVInstance") then
         local section=x.Parent.Parent
-        bushes[x]=section and section.Name or "Map"
+        local id=x.Name:gsub("%s*%(G%d+%)$","")
+        bushes[x]=({Sewers1="Shibuya Sewers",Route2Grass="Dawn Island",["Seaweed Grass"]="Route 3"})[id] or (section and section.Name or "Map")
     end
 end
 local function updateMap()
@@ -484,7 +494,7 @@ local function flat(a,b)
     return math.sqrt(d.X*d.X+d.Z*d.Z)
 end
 local function drivePath(root,h,now)
-    if not goal then return end
+    if not goal or (planning and not route) then return end
     local pos=root.Position
     if flat(pos,lastPos)>1 then lastPos,lastProgress=pos,now end
     while route and route[step] do
@@ -501,13 +511,13 @@ local function drivePath(root,h,now)
         h:MoveTo(targetPos)
     end
 end
-local function go(root,h,to)
+local function go(root,h,to,strict)
     local now=os.clock()
     local changed=not goal or (to-goal).Magnitude>1
     if changed or (not planning and now-lastProgress>1.2) then
         serial=serial+1
         local seq=serial
-        if changed then route=nil end
+        if changed then route=nil; if moving then h:MoveTo(root.Position); moving=false; issued=nil end end
         goal,lastPos,lastProgress,planning=to,root.Position,now,true
         local from=root.Position
         task.spawn(function()
@@ -518,6 +528,9 @@ local function go(root,h,to)
                 if ok and path.Status==Enum.PathStatus.Success then
                     route,step=path:GetWaypoints(),2
                     while route[step] and route[step+1] and flat(route[step+1].Position,root.Position)<flat(route[step].Position,root.Position) do step=step+1 end
+                elseif strict then
+                    strict()
+                    halt()
                 end
             end
             path:Destroy()
@@ -530,7 +543,7 @@ connect(Run.Heartbeat,function()
     if not active or not goal or os.clock()<tickAt then return end
     tickAt=os.clock()+0.05
     local root,h=rig()
-    if paused or not root or not h or inBattle() or not trustedFocus() or opt.fly or h.WalkSpeed<=0 or root.Anchored then
+    if paused or not root or not h or inBattle() or not ready() or opt.fly or h.WalkSpeed<=0 or root.Anchored then
         halt()
         return
     end
@@ -572,29 +585,48 @@ local function navigate(root,h)
         end
     end
     if opt.collect then
-        local best,part,pick=opt.radius,nil,nil
-        for obj,x in pairs(items) do
-            if not x:IsDescendantOf(map) then items[obj]=nil
-            elseif os.clock()>(tries[obj] or 0) and not obj:FindFirstAncestor("Rooms") then
-                local dst=where(x.Parent)
-                if dst and (dst-pos).Magnitude<=best then best,part,pick=(dst-pos).Magnitude,dst,x end
+        local best,part,pick,object=opt.radius,nil,nil,nil
+        local now=os.clock()
+        for obj,entry in pairs(items) do
+            local x,q=entry.ClickDetector,entry.ProximityPrompt
+            if not obj:IsDescendantOf(map) then items[obj]=nil
+            elseif now>(tries[obj] or 0) and not obj:FindFirstAncestor("Rooms") and not obj:FindFirstAncestor("BattleScenes") then
+                if not x or not x:IsDescendantOf(obj) or x.MaxActivationDistance<=0 then x=q and q.Enabled and q or nil end
+                if x and x:IsDescendantOf(obj) and x.MaxActivationDistance>0 then
+                    local dst=where(x.Parent) or where(obj)
+                    local d=dst and (dst-pos).Magnitude
+                    if d and d<=best and math.abs(dst.Y-pos.Y)<12 then best,part,pick,object=d,dst,x,obj end
+                end
             end
         end
         if pick then
-            say("Nhặt đồ • "..math.floor(best).." studs")
-            if best>math.min(5,pick.MaxActivationDistance) then go(root,h,part) else
+            if pickupTarget~=object then pickupTarget,pickupUntil=object,now+math.max(6,best/math.max(h.WalkSpeed,1)*2+3) end
+            local function skipItem() tries[object]=os.clock()+10; pickupTarget=nil end
+            if now>pickupUntil then skipItem(); halt(); return end
+            say("Nhặt "..object.Name.." • "..math.floor(best).." studs")
+            if best>math.min(5,pick.MaxActivationDistance) then go(root,h,part,skipItem) else
                 halt()
-                local obj=pick:FindFirstAncestorOfClass("Model")
-                if obj then tries[obj]=os.clock()+12 end
-                local ok,err=pcall(fireclickdetector,pick,best,"mouseclick")
-                if not ok then warn("[Aqua Item] "..tostring(err)) end
+                skipItem()
+                if pick:IsA("ClickDetector") then
+                    local ok,err=pcall(fireclickdetector,pick,best,"mouseclick")
+                    if not ok then warn("[Aqua Item] "..tostring(err)) end
+                elseif pick.Enabled then
+                    pick:InputHoldBegin()
+                    task.delay(pick.HoldDuration+.08,function() if pick.Parent then pick:InputHoldEnd() end end)
+                end
             end
             return
         end
     end
+    if pickupTarget then pickupTarget=nil; halt() end
     if opt.quest and not opt.farm then halt(); say("Chờ mốc nhiệm vụ chính"); return end
     if not opt.farm then halt(); say("Chờ trận hoặc vật phẩm"); return end
+    if anchor and math.abs(anchor.Y-pos.Y)>60 then anchor,bush,avoid,lockedArea=nil,nil,nil,nil end
     anchor=anchor or pos
+    local areaFound=false
+    for obj,area in pairs(bushes) do
+        if obj.Parent and area==opt.area then areaFound=true; break end
+    end
     if bush and (not bush:IsDescendantOf(map) or os.clock()>stuckAt or (flat(where(bush),pos)<3.5 and math.abs(where(bush).Y-pos.Y)<6)) then
         avoid,bush=bush,nil
     end
@@ -604,9 +636,9 @@ local function navigate(root,h)
         local forward=velocity.Magnitude>2 and velocity.Unit or Vector3.zero
         for obj,area in pairs(bushes) do
             if not obj:IsDescendantOf(map) then bushes[obj]=nil
-            elseif (opt.area=="Gần nhất" or opt.area=="Giữ khu" or area==opt.area) and (not lockedArea or area==lockedArea) and (where(obj)-anchor).Magnitude<=opt.range then
+            elseif (opt.area=="Gần nhất" or opt.area=="Giữ khu" or area==opt.area or (not areaFound and area=="Shibuya Sewers")) and (not lockedArea or area==lockedArea) and (where(obj)-anchor).Magnitude<=opt.range then
                 local d=flat(where(obj),pos)
-                if obj~=avoid and d>=4 then
+                if obj~=avoid and d>=4 and os.clock()>(tries[obj] or 0) and math.abs(where(obj).Y-pos.Y)<20 then
                     local direction=(where(obj)-pos)*Vector3.new(1,0,1)/d
                     local score=d+math.max(0,14-d)*3+18*(1-forward:Dot(direction))
                     if score<best then best,bush=score,obj end
@@ -615,10 +647,22 @@ local function navigate(root,h)
         end
         stuckAt=os.clock()+math.max(12,best/math.max(h.WalkSpeed,1)*2+4)
     end
-    if not bush then halt(); say("Không có bụi cỏ trong bán kính"); return end
+    if not bush then halt(); avoid=nil; say("Không thấy vùng gặp quái trong bán kính"); return end
     if opt.area=="Giữ khu" then lockedArea=bushes[bush] end
     say("Wild • "..bushes[bush])
-    go(root,h,where(bush))
+    local selectedPatch=bush
+    local dst=where(bush)
+    if bushes[bush]=="Shibuya Sewers" then
+        local params=RaycastParams.new()
+        params.RespectCanCollide=true
+        params.FilterDescendantsInstances={player.Character,bush}
+        local floor=world:Raycast(dst+Vector3.new(0,4,0),Vector3.new(0,-12,0),params)
+        if floor then dst=floor.Position end
+    end
+    go(root,h,dst,function()
+        tries[selectedPatch]=os.clock()+8
+        if bush==selectedPatch then bush=nil end
+    end)
 end
 
 local savedSpeed,savedHum,collisions,drive,attach=nil,nil,{},nil,nil
@@ -721,13 +765,13 @@ local beforeCap,appliedCap,hidden=nil,nil,false
 local function performance(reset)
     local back=not isrbxactive()
     local on=not reset and not paused
-    local cap=on and ((back and opt.background and opt.bgfps) or (opt.cap and opt.fps)) or nil
+    local cap=on and ((back and opt.background and math.max(opt.bgfps,(opt.farm or opt.battle) and 20 or 5)) or (opt.cap and opt.fps)) or nil
     if cap~=appliedCap then
         if beforeCap==nil then beforeCap=getfpscap() end
         if cap then setfpscap(cap) else setfpscap(beforeCap); beforeCap=nil end
         appliedCap=cap
     end
-    local off=on and opt.hide3d and back
+    local off=on and opt.hide3d and back and not (opt.battle or opt.farm)
     if off~=hidden then
         local ok=pcall(function() Run:Set3dRenderingEnabled(not off) end)
         if ok then hidden=off else opt.hide3d=false; say("Không hỗ trợ tắt 3D") end
@@ -1075,7 +1119,7 @@ local function pause()
     notify(paused and "Đã tạm dừng • F8 để tiếp tục" or "Đã tiếp tục")
 end
 local info=button(farm,"Sẵn sàng","Bấm để tạm dừng hoặc tiếp tục. RightShift chỉ ẩn hoặc hiện menu.",pause)
-toggle(farm,"Auto Farm","farm","Chỉ tìm bụi cỏ. Dừng di chuyển khi vào trận.")
+toggle(farm,"Auto Farm","farm","Tìm vùng gặp quái, gồm cả rêu Sewer. Dừng di chuyển khi vào trận.")
 toggle(farm,"Auto Battle","battle","Tự chọn chiêu qua VirtualInput trong Roblox.")
 toggle(farm,"Hiện damage ước tính","showDamage","Đọc chỉ số từ bảng dưới HP, tính STAB và khắc hệ. Dùng chỉ số sau buff. * dùng chỉ số ước tính theo loài và cấp. Chưa tính chí mạng.")
 local function areas()
@@ -1745,7 +1789,7 @@ local function update()
     end
     if paused then halt(); say("Tạm dừng • F8"); return end
     if autoSwap() then halt(); return end
-    if not trustedFocus() and not inBattle() then
+    if not ready() and not inBattle() then
         halt()
         return
     end
