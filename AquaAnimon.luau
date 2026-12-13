@@ -316,7 +316,7 @@ local function autoSwap()
     say("Đang chọn đồng đội")
     local hp=at(battleUI(),"PlayerPanel","HPNumbers")
     local fainted=hp and hp.Text:match("^%s*0%s*/")~=nil
-    if not (recovery.swap or opt.swap or trainers.on or opt.battle or (opt.farm and fainted)) then return true end
+    if not (opt.swap or opt.battle or (not trainers.on and (recovery.swap or (opt.farm and fainted)))) then return true end
     if chosenSwap and chosenSwap.Parent==view and chosenSwap:GetAttribute("Fainted")==false and os.clock()-swapAt<5 then
         if os.clock()-swapAt>1 and os.clock()-swapAt<5 and chosenSwap:GetAttribute("Fainted")==false then
             if click(at(view,"Swap")) then swapAt=os.clock()+1 end
@@ -342,11 +342,52 @@ local function advance(root)
     end
     return false
 end
+function trainers.continueText(bubble)
+    if not ready() or os.clock()<busyUntil or not visible(bubble) then return end
+    if visible(at(mainUI("ConfirmBox_Ui"),"Box")) then return end
+    for _,v in ipairs(bubble.Parent:GetDescendants()) do
+        if (v.Name=="YesButton" or v.Name=="NoButton") and usable(v) then return end
+    end
+    local catcher=at(bubble.Parent,"MenuClickCatcher")
+    if usable(catcher) and click(catcher) then return end
+    if not supported or not virtual or not world.CurrentCamera then return end
+    local size=world.CurrentCamera.ViewportSize
+    local inset=Gui:GetGuiInset()
+    local function clear(pos)
+        local point=pos-inset
+        if panelShown and menuFrame and menuFrame.Visible then
+            local d=point-menuFrame.AbsolutePosition
+            local sz=menuFrame.AbsoluteSize
+            if d.X>=0 and d.Y>=0 and d.X<sz.X and d.Y<sz.Y then return false end
+        end
+        for _,v in ipairs(pg:GetGuiObjectsAtPosition(point.X,point.Y)) do
+            if v.Active or v:IsA("GuiButton") then return false end
+        end
+        return true
+    end
+    for _,x in ipairs({.12,.88,.22,.78,.5}) do
+        for _,y in ipairs({.32,.48,.64}) do
+            local pos=Vector2.new(math.floor(size.X*x),math.floor(size.Y*y))
+            if clear(pos) and visible(bubble) then
+                busyUntil=os.clock()+.65
+                local ok=pcall(function()
+                    virtual:SendMouseButton(pos,Enum.UserInputType.MouseButton1,true,0)
+                    task.wait(.05)
+                    virtual:SendMouseButton(pos,Enum.UserInputType.MouseButton1,false,0)
+                end)
+                if ok then return end
+            end
+        end
+    end
+    say("Hội thoại • chưa tìm được vùng trống")
+end
 local function dialogue()
     local bubble=at(pg,"World","DialogueBubble","Bubble")
     if not visible(bubble) then return false end
     say("Hội thoại")
-    if trainers.on or opt.talk or opt.quest then
+    if trainers.on then
+        trainers.continueText(bubble)
+    elseif opt.talk or opt.quest then
         local skip=at(bubble,"Skip")
         if usable(skip) then click(skip) else advance(bubble.Parent) end
     end
@@ -369,7 +410,7 @@ local function battleStep()
         end
         return
     end
-    if not (trainers.on or opt.battle or opt.catch or #picks()>0) then say("Đang đấu • thủ công"); return end
+    if not (opt.battle or opt.catch or #picks()>0) then say("Đang đấu • thủ công"); return end
     local panel=at(b,"EnemyPanel")
     if (kind~="raid" and kind~="horde" and not visible(panel)) or os.clock()-seenAt<1.4 then say("Đợi đối thủ"); return end
     local function readRarity()
@@ -443,12 +484,12 @@ local function battleStep()
         say("Đã gửi ném AniCell • chờ xác nhận")
         return
     end
-    if not (opt.battle or trainers.on) then say("Đánh thủ công • theo dõi shiny"); return end
+    if not opt.battle then say("Đánh thủ công • theo dõi shiny"); return end
     if action=="verify" then say("Chưa rõ shiny • F7 nếu thường"); return end
     if action~="fight" or visible(mainUI("AniCellSelect_Ui")) then say("Chờ bạn chọn"); return end
     local function safe()
         if (kind=="wild" and selected(enemy)) or (kind=="horde" and selectedInGroup()) then return false end
-        if not stillHere() or not (opt.battle or trainers.on) or (kind~="raid" and kind~="horde" and not visible(panel)) then return false end
+        if not stillHere() or not opt.battle or (kind~="raid" and kind~="horde" and not visible(panel)) then return false end
         return decision(kind,readRarity(),enemy~=nil and verified==enemy,opt)=="fight"
     end
     if recovery.swap then
@@ -1296,7 +1337,7 @@ do
     refresh(true)
     button(farm,"Cập nhật NPC","Quét lại Trainer trong map hiện tại.",function() refresh(true) end)
 end
-button(farm,"Auto NPC • Bật / Tắt","Tele và đấu từng Trainer trong map. Ưu tiên hơn farm cỏ. Chỉ bật trong phiên này.",function()
+button(farm,"Auto NPC • Bật / Tắt","Tele và nói chuyện với Trainer đã chọn. Bật Auto Battle để tự đánh.",function()
     if trainers.on then trainers.stop(); notify("Đã tắt Auto NPC"); return end
     local m=currentMap()
     if not m or not at(m,"NPCs","Trainers") or opt.fly or inBattle() or travelling then notify("Đợi map có Trainer, hết trận và tắt Fly"); return end
@@ -1594,8 +1635,7 @@ function recovery.run()
         local bubble=at(pg,"World","DialogueBubble","Bubble")
         if visible(bubble) then
             started=true
-            local skip=at(bubble,"Skip")
-            if usable(skip) then click(skip) else advance(bubble.Parent) end
+            trainers.continueText(bubble)
             quiet=os.clock()
         elseif not r or not h or h.WalkSpeed<=0 or r.Anchored or player:GetAttribute("InCutscene") then
             quiet=os.clock()
@@ -2067,6 +2107,7 @@ local function update()
     end
     if not root or not h or h.Health<=0 then halt(); say("Đợi hồi sinh"); return end
     if visible(at(mainUI("ConfirmBox_Ui"),"Box")) then halt(); say("Cần xác nhận thủ công"); return end
+    if trainers.on and dialogue() then halt(); trainers.nextAt=os.clock()+2; return end
     if inBattle() then halt(); battleStep(); return end
     if dialogue() then halt(); return end
     if (opt.ending or opt.quest or trainers.on) and visible(at(pg,"Battle","LevelUp_Ui")) then halt(); advance(at(pg,"Battle","LevelUp_Ui")); return end
