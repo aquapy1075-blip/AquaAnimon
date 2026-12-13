@@ -1,0 +1,1288 @@
+-- Pure decisions, shared by the controller and the tests.
+local function classify(explicit, actual, normal, rare)
+    if explicit == true then return "shiny" end
+    if actual and rare and rare ~= normal and actual == rare then return "shiny" end
+    if actual and normal and rare and normal ~= rare and actual == normal then return "normal" end
+    return "unknown"
+end
+local function decision(kind, rarity, confirmed, opt)
+    if kind ~= "raid" and kind ~= "wild" and kind ~= "horde" and kind ~= "trainer" and kind ~= "story" and kind ~= "npc" then return "manual" end
+    if rarity == "shiny" then
+        if kind == "wild" and opt.catch then return "catch" end
+        return "protect"
+    end
+    if (kind == "wild" or kind == "horde") and rarity ~= "normal" and not confirmed then return "verify" end
+    return "fight"
+end
+local function bestMove(list)
+    local score, target = 0, nil
+    for _,v in ipairs(list) do
+        local effectivePower=v.power*(v.effectiveness or 1)
+        if v.pp>0 and v.power>0 and effectivePower>score then
+            score,target=effectivePower,v.button
+        end
+    end
+    return target
+end
+
+-- Aqua | Anímon • Real / WindUI
+-- RightShift opens the menu. F8 pauses. End unloads.
+assert(game.GameId == 9936837729, "Chỉ dùng trong Anímon")
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local Gui = game:GetService("GuiService")
+local Run = game:GetService("RunService")
+local Paths = game:GetService("PathfindingService")
+local player = Players.LocalPlayer
+local pg = player:WaitForChild("PlayerGui",10)
+local world = workspace
+local function at(x,...)
+    for i=1,select("#",...) do
+        if not x then return nil end
+        x=x:FindFirstChild((select(i,...)))
+    end
+    return x
+end
+local function visible(x)
+    if not x or not x.Parent then return false end
+    while x and x~=pg do
+        if x:IsA("GuiObject") and not x.Visible then return false end
+        if x:IsA("LayerCollector") and not x.Enabled then return false end
+        x=x.Parent
+    end
+    return x==pg
+end
+local function usable(x)
+    return x and x:IsA("GuiButton") and x.Active and x.Interactable and visible(x)
+end
+local function rig()
+    local c=player.Character
+    return at(c,"HumanoidRootPart"), c and c:FindFirstChildOfClass("Humanoid")
+end
+local function currentMap()
+    return at(world,"Maps",player:GetAttribute("CurrentMap") or "")
+end
+local function battleUI() return at(pg,"Battle","Battle UI","Battle UI") end
+local function inBattle() return player:GetAttribute("InBattle")==true or visible(battleUI()) end
+local function mainUI(name) return at(pg,"Menus","MenuGui","MainGui",name) end
+local function trustedFocus()
+    return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
+end
+local opt={antiAFK=true, farm=false, battle=false, area="Gần nhất", range=250,
+    dmgAtk=18, dmgDef=8, showDamage=true,
+    zone="Route 1", targets={}, weaken=true, catchHP=25, catch=false, slot=1, quest=false, talk=false, swap=false, ending=false,
+    collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
+    esp=false, names=true, health=true, dist=true, limit=350, custom=nil, color="Ngọc",
+    cap=false, fps=60, background=false, bgfps=15, hide3d=false}
+local active,paused=true,false
+local http=game:GetService("HttpService")
+local file="AquaAnimon_"..player.UserId..".json"
+local function saveConfig()
+    local copy=table.clone(opt)
+    copy.custom=opt.custom and opt.custom:ToHex() or nil
+    copy.paused=paused
+    writefile(file,http:JSONEncode(copy))
+end
+local function loadConfig()
+    if not isfile(file) then return end
+    local data=http:JSONDecode(readfile(file))
+    for k,v in pairs(opt) do
+        if type(data[k])==type(v) then opt[k]=data[k] end
+    end
+    if data.battle==nil then
+        opt.battle=data.farm==true
+        opt.farm=opt.battle and data.mode~="Battle only"
+    end
+    if not data.targets and type(data.unit)=="string" and data.unit~="Không chọn" then
+        opt.targets[opt.zone]={data.unit}
+    end
+    paused=data.paused==true
+    if type(data.custom)=="string" then opt.custom=Color3.fromHex(data.custom) end
+end
+local loaded,loadError=pcall(loadConfig)
+if not loaded then warn("[Aqua] "..tostring(loadError)) end
+local status,prevStatus="Sẵn sàng",""
+local conns={}
+local function connect(event,cb) table.insert(conns,event:Connect(cb)) end
+local function say(s) status=s end
+local menuFrame
+local panelShown=true
+local function ready()
+    return active and not paused and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
+end
+local supported,virtual=pcall(function() return UIS:CreateVirtualInput() end)
+local busyUntil=0
+local function clickable(btn)
+    if not usable(btn) or not world.CurrentCamera then return nil end
+    local center=btn.AbsolutePosition+btn.AbsoluteSize/2
+    local top=pg:GetGuiObjectsAtPosition(math.floor(center.X),math.floor(center.Y))
+    local found=false
+    for _,v in ipairs(top) do
+        if v==btn or v:IsDescendantOf(btn) then found=true; break end
+        if v:IsA("GuiButton") or (v.Active and not btn:IsDescendantOf(v)) then return nil end
+    end
+    if not found then return nil end
+    -- AbsolutePosition uses the Core UI origin even on DeviceSafeInsets screens.
+    center=center+Gui:GetGuiInset()
+    local size=world.CurrentCamera.ViewportSize
+    if center.X<0 or center.Y<0 or center.X>=size.X or center.Y>=size.Y then return nil end
+    return center
+end
+local function click(btn,guard)
+    if not ready() or os.clock()<busyUntil then return false end
+    local pos=clickable(btn)
+    if not pos then return false end
+    if panelShown and menuFrame and menuFrame:IsA("GuiObject") and menuFrame.Visible then
+        local delta=pos-Gui:GetGuiInset()-menuFrame.AbsolutePosition
+        local size=menuFrame.AbsoluteSize
+        if delta.X>=0 and delta.Y>=0 and delta.X<size.X and delta.Y<size.Y then
+            say("Kéo menu ra khỏi nút "..btn.Name)
+            return false
+        end
+    end
+    busyUntil=os.clock()+0.9
+    if not supported or not virtual then say("VirtualInput không khả dụng"); return false end
+    if guard and not guard() then return false end
+    local ok,err=pcall(function()
+        virtual:SendMouseButton(pos,Enum.UserInputType.MouseButton1,true,0)
+        task.wait(0.06)
+        virtual:SendMouseButton(pos,Enum.UserInputType.MouseButton1,false,0)
+    end)
+    if not ok then warn("[Aqua] "..tostring(err)) end
+    return ok
+end
+local templates=at(game:GetService("ReplicatedStorage"),"Assets","Animons","AnimonBattleModels")
+local function signature(model)
+    local visual=at(model,"Visual")
+    if not visual then return nil end
+    local parts={}
+    for _,v in ipairs(visual:GetDescendants()) do
+        if v:IsA("BasePart") then
+            local surf=v:FindFirstChildOfClass("SurfaceAppearance")
+            table.insert(parts,v.Color:ToHex().."|"..(v:IsA("MeshPart") and (v.MeshId.."|"..v.TextureID) or "").."|"..(surf and surf.ColorMap or ""))
+        elseif v:IsA("Decal") then table.insert(parts,v.Texture.."|"..v.Color3:ToHex())
+        elseif v:IsA("SpecialMesh") then table.insert(parts,v.MeshId.."|"..v.TextureId)
+        end
+    end
+    if #parts<1 then return nil end
+    table.sort(parts)
+    return table.concat(parts,",")
+end
+local refs={}
+local function identify(model,panel)
+    if not model then return "unknown" end
+    local name=model.Name
+    if string.find(string.lower(name),"shiny",1,true) or model:GetAttribute("Shiny")==true or model:GetAttribute("IsShiny")==true then return "shiny" end
+    if panel then
+        if panel:GetAttribute("Shiny")==true then return "shiny" end
+        for _,v in ipairs(panel:GetDescendants()) do
+            if v:IsA("GuiObject") and v.Name:lower():find("shiny",1,true) and visible(v) then return "shiny" end
+        end
+    end
+    if not refs[name] and templates then
+        local normal=templates:FindFirstChild(name,true)
+        local rare=normal and at(normal.Parent,name.."(Shiny)")
+        if normal and rare then refs[name]={normal=signature(normal),rare=signature(rare)} end
+    end
+    local pair=refs[name] or {}
+    return classify(false,signature(model),pair.normal,pair.rare)
+end
+local function picks()
+    return opt.targets[opt.zone] or {}
+end
+local function selected(m)
+    if not m then return false end
+    local name=m.Name:gsub("%s*%(Shiny%)$","")
+    return table.find(picks(),name)~=nil
+end
+local function selectedInGroup()
+    for _,m in ipairs(world:GetChildren()) do
+        if m:GetAttribute("BattleOwner")==player.UserId and not m:GetAttribute("BattleFainted") and selected(m) then return true end
+    end
+    return false
+end
+local function groupRarity(panel)
+    local count,unknown=0,false
+    for _,m in ipairs(world:GetChildren()) do
+        if m:IsA("Model") and m:GetAttribute("BattleOwner")==player.UserId and not m:GetAttribute("BattleFainted") then
+            local r=identify(m,panel)
+            if r=="shiny" then return "shiny" end
+            if r~="normal" or m:GetAttribute("BattleEnding") then unknown=true end
+            count=count+1
+        end
+    end
+    if count>=2 and not unknown then return "normal" end
+    return "unknown"
+end
+local function opponent()
+    local found
+    for _,m in ipairs(world:GetChildren()) do
+        if m:IsA("Model") and m:GetAttribute("BattleOwner")==player.UserId and m:GetAttribute("ScoutSpecies")~=nil and at(m,"Visual") then
+            if found then return nil end
+            found=m
+        end
+    end
+    return found
+end
+
+local target,verified,seenAt,lastBattle=nil,nil,0,nil
+local pendingThrow
+local weakenSkipped
+local chosenCell,chosenEnemy
+local lastCaught,openedCatch,chosenSwap,swapAt=nil,nil,nil,0
+local function resetBattle()
+    pendingThrow=nil
+    chosenCell,chosenEnemy,weakenSkipped=nil,nil,nil
+    target,verified,lastCaught,openedCatch,chosenSwap,lastBattle=nil,nil,nil,nil,nil,nil
+end
+local caughtModels=setmetatable({}, {__mode="k"})
+local function currentTarget()
+    local enemy=opponent()
+    local stamp=player:GetAttribute("BattleActivityAt")
+    if target~=enemy or stamp~=lastBattle then
+        resetBattle()
+        target,lastBattle,seenAt=enemy,stamp,os.clock()
+    end
+    return enemy
+end
+local function cellAt(index)
+    local list=at(mainUI("AniCellSelect_Ui"),"Inventory","MiddleOption","Slots")
+    if not visible(list) then return nil end
+    local slots={}
+    for _,x in ipairs(list:GetChildren()) do
+        if x.Name=="Slot" and usable(x) and at(x,"Count") and (tonumber(x.Count.Text:match("%d+")) or 0)>0 then table.insert(slots,x) end
+    end
+    table.sort(slots,function(a,b)
+        local u,v=a.AbsolutePosition,b.AbsolutePosition
+        if math.abs(u.Y-v.Y)>3 then return u.Y<v.Y end
+        return u.X<v.X
+    end)
+    return slots[index]
+end
+local function autoSwap()
+    local view=at(pg,"Battle","SwapBattle","Main","Overview")
+    if not visible(view) then chosenSwap=nil; return false end
+    say("Đang chọn đồng đội")
+    local hp=at(battleUI(),"PlayerPanel","HPNumbers")
+    local fainted=hp and hp.Text:match("^%s*0%s*/")~=nil
+    if not (opt.swap or opt.battle or (opt.farm and fainted)) then return true end
+    if chosenSwap and chosenSwap.Parent==view and chosenSwap:GetAttribute("Fainted")==false and os.clock()-swapAt<5 then
+        if os.clock()-swapAt>1 and os.clock()-swapAt<5 and chosenSwap:GetAttribute("Fainted")==false then
+            if click(at(view,"Swap")) then swapAt=os.clock()+1 end
+        end
+        return true
+    end
+    for i=1,5 do
+        local card=at(view,"Card"..i)
+        if visible(card) and card:GetAttribute("Fainted")==false and (fainted or card:GetAttribute("Slot")~=player:GetAttribute("FollowerPartyIndex")) then
+            if click(at(card,"Hit")) then chosenSwap,swapAt=card,os.clock() end
+            break
+        end
+    end
+    return true
+end
+local function advance(root)
+    if not root then return false end
+    for _,v in ipairs(root:GetDescendants()) do
+        local k=v.Name:lower()
+        if (k=="continue" or k=="nextbutton" or k=="continuebutton" or k=="next" or k=="menuclickcatcher") and usable(v) then
+            return click(v)
+        end
+    end
+    return false
+end
+local function dialogue()
+    local bubble=at(pg,"World","DialogueBubble","Bubble")
+    if not visible(bubble) then return false end
+    say("Hội thoại")
+    if opt.talk or opt.quest then
+        local skip=at(bubble,"Skip")
+        if usable(skip) then click(skip) else advance(bubble.Parent) end
+    end
+    return true
+end
+local function battleStep()
+    local b=battleUI()
+    local function readKind()
+        if player:GetAttribute("InRaid")==true then return "raid" end
+        return string.lower(tostring(player:GetAttribute("BattleKind")))
+    end
+    local kind=readKind()
+    if kind~="raid" and kind~="wild" and kind~="horde" and kind~="trainer" and kind~="story" and kind~="npc" then say("Trận khác • tự điều khiển"); return end
+    local enemy=currentTarget()
+    if kind=="horde" and selectedInGroup() then say("Có unit đã chọn • bắt tay trong nhóm"); return end
+    if not visible(b) or (enemy and enemy:GetAttribute("BattleEnding")) then
+        say("Chờ chuyển cảnh")
+        if opt.ending or opt.quest then
+            if not advance(at(pg,"Battle","LevelUp_Ui")) then advance(at(pg,"BattleNotify")) end
+        end
+        return
+    end
+    if not (opt.battle or opt.catch or #picks()>0) then say("Đang đấu • thủ công"); return end
+    local panel=at(b,"EnemyPanel")
+    if (kind~="raid" and kind~="horde" and not visible(panel)) or os.clock()-seenAt<1.4 then say("Đợi đối thủ"); return end
+    local function readRarity()
+        if kind=="horde" then return groupRarity(panel) end
+        return identify(enemy,panel)
+    end
+    local rarity=readRarity()
+    if kind=="horde" and rarity=="unknown" then say("Chờ xác minh nhóm"); return end
+    local action=decision(kind,rarity,enemy~=nil and verified==enemy,opt)
+    local wanted=kind=="wild" and selected(enemy)
+    if wanted then action="catch" end
+    local function stillHere()
+        return inBattle() and opponent()==enemy and (not enemy or not enemy:GetAttribute("BattleEnding"))
+            and lastBattle==player:GetAttribute("BattleActivityAt") and readKind()==kind
+    end
+    local moves=at(b,"MovePanel")
+    if action=="protect" then say("SHINY • đã dừng đánh"); return end
+    if action=="catch" then
+        say(wanted and "Bắt "..enemy.Name or "SHINY • chỉ thử bắt 1 lần")
+        if pendingThrow and pendingThrow.enemy==enemy then
+            local consumed=false
+            for cell,before in pairs(pendingThrow.beforeCounts) do
+                local count=at(cell,"Count")
+                local current=count and tonumber(count.Text:match("%d+"))
+                if current and current<before then consumed=true end
+            end
+            if consumed then
+                lastCaught=enemy
+                caughtModels[enemy]=true
+                pendingThrow=nil
+            elseif os.clock()-pendingThrow.at<8 then
+                say("Chờ game xác nhận ném AniCell")
+                return
+            else
+                pendingThrow=nil
+                lastCaught=enemy
+                say("Chưa xác nhận server nhận • dừng thử lại")
+                return
+            end
+        end
+        if lastCaught==enemy or caughtModels[enemy] then say("Đã thử bắt • chờ bạn"); return end
+        local function canCatch() return stillHere() and (selected(enemy) or (opt.catch and identify(enemy,panel)=="shiny")) end
+        local picker=mainUI("AniCellSelect_Ui")
+        local remote=at(game:GetService("ReplicatedStorage"),"Remotes","BattleRemotes","Battle_ThrowBall")
+        if not remote or not remote:IsA("RemoteEvent") then say("Không tìm thấy Battle_ThrowBall"); return end
+        if not canCatch() or not ready() then return end
+        if pendingThrow then return end
+        local countRoot=at(picker,"Inventory","MiddleOption","Slots")
+        local function counts()
+            local result={}
+            if countRoot then
+                for _,cell in ipairs(countRoot:GetChildren()) do
+                    local label=at(cell,"Count")
+                    if label and cell:IsA("ImageButton") then result[cell]=tonumber(label.Text:match("%d+")) or 0 end
+                end
+            end
+            return result
+        end
+        if not visible(picker) and not usable(at(b,"Buttons","Catch")) and not usable(at(moves,"BackBtn")) then
+            say("Chờ lượt ném AniCell")
+            return
+        end
+        local before=counts()
+        pendingThrow={enemy=enemy,beforeCounts=before,at=os.clock()}
+        local ok,err=pcall(function() remote:FireServer("AniCell") end)
+        local record=getgenv().AquaCombatRecord
+        if type(record)=="function" then pcall(record,remote.Name,ok,err,"AniCell") end
+        if not ok then pendingThrow=nil; say("Ném AniCell lỗi"); warn("[Aqua Catch] "..tostring(err)); return end
+        print("[Aqua Catch] Battle_ThrowBall AniCell sent")
+        say("Đã gửi ném AniCell • chờ xác nhận")
+        return
+    end
+    if not opt.battle then say("Đánh thủ công • theo dõi shiny"); return end
+    if action=="verify" then say("Chưa rõ shiny • F7 nếu thường"); return end
+    if action~="fight" or visible(mainUI("AniCellSelect_Ui")) then say("Chờ bạn chọn"); return end
+    local function safe()
+        if (kind=="wild" and selected(enemy)) or (kind=="horde" and selectedInGroup()) then return false end
+        if not stillHere() or not opt.battle or (kind~="raid" and kind~="horde" and not visible(panel)) then return false end
+        return decision(kind,readRarity(),enemy~=nil and verified==enemy,opt)=="fight"
+    end
+    local targets=at(b,"TargetButtons")
+    if visible(targets) then
+        for i=1,6 do
+            local btn=at(targets,"Target"..i)
+            if usable(btn) then
+                say("Chọn đối thủ "..i)
+                click(btn,function() return safe() and usable(btn) end)
+                return
+            end
+        end
+        say("Chờ mục tiêu còn sống")
+        return
+    end
+    local list={}
+    for i=1,4 do
+        local v=at(moves,"Move"..i)
+        if usable(v) then
+            local pp=at(v,"PPLabel")
+            local n=pp and (pp:IsA("TextLabel") or pp:IsA("TextButton")) and tonumber(pp.Text:match("(%d+)%s*/"))
+            local tag=at(v,"TipTag")
+            local effectiveness=1
+            -- This icon was verified on the live DivergencePunch Super Effective badge.
+            if visible(tag) and tag:IsA("ImageLabel") and tag.Image:match("%d+$")=="116575040655603" then effectiveness=2 end
+            table.insert(list,{button=v,pp=n or tonumber(v:GetAttribute("MovePP")) or 0,power=tonumber(v:GetAttribute("MovePower")) or 0,effectiveness=effectiveness})
+        end
+    end
+    if #list>0 then
+        local move=bestMove(list)
+        if not move then say("Hết PP hoặc chỉ có chiêu hỗ trợ"); return end
+        say("Đánh • "..tostring(move:GetAttribute("MoveId")))
+        click(move,safe)
+    else
+        say("Chờ Fight")
+        click(at(b,"Buttons","Fight"),safe)
+    end
+end
+
+local marked,items,bushes={},{},{}
+local map,added,anchor,lockedArea=nil,nil,nil,nil
+local function index(x)
+    if x.Name=="QuestGuideMarker" and x:IsA("BillboardGui") then marked[x]=true
+    elseif x:IsA("ClickDetector") then
+        local model=x:FindFirstAncestorOfClass("Model")
+        local name=model and model.Name:lower() or ""
+        if name=="anicell" or name=="starcandy" or name:find("pickup",1,true) or name:find("itemdrop",1,true) then items[model]=x end
+    elseif x.Parent and x.Parent.Name=="WildEncounters" and x:IsA("PVInstance") then
+        local section=x.Parent.Parent
+        bushes[x]=section and section.Name or "Map"
+    end
+end
+local function updateMap()
+    local m=currentMap()
+    if map==m then return end
+    if added then added:Disconnect(); added=nil end
+    map,marked,items,bushes,anchor,lockedArea=m,{},{},{},nil,nil
+    if m then
+        added=m.DescendantAdded:Connect(index)
+        for _,x in ipairs(m:GetDescendants()) do index(x) end
+    end
+end
+local function where(x)
+    if not x then return nil end
+    if x:IsA("Attachment") then return x.WorldPosition end
+    if x:IsA("PVInstance") then return x:GetPivot().Position end
+    return nil
+end
+local route,step,goal,moving,serial=nil,1,nil,false,0
+local issued,issuedAt,lastPos,lastProgress,planning=nil,0,nil,0,false
+local function halt()
+    if moving then
+        local root,h=rig()
+        if h and root then h:MoveTo(root.Position) end
+    end
+    if goal then serial=serial+1 end
+    goal,route,issued,moving,planning=nil,nil,nil,false,false
+end
+local function flat(a,b)
+    local d=a-b
+    return math.sqrt(d.X*d.X+d.Z*d.Z)
+end
+local function drivePath(root,h,now)
+    if not goal then return end
+    local pos=root.Position
+    if flat(pos,lastPos)>1 then lastPos,lastProgress=pos,now end
+    while route and route[step] do
+        local v=route[step]
+        if math.abs(v.Position.Y-pos.Y)>6 or flat(v.Position,pos)>math.clamp(h.WalkSpeed*0.14,2,4) then break end
+        if v.Action==Enum.PathWaypointAction.Jump then h.Jump=true end
+        step=step+1
+    end
+    local point=route and route[step]
+    local targetPos=point and point.Position or goal
+    if not issued or (targetPos-issued).Magnitude>0.25 or now-issuedAt>2 or (h.WalkToPoint-targetPos).Magnitude>1 then
+        if point and point.Action==Enum.PathWaypointAction.Jump then h.Jump=true end
+        issued,issuedAt,moving=targetPos,now,true
+        h:MoveTo(targetPos)
+    end
+end
+local function go(root,h,to)
+    local now=os.clock()
+    local changed=not goal or (to-goal).Magnitude>1
+    if changed or (not planning and now-lastProgress>1.2) then
+        serial=serial+1
+        local seq=serial
+        if changed then route=nil end
+        goal,lastPos,lastProgress,planning=to,root.Position,now,true
+        local from=root.Position
+        task.spawn(function()
+            local path=Paths:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=7})
+            local ok=pcall(function() path:ComputeAsync(from,to) end)
+            if seq==serial and active then
+                planning=false
+                if ok and path.Status==Enum.PathStatus.Success then
+                    route,step=path:GetWaypoints(),2
+                    while route[step] and route[step+1] and flat(route[step+1].Position,root.Position)<flat(route[step].Position,root.Position) do step=step+1 end
+                end
+            end
+            path:Destroy()
+        end)
+    end
+    drivePath(root,h,now)
+end
+local tickAt=0
+connect(Run.Heartbeat,function()
+    if not active or not goal or os.clock()<tickAt then return end
+    tickAt=os.clock()+0.05
+    local root,h=rig()
+    if paused or not root or not h or inBattle() or not trustedFocus() or opt.fly or h.WalkSpeed<=0 or root.Anchored then
+        halt()
+        return
+    end
+    drivePath(root,h,os.clock())
+end)
+local nextKey=0
+local function interact(prompt)
+    if not ready() or os.clock()<nextKey or not prompt or prompt.KeyboardKeyCode~=Enum.KeyCode.E then return end
+    nextKey=os.clock()+2
+    if not supported or not virtual or UIS:IsKeyDown(Enum.KeyCode.E) then return end
+    virtual:SendKey(true,Enum.KeyCode.E,false)
+    task.wait(0.075)
+    virtual:SendKey(false,Enum.KeyCode.E,false)
+end
+local bush,avoid,stuckAt,tries=nil,nil,0,{}
+local function navigate(root,h)
+    updateMap()
+    if not map then halt(); say("Đợi bản đồ"); return end
+    local pos=root.Position
+    if opt.quest then
+        local best,point,source=math.huge,nil,nil
+        for x in pairs(marked) do
+            if not x:IsDescendantOf(map) then marked[x]=nil
+            elseif x.Enabled then
+                local obj=x.Adornee or x.Parent
+                local dst=where(obj)
+                if dst and (dst-pos).Magnitude<best then best,point,source=(dst-pos).Magnitude,dst,obj end
+            end
+        end
+        if point then
+            say("Mốc nhiệm vụ • "..math.floor(best).." studs")
+            if best>4 then go(root,h,point) else
+                halt()
+                local model=source:FindFirstAncestorOfClass("Model")
+                local prompt=(model or source):FindFirstChildWhichIsA("ProximityPrompt",true)
+                if prompt and prompt.ActionText=="Talk" and where(prompt.Parent) and (where(prompt.Parent)-pos).Magnitude<=prompt.MaxActivationDistance then interact(prompt) end
+            end
+            return
+        end
+    end
+    if opt.collect then
+        local best,part,pick=opt.radius,nil,nil
+        for obj,x in pairs(items) do
+            if not x:IsDescendantOf(map) then items[obj]=nil
+            elseif os.clock()>(tries[obj] or 0) and not obj:FindFirstAncestor("Rooms") then
+                local dst=where(x.Parent)
+                if dst and (dst-pos).Magnitude<=best then best,part,pick=(dst-pos).Magnitude,dst,x end
+            end
+        end
+        if pick then
+            say("Nhặt đồ • "..math.floor(best).." studs")
+            if best>math.min(5,pick.MaxActivationDistance) then go(root,h,part) else
+                halt()
+                local obj=pick:FindFirstAncestorOfClass("Model")
+                if obj then tries[obj]=os.clock()+12 end
+                local ok,err=pcall(fireclickdetector,pick,best,"mouseclick")
+                if not ok then warn("[Aqua Item] "..tostring(err)) end
+            end
+            return
+        end
+    end
+    if opt.quest and not opt.farm then halt(); say("Chờ mốc nhiệm vụ chính"); return end
+    if not opt.farm then halt(); say("Chờ trận hoặc vật phẩm"); return end
+    anchor=anchor or pos
+    if bush and (not bush:IsDescendantOf(map) or os.clock()>stuckAt or (flat(where(bush),pos)<3.5 and math.abs(where(bush).Y-pos.Y)<6)) then
+        avoid,bush=bush,nil
+    end
+    if not bush then
+        local best=math.huge
+        local velocity=root.AssemblyLinearVelocity*Vector3.new(1,0,1)
+        local forward=velocity.Magnitude>2 and velocity.Unit or Vector3.zero
+        for obj,area in pairs(bushes) do
+            if not obj:IsDescendantOf(map) then bushes[obj]=nil
+            elseif (opt.area=="Gần nhất" or opt.area=="Giữ khu" or area==opt.area) and (not lockedArea or area==lockedArea) and (where(obj)-anchor).Magnitude<=opt.range then
+                local d=flat(where(obj),pos)
+                if obj~=avoid and d>=4 then
+                    local direction=(where(obj)-pos)*Vector3.new(1,0,1)/d
+                    local score=d+math.max(0,14-d)*3+18*(1-forward:Dot(direction))
+                    if score<best then best,bush=score,obj end
+                end
+            end
+        end
+        stuckAt=os.clock()+math.max(12,best/math.max(h.WalkSpeed,1)*2+4)
+    end
+    if not bush then halt(); say("Không có bụi cỏ trong bán kính"); return end
+    if opt.area=="Giữ khu" then lockedArea=bushes[bush] end
+    say("Wild • "..bushes[bush])
+    go(root,h,where(bush))
+end
+
+local savedSpeed,savedHum,collisions,drive,attach=nil,nil,{},nil,nil
+local function restoreMove()
+    if savedHum and savedHum.Parent then savedHum.WalkSpeed=savedSpeed end
+    savedSpeed,savedHum=nil,nil
+    for v,old in pairs(collisions) do if v.Parent then v.CanCollide=old end end
+    collisions={}
+    if drive then drive:Destroy(); drive=nil end
+    if attach then attach:Destroy(); attach=nil end
+end
+local function movement()
+    if not (opt.fly or opt.noclip or opt.speed or savedHum or drive or next(collisions)) then return end
+    local root,h=rig()
+    if not root or not h or not ready() or inBattle() or h.Health<=0 then restoreMove(); return end
+    if savedHum and (h~=savedHum or not opt.speed) or drive and (drive.Parent~=root or not opt.fly) or next(collisions) and not opt.noclip then restoreMove() end
+    if opt.speed then
+        if not savedHum then savedHum,savedSpeed=h,h.WalkSpeed end
+        if h.WalkSpeed~=opt.walk then h.WalkSpeed=opt.walk end
+    end
+    if opt.noclip then
+        for _,v in ipairs(root.Parent:GetChildren()) do
+            if v:IsA("BasePart") and v.CanCollide then
+                collisions[v]=true
+                v.CanCollide=false
+            end
+        end
+    end
+    if opt.fly then
+        if not drive then
+            attach=Instance.new("Attachment")
+            attach.Parent=root
+            drive=Instance.new("LinearVelocity")
+            drive.Attachment0=attach
+            drive.MaxForce=math.max(1e4,root.AssemblyMass*world.Gravity*4)
+            drive.VectorVelocity=Vector3.zero
+            drive.Parent=root
+        end
+        local function key(k) return UIS:IsKeyDown(k) and 1 or 0 end
+        local cam=world.CurrentCamera.CFrame
+        local dir=cam.LookVector*(key(Enum.KeyCode.W)-key(Enum.KeyCode.S))+cam.RightVector*(key(Enum.KeyCode.D)-key(Enum.KeyCode.A))+Vector3.yAxis*(key(Enum.KeyCode.Space)-key(Enum.KeyCode.LeftControl))
+        drive.VectorVelocity=dir/math.max(dir.Magnitude,1)*opt.air
+    end
+end
+local palette={["Ngọc"]=Color3.fromRGB(86,241,198),["Vàng"]=Color3.fromRGB(255,214,92),["Hồng"]=Color3.fromRGB(255,143,189),["Lam"]=Color3.fromRGB(114,183,255)}
+local labels={}
+local function clearTag(p)
+    local t=labels[p]
+    if t then t.gui:Destroy(); t.outline:Destroy(); labels[p]=nil end
+end
+local function showPlayers(root)
+    for p in pairs(labels) do if not root or not opt.esp or paused or not p.Parent or not p.Character then clearTag(p) end end
+    if not root or not opt.esp or paused then return end
+    for _,p in ipairs(Players:GetPlayers()) do
+        if p~=player then
+            local c=p.Character
+            local part=at(c,"Head")
+            local h=at(c,"Humanoid")
+            local d=part and (part.Position-root.Position).Magnitude or math.huge
+            if d>opt.limit then clearTag(p) else
+                local t=labels[p]
+                if not t or t.gui.Adornee~=part then
+                    clearTag(p)
+                    local gui=Instance.new("BillboardGui")
+                    gui.Name="AquaName"
+                    gui.Adornee=part
+                    gui.Size=UDim2.fromOffset(285,32)
+                    gui.StudsOffset=Vector3.new(0,2.8,0)
+                    gui.AlwaysOnTop=true
+                    gui.Parent=pg
+                    local label=Instance.new("TextLabel")
+                    label.BackgroundTransparency=1
+                    label.Size=UDim2.fromScale(1,1)
+                    label.Font=Enum.Font.GothamBold
+                    label.TextSize=14
+                    label.TextStrokeTransparency=0.25
+                    label.Parent=gui
+                    local line=Instance.new("Highlight")
+                    line.Adornee=c
+                    line.FillTransparency=0.92
+                    line.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+                    line.Parent=c
+                    t={gui=gui,txt=label,outline=line}
+                    labels[p]=t
+                end
+                local fields={}
+                if opt.names then table.insert(fields,p.DisplayName) end
+                if opt.health and h then table.insert(fields,math.ceil(h.Health).." HP") end
+                if opt.dist then table.insert(fields,math.floor(d).." st") end
+                local color=opt.custom or palette[opt.color]
+                t.txt.Text=table.concat(fields,"  •  ")
+                t.txt.TextColor3=color
+                t.outline.OutlineColor=color
+                t.outline.FillColor=color
+            end
+        end
+    end
+end
+local beforeCap,appliedCap,hidden=nil,nil,false
+local function performance(reset)
+    local back=not isrbxactive()
+    local on=not reset and not paused
+    local cap=on and ((back and opt.background and opt.bgfps) or (opt.cap and opt.fps)) or nil
+    if cap~=appliedCap then
+        if beforeCap==nil then beforeCap=getfpscap() end
+        if cap then setfpscap(cap) else setfpscap(beforeCap); beforeCap=nil end
+        appliedCap=cap
+    end
+    local off=on and opt.hide3d and back
+    if off~=hidden then
+        local ok=pcall(function() Run:Set3dRenderingEnabled(not off) end)
+        if ok then hidden=off else opt.hide3d=false; say("Không hỗ trợ tắt 3D") end
+    end
+end
+
+local env=getgenv()
+local old=env.AquaAnimonClose
+if type(old)=="function" then pcall(old) end
+local damageLabels={}
+local specialMoves={}
+for id in string.gmatch("AirPunch,FireArrow,WorldCuttingSlash,DismantleCross,FallingLights,Fuga,SpiderWeb,MalevolentShrine,FrozenDeath,SlashVoid,RiftSlashes,Shadowstorm,PortalHit,DimensionCuts,OrbsOfDarkness,AtomicPortal,KitchenSlicer,TripleLife,AetherShot,SoulArrows,ArcBolt,CruelSun,SolarExplosion,TimeStopGear,SpiralShurikenGear,GiganticRoar,GiganticMeteor,PsychicBlast,YellowExplosion,EraserShotVolley,GetsugaRequiem,ElThor,ElTora,ElRaigo,JudgementCut,AbyssalExcalibur,CrimsonBarrage,SoulSnatcher,CosmicNuke,Kamehameha,CellBarrier,CelestialBeam,HeavensBolt,PiercingBlood,JudgementVoidSlash,DivineRoar,Rasengan,ReversalRed1,RasenganCombo,MeteorStrike,AngryKamehameha,SpiritShot,FoxSummon,FoxRoar,CurseQueenCalamity,DuskCannon,UmbralBomb,UmbraVolley,MoonFang,CrossFang,DreadCannon,BlackMoonFang,RecoilBlast,AbyssMaw,StormBrand,OozeBeam,BlazeShot,PyreEruption,MindWallCrush,RepulseWave,MeteorRain,StringCage,MirrorVolley,Surf,RimuruVortex,RimuruLightning,RimuruGluttony,TripleShot,DirectPull,BloodShower,Supernova,DismantleTechnique,CollateralStream,CursedElectricalCurrent,NailBullet,AtomicRadiation,SphereOfDestruction,CataclysmicOrb,DestroyersWrath,Hakai,KiBlast,GodKamehameha,UniversalSpiritBomb,CutsceneLordBills,CutsceneSaiyan,CutsceneBlackSwordsmanArmor,CutsceneBlackSwordsmanStrike,CutsceneSoulReaper,CutsceneSoulReaperBankai,Cutscene01,Cutscene02,Cutscene03,Cutscene04,CutsceneEnragedEsper,CutsceneDevilSwordsman,Cutscene05,CutsceneKingOfCurses,CutsceneHawkEyes,Cutscene06,Cutscene07,Cutscene08,Cutscene09,Cutscene10,Cutscene11,Cutscene12,Cutscene13,Cutscene14,Cutscene15,CutsceneLightAdmiral,CutsceneKingOfCurses2,Cutscene16,CutsceneRestlessGambler,CutsceneLawyer,Cutscene17,Cutscene18,Cutscene19,Cutscene20,Cutscene21,Cutscene22,Cutscene23,Cutscene24,Cutscene25,Cutscene26,Cutscene27,Cutscene28,CutsceneSoulReaper2,Cutscene29,Cutscene30,Cutscene31,Cutscene32,Cutscene33,Cutscene34,Cutscene35,Cutscene36,Cutscene37,Cutscene38,Cutscene39,Cutscene40,UchihaMight,ItoItoBarrage,ItoItoClash,GravitionAttack,StrongPunch,MageBlast,MageBlast2,MageSpike,MageTornado,MarineShot,MarineBarrage,SpiderAcid,SpiderWebShot,DemonKingLava,DemonKingMeteor,DemonKingRoar,CurseSpit,CurseBlast,CoyotePistolGear,HakaiGear,HollowPurpleGear,CutsceneExplosionGear,CutsceneHakiGear,FullPowerKamehameha,IceForm","[^,]+") do specialMoves[id]=true end
+local digitOffsets={["6,6"]="0",["133,6"]="1",["207,6"]="2",["338,6"]="3",["455,6"]="4",["590,6"]="5",["6,145"]="6",["122,145"]="7",["261,145"]="8",["379,145"]="9"}
+local typeIcons={Air="79483558907638",Dark="88147736516014",Demon="111087426444874",Dragon="104519483308971",Electric="103119584110113",Fighting="128226159489576",Fire="76572390654306",Ground="130569807304194",Ice="134896520755004",Leaf="110251585006823",Light="133525458711681",Normal="89962051438076",Power="129180709907244",Psychic="130256126834577",Shadow="128610041160515",Summon="72238382321921",Water="122293559553940",Weapon="77617206390189"}
+local function drawerStat(panel,index)
+    local frame=at(panel,"DrawerStripClip","Strip")
+    frame=frame and frame:FindFirstChild("Value"..index,true)
+    if not frame then return nil end
+    local glyphs={}
+    for _,icon in ipairs(frame:GetDescendants()) do
+        if icon:IsA("ImageLabel") and icon.Visible and icon.Image:find("125556263208319",1,true) then
+            local key=icon.ImageRectOffset.X..","..icon.ImageRectOffset.Y
+            local digit=digitOffsets[key]
+            if digit then table.insert(glyphs,{x=icon.AbsolutePosition.X,digit=digit}) end
+        end
+    end
+    table.sort(glyphs,function(a,b) return a.x<b.x end)
+    local digits={}
+    for _,glyph in ipairs(glyphs) do table.insert(digits,glyph.digit) end
+    return tonumber(table.concat(digits))
+end
+local function matchesType(panel,moveType)
+    local iconId=typeIcons[tostring(moveType)]
+    if not iconId then return false end
+    for i=1,2 do
+        local pin=at(panel,"TypePin"..i)
+        if pin and pin.Visible then
+            for _,icon in ipairs(pin:GetDescendants()) do
+                if icon:IsA("ImageLabel") and icon.Image:find(iconId,1,true) then return true end
+            end
+        end
+    end
+    return false
+end
+local function updateDamageLabels()
+    local b=battleUI()
+    local panel=at(b,"MovePanel")
+    if not panel then return end
+    local levelLabel=at(b,"PlayerPanel","LevelLabel")
+    local level=levelLabel and tonumber(levelLabel.Text:match("%d+")) or 1
+    local playerPanel=at(b,"PlayerPanel")
+    local enemyPanel=at(b,"EnemyPanel")
+    for i=1,4 do
+        local move=at(panel,"Move"..i)
+        if move and move:IsA("GuiButton") then
+            local label=move:FindFirstChild("AquaDamageEstimate")
+            if not label then
+                label=Instance.new("TextLabel")
+                label.Name="AquaDamageEstimate"
+                label.BackgroundColor3=Color3.fromRGB(15,25,35)
+                label.BackgroundTransparency=.18
+                label.TextColor3=Color3.fromRGB(255,230,138)
+                label.TextStrokeTransparency=.5
+                label.TextScaled=true
+                label.Font=Enum.Font.GothamBold
+                label.Size=UDim2.fromScale(.36,.22)
+                label.Position=UDim2.fromScale(.60,.54)
+                label.ZIndex=move.ZIndex+5
+                label.Parent=move
+            end
+            damageLabels[label]=true
+            local power=tonumber(move:GetAttribute("MovePower")) or 0
+            local tag=at(move,"TipTag")
+            local effect=1
+            if visible(tag) and tag:IsA("ImageLabel") then
+                if tag.ImageRectOffset.Y==0 then effect=2
+                elseif tag.ImageRectOffset.Y==140 then effect=.5
+                elseif tag.ImageRectOffset.Y==280 then effect=0 end
+            end
+            local special=specialMoves[tostring(move:GetAttribute("MoveId"))]==true
+            local attack=playerPanel and drawerStat(playerPanel,special and 3 or 1) or nil
+            local defense=enemyPanel and drawerStat(enemyPanel,special and 4 or 2) or nil
+            attack=attack or opt.dmgAtk
+            defense=defense or opt.dmgDef
+            local stab=matchesType(playerPanel,move:GetAttribute("MoveType")) and 1.5 or 1
+            local base=math.floor(((2*level/5+2)*power*math.max(1,attack)/math.max(1,defense))/50)+2
+            local low=effect==0 and 0 or math.max(1,math.floor(base*effect*stab*.85))
+            local high=effect==0 and 0 or math.max(low,math.floor(base*effect*stab))
+            label.Visible=opt.showDamage and visible(panel) and power>0
+            label.Text=low==high and ("≈"..low.." HP") or ("≈"..low.."–"..high.." HP")
+        end
+    end
+end
+local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+local win=WindUI:CreateWindow({
+    Folder="AquaAnimon",Title="Aqua  /  Anímon",Author="RightShift • Menu    F8 • Tạm dừng",
+    Size=UDim2.fromOffset(630,476),SideBarWidth=166,Theme="Dark",ToggleKey=Enum.KeyCode.RightShift,
+    Transparent=false,Resizable=true,ScrollBarEnabled=true,User={Enabled=false}
+})
+local function stop()
+    if not active then return end
+    if loaded then pcall(saveConfig) end
+    active=false
+    for label in pairs(damageLabels) do if label.Parent then label:Destroy() end end
+    for _,v in ipairs(conns) do v:Disconnect() end
+    if added then added:Disconnect() end
+    halt()
+    restoreMove()
+    showPlayers(nil)
+    performance(true)
+    env.AquaAnimonClose=nil
+end
+local function unload()
+    stop()
+    pcall(function() win:Destroy() end)
+end
+env.AquaAnimonClose=unload
+env.AquaAnimonStatus=function()
+    return {status=status,focus=trustedFocus(),inputReady=ready(),paused=paused,chosen=tostring(chosenCell),pending=pendingThrow~=nil,picker=visible(mainUI("AniCellSelect_Ui"))}
+end
+win:OnDestroy(stop)
+menuFrame=win.UIElements.Main
+win:OnClose(function() panelShown=false end)
+if win.OnOpen then win:OnOpen(function() panelShown=true end) end
+local function notify(msg)
+    WindUI:Notify({Title="Aqua  /  Anímon",Content=msg,Duration=4})
+end
+local function button(page,title,desc,cb)
+    return page:Button({Title=title,Desc=desc,Callback=cb})
+end
+local function toggle(page,title,k,desc)
+    return page:Toggle({Title=title,Desc=desc,Value=opt[k],Callback=function(v)
+        opt[k]=v
+        if k=="farm" then anchor,bush,avoid,lockedArea=nil,nil,nil,nil end
+    end})
+end
+local function slider(page,title,k,lo,hi)
+    page:Slider({Title=title,Step=1,Value={Min=lo,Max=hi,Default=opt[k]},Callback=function(v)
+        opt[k]=tonumber(v) or opt[k]
+        if k=="range" then bush=nil end
+    end})
+end
+local syncZone
+local function choice(page,title,k,vals)
+    return page:Dropdown({Title=title,Values=vals,Value=opt[k],Multi=false,Callback=function(v)
+        if k=="color" and v~=opt.color then opt.custom=nil end
+        opt[k]=type(v)=="table" and v[1] or v
+        
+        if k=="area" then
+            anchor,bush,lockedArea=nil,nil,nil
+            if syncZone then syncZone(opt.area) end
+        end
+    end})
+end
+local farm=win:Tab({Title="Auto farm",Icon="leaf"})
+local shiny=win:Tab({Title="Bắt • Shiny",Icon="sparkles"})
+local story=win:Tab({Title="Nhiệm vụ",Icon="map-pin"})
+local chat=win:Tab({Title="Hội thoại",Icon="messages-square"})
+local item=win:Tab({Title="Vật phẩm",Icon="backpack"})
+local move=win:Tab({Title="Di chuyển",Icon="navigation"})
+local esp=win:Tab({Title="Player ESP",Icon="users"})
+local perf=win:Tab({Title="Hiệu năng",Icon="gauge"})
+local function pause()
+    paused=not paused
+    if paused then halt(); restoreMove(); performance(true); showPlayers(nil) end
+    notify(paused and "Đã tạm dừng • F8 để tiếp tục" or "Đã tiếp tục")
+end
+local info=button(farm,"Sẵn sàng","Bấm để tạm dừng hoặc tiếp tục. RightShift chỉ ẩn hoặc hiện menu.",pause)
+toggle(farm,"Auto Farm","farm","Chỉ tìm bụi cỏ. Dừng di chuyển khi vào trận.")
+toggle(farm,"Auto Battle","battle","Tự chọn chiêu qua VirtualInput trong Roblox.")
+toggle(farm,"Hiện damage ước tính","showDamage","Đọc chỉ số từ bảng dưới HP, tính STAB và khắc hệ. Chưa tính chí mạng và buff.")
+slider(farm,"Attack dự phòng khi chưa đọc được","dmgAtk",1,500)
+slider(farm,"Defense dự phòng khi chưa đọc được","dmgDef",1,500)
+local function areas()
+    updateMap()
+    local seen,options={},{"Gần nhất","Giữ khu"}
+    for obj,area in pairs(bushes) do
+        if obj.Parent and not seen[area] then
+            seen[area]=true
+            table.insert(options,area)
+        end
+    end
+    return options
+end
+local areaPicker=choice(farm,"Khu vực","area",areas())
+button(farm,"Cập nhật danh sách khu","Dùng sau khi qua bản đồ mới.",function()
+    areaPicker:Refresh(areas())
+end)
+button(farm,"Đặt tâm tại đây","Giữ khu sẽ khóa khu có bụi cỏ gần nhất.",function()
+    updateMap()
+    local r=rig()
+    if r and not inBattle() then anchor,bush,lockedArea,avoid=r.Position,nil,nil,nil; notify("Đã đặt tâm tìm kiếm") end
+end)
+slider(farm,"Bán kính tìm cỏ (studs)","range",10,450)
+local zones,folders={},{}
+for _,zone in ipairs(templates:GetChildren()) do
+    if not zone.Name:find("Skins") and zone.Name~="Starters" and zone.Name~="Special" and zone.Name~="WishingEgg" then
+        local name=zone.Name:gsub("(%a)(%d)","%1 %2"):gsub("(%l)(%u)","%1 %2")
+        folders[name]=zone
+        table.insert(zones,name)
+    end
+end
+table.sort(zones)
+local function species(zone)
+    local list,seen={},{}
+    local folder=folders[zone]
+    if not folder then return list end
+    for _,m in ipairs(folder:GetDescendants()) do
+        if m:IsA("Model") then
+            local name=m.Name
+            local template=at(m,"Visual") or m.Parent==folder
+            if template and not name:find("Shiny") and not seen[name] then
+                seen[name]=true
+                table.insert(list,name)
+            end
+        end
+    end
+    table.sort(list)
+    return list
+end
+local function zoneFor(area)
+    local key=tostring(area):gsub("^Section%((.-)%)$","%1"):lower():gsub("%W","")
+    for name,folder in pairs(folders) do
+        if folder.Name:lower()==key then return name end
+    end
+    return nil
+end
+opt.zone=zoneFor(opt.area) or (folders[opt.zone] and opt.zone) or "Route 1"
+local function filtered(name)
+    local result={}
+    local allowed=species(name)
+    for _,unit in ipairs(opt.targets[name] or {}) do
+        if table.find(allowed,unit) then table.insert(result,unit) end
+    end
+    opt.targets[name]=result
+    return table.clone(result)
+end
+filtered(opt.zone)
+local unitPicker
+local zonePicker=shiny:Dropdown({Title="Khu vực bắt",Values=zones,Value=opt.zone,Multi=false,Callback=function(v)
+    local name=type(v)=="table" and v[1] or v
+    if not folders[name] or name==opt.zone then return end
+    opt.zone=name
+    if zoneFor(opt.area) and zoneFor(opt.area)~=name then areaPicker:Select("Gần nhất") end
+    local saved=filtered(name)
+    if unitPicker then
+        unitPicker:Select({})
+        unitPicker:Refresh(species(name))
+        unitPicker:Select(saved)
+    end
+end})
+unitPicker=shiny:Dropdown({Title="Unit cần bắt",Desc="Gồm dạng gốc và tiến hóa của khu. Chọn nhiều unit cần bắt.",Values=species(opt.zone),Value=table.clone(picks()),Multi=true,AllowNone=true,Callback=function(v)
+    if type(v)~="table" then return end
+    local allowed=species(opt.zone)
+    local result={}
+    for k,item in pairs(v) do
+        local name=item==true and k or item
+        if table.find(allowed,name) and not table.find(result,name) then table.insert(result,name) end
+    end
+    opt.targets[opt.zone]=result
+end})
+syncZone=function(area)
+    local name=zoneFor(area)
+    if name and name~=opt.zone then zonePicker:Select(name) end
+end
+button(shiny,"Luôn bảo vệ shiny","Chưa phân biệt được sẽ dừng. F7 chỉ xác nhận đối thủ hiện tại là thường.",function()
+    notify("Nhận diện theo đối thủ và mẫu thường / shiny. Không rõ sẽ dừng.")
+end)
+button(shiny,"Ném AniCell trực tiếp","Chế độ remote hiện ném ngay, chưa tự hạ HP.",function() notify("AniCell thường • ném trực tiếp") end)
+slider(shiny,"Mục tiêu HP để bắt (%)","catchHP",1,60)
+toggle(shiny,"Tự bắt shiny","catch","Dùng tối đa một AniCell mỗi đối thủ.")
+button(shiny,"Loại Cell • AniCell","Ném bằng Battle_ThrowBall. Ô chọn Cell cũ không còn áp dụng.",function() notify("Remote dùng AniCell thường") end)
+toggle(story,"Theo mốc nhiệm vụ chính","quest","Bật chỉ dẫn Main trong game và tắt Side. Ưu tiên mốc đang hiện, đối thoại và đấu PvE.")
+toggle(chat,"Tiếp tục hội thoại","talk","Không tự chọn Yes, mua hàng hoặc thay chiêu.")
+toggle(chat,"Tự đổi đồng đội","swap","Auto Battle cũng tự chọn đồng đội khi màn đổi mở.")
+toggle(chat,"Tiếp tục cuối trận","ending","Tự bấm Next hoặc Continue.")
+toggle(item,"Đi đến vật phẩm gần đây","collect","Đi tới AniCell hoặc StarCandy ngoài trời và tương tác trong game.")
+slider(item,"Khoảng cách nhặt (studs)","radius",5,120)
+button(move,"Tele tới chỗ Heal","Tới cửa AniCenter hoặc gần Nurse nếu đang ở trong phòng.",function()
+    if inBattle() or player:GetAttribute("InRaid") then notify("Đợi kết thúc trận trước khi tele"); return end
+    local root,h=rig()
+    if not root or not h or h.Health<=0 or root.Anchored then notify("Nhân vật chưa thể di chuyển"); return end
+    local destination
+    if player:GetAttribute("InIndoorArea") then
+        local room=at(world,"SharedRooms","Room(AniCenter)")
+        local nurse=at(room,"Nurse","HumanoidRootPart")
+        if nurse and (nurse.Position-root.Position).Magnitude<250 then
+            destination=CFrame.lookAt(nurse.Position+nurse.CFrame.LookVector*5,nurse.Position)
+        end
+    end
+    if not destination then
+        local m=currentMap()
+        local best=math.huge
+        if m then
+            for _,obj in ipairs(m:GetDescendants()) do
+                if obj:IsA("BasePart") and obj.Name=="EntranceTrigger" and obj.Parent.Name:lower():find("anicenter") and not obj:FindFirstAncestor("BattleScenes") then
+                    local distance=(obj.Position-root.Position).Magnitude
+                    if distance<best then best=distance; destination=obj.CFrame*CFrame.new(0,1,0) end
+                end
+            end
+        end
+    end
+    if not destination then notify("Không tìm thấy AniCenter trong bản đồ đang tải"); return end
+    opt.farm,opt.quest,opt.fly=false,false,false
+    halt()
+    restoreMove()
+    local character=player.Character
+    character:PivotTo(destination)
+    root.AssemblyLinearVelocity=Vector3.zero
+    root.AssemblyAngularVelocity=Vector3.zero
+    pcall(saveConfig)
+    notify("Đã tele • Auto Farm và Quest đã tắt. Nói chuyện với Nurse để hồi máu.")
+end)
+local routeDestination=opt.zone
+move:Dropdown({Title="Khu muốn tới",Values=zones,Value=routeDestination,Multi=false,Callback=function(v)
+    routeDestination=type(v)=="table" and v[1] or v
+end})
+button(move,"Tele tới khu","Yêu cầu game tải khu đích rồi đưa nhân vật tới điểm đến.",function()
+    if inBattle() or player:GetAttribute("InRaid") then notify("Đợi kết thúc trận trước khi tele"); return end
+    local root,h=rig()
+    if not root or not h or h.Health<=0 or root.Anchored then notify("Nhân vật chưa thể di chuyển"); return end
+    local map=currentMap()
+    local marker
+    if map then
+        local triggers=map:FindFirstChild("Triggers")
+        marker=triggers and triggers:FindFirstChild("AreaTrigger("..tostring(routeDestination)..")")
+        if not marker then
+            local wanted=tostring(routeDestination):lower():gsub("%W","")
+            for _,section in ipairs(map:GetChildren()) do
+                if section.Name:match("^Section%(") and section.Name:lower():gsub("%W",""):find(wanted,1,true) then
+                    local wild=section:FindFirstChild("WildEncounters")
+                    marker=wild and wild:FindFirstChildWhichIsA("BasePart",true)
+                    if marker then break end
+                end
+            end
+        end
+        if not marker then
+            local zoneMaps={
+                ["Route 1"]="Map1(TimberTown)",
+                ["Shibuya"]="Map2(Shibuya)",
+                ["Shibuya Sewers"]="Map2(DevilsSewer)",
+                ["Dawn Island"]="Map3(DawnIsland)",
+                ["Marine Ford"]="Map4(MarineOutpost)",
+                ["Sukuna Cave"]="Map1(Route1Cave)",
+            }
+            if map.Name==zoneMaps[routeDestination] then
+                local wild=map:FindFirstChild("WildEncounters")
+                local nearest=math.huge
+                if wild then
+                    for _,obj in ipairs(wild:GetChildren()) do
+                        if obj:IsA("PVInstance") then
+                            local distance=(obj:GetPivot().Position-root.Position).Magnitude
+                            if distance<nearest then nearest,marker=distance,obj end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if not marker or not marker:IsA("PVInstance") then
+        local destinations={
+            ["Route 1"]={"Map1(TimberTown)","TunnelExit"},
+            ["Shibuya"]={"Map2(Shibuya)","FromTunnel"},
+            ["Shibuya Sewers"]={"Map2(DevilsSewer)","FromShibuyaStation"},
+            ["Dawn Island"]={"Map3(DawnIsland)","FromWaPieceTrain"},
+            ["Marine Ford"]={"Map4(MarineOutpost)","ToDawnIsland"},
+            ["Sukuna Cave"]={"Map1(Route1Cave)","CaveStart_Land"},
+        }
+        local dest=destinations[routeDestination]
+        if not dest then notify("Chưa tìm được đường tới "..tostring(routeDestination)); return end
+        local exits={
+            ["Map1(TimberTown)"]={ ["Map2(Tunnel)"]={"Section(Route1)","TunnelEnter"}, ["Map1(Route1Cave)"]={"Triggers","CaveStart"} },
+            ["Map2(Tunnel)"]={ ["Map1(TimberTown)"]={"Tunnel","ToRoute1"}, ["Map2(Shibuya)"]={"Tunnel","ToShibuya"} },
+            ["Map2(Shibuya)"]={ ["Map2(Tunnel)"]={"ToTunnel"}, ["Map2(ShibuyaStation)"]={"ToShibuyaStation"} },
+            ["Map2(ShibuyaStation)"]={ ["Map2(Shibuya)"]={"ToShibuya"}, ["Map2(DevilsSewer)"]={"ShibuyaStation","DevilsSewerEntrance","DevilsSewerEnter"}, ["Map3(DawnIsland)"]={"StoryHelpers","21_WaPieceTrain","WaPieceTrain","BoardingCart"} },
+            ["Map2(DevilsSewer)"]={ ["Map2(ShibuyaStation)"]={"ToShibuyaStation"} },
+            ["Map3(DawnIsland)"]={ ["Map2(ShibuyaStation)"]={"MapBuilds","TrainEntering","WaPieceTrain"}, ["Map4(MarineOutpost)"]={"Surf","ToMarineFord"} },
+            ["Map4(MarineOutpost)"]={ ["Map3(DawnIsland)"]={"ToDawnIsland"} },
+            ["Map1(Route1Cave)"]={ ["Map1(TimberTown)"]={"Section(Route1Cave)","CaveExit"} },
+        }
+        local start=player:GetAttribute("CurrentMap")
+        local queue={start}
+        local paths={[start]={}}
+        for i=1,20 do
+            local current=queue[i]
+            if not current or current==dest[1] then break end
+            for nextMap,path in pairs(exits[current] or {}) do
+                if not paths[nextMap] then
+                    paths[nextMap]=table.clone(paths[current])
+                    table.insert(paths[nextMap],{from=current,to=nextMap,path=path})
+                    table.insert(queue,nextMap)
+                end
+            end
+        end
+        local route=paths[dest[1]]
+        if not route then notify("Chưa tìm được đường từ khu hiện tại tới "..routeDestination); return end
+        opt.farm,opt.quest,opt.fly=false,false,false
+        halt()
+        restoreMove()
+        task.spawn(function()
+            for _,step in ipairs(route) do
+                local current=at(world,"Maps",step.from)
+                local gate=current
+                for _,name in ipairs(step.path) do gate=gate and gate:FindFirstChild(name,true) end
+                if not gate or not gate:IsA("PVInstance") then notify("Không thấy cổng chuyển vùng ở "..step.from); return end
+                local c=player.Character
+                if not c then return end
+                c:PivotTo(gate:GetPivot()*CFrame.new(0,2,0))
+                local deadline=os.clock()+18
+                while player:GetAttribute("CurrentMap")~=step.to and os.clock()<deadline do task.wait(.2) end
+                if player:GetAttribute("CurrentMap")~=step.to then notify("Game chưa cho qua cổng tới "..step.to); return end
+            end
+            notify("Đã tới bản đồ "..routeDestination)
+        end)
+        pcall(saveConfig)
+        return
+    end
+    local point=marker:GetPivot().Position
+    local origin=point+Vector3.new(0,3,0)
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances={player.Character,marker}
+    local hit=world:Raycast(origin,Vector3.new(0,-12,0),params)
+    if not hit then notify("Không tìm được mặt đất tại "..routeDestination); return end
+    opt.farm,opt.quest,opt.fly=false,false,false
+    halt()
+    restoreMove()
+    player.Character:PivotTo(CFrame.new(hit.Position+Vector3.new(0,4,0)))
+    root.AssemblyLinearVelocity=Vector3.zero
+    root.AssemblyAngularVelocity=Vector3.zero
+    pcall(saveConfig)
+    notify("Đã tele tới "..routeDestination)
+end)
+toggle(move,"Bay","fly","WASD • Space lên • Ctrl trái xuống. Tạm dừng tìm đường.")
+slider(move,"Tốc độ bay","air",5,100)
+toggle(move,"Chỉnh tốc độ đi bộ","speed")
+slider(move,"Tốc độ đi bộ","walk",8,60)
+toggle(move,"Noclip","noclip","Tắt va chạm thân nhân vật. Dùng khi bay để tránh rơi.")
+toggle(esp,"Đánh dấu người chơi","esp")
+toggle(esp,"Tên hiển thị","names")
+toggle(esp,"HP nhân vật","health")
+toggle(esp,"Khoảng cách","dist")
+slider(esp,"Tầm nhìn (studs)","limit",25,2000)
+choice(esp,"Màu","color",{"Ngọc","Lam","Hồng","Vàng"})
+esp:Input({Title="Màu HEX tùy chọn",Value=opt.custom and opt.custom:ToHex() or "",Placeholder="#56F1C6",Callback=function(s)
+    local hex=tostring(s):match("^#?(%x%x%x%x%x%x)$")
+    opt.custom=hex and Color3.fromHex(hex) or nil
+end})
+toggle(perf,"Anti-AFK","antiAFK","Khi Roblox báo không hoạt động, gửi Ctrl phải ảo trong game. F8 tạm dừng.")
+local lastIdle=-math.huge
+connect(player.Idled,function()
+    if not opt.antiAFK or not ready() or os.clock()-lastIdle<30 then return end
+    if not supported or not virtual then
+        notify("Anti-AFK • VirtualInput không khả dụng")
+        return
+    end
+    local key=Enum.KeyCode.RightControl
+    if UIS:IsKeyDown(key) then return end
+    lastIdle=os.clock()
+    local ok,err=pcall(function()
+        virtual:SendKey(true,key,false)
+        virtual:SendKey(false,key,false)
+    end)
+    if not ok then
+        pcall(function() virtual:SendKey(false,key,false) end)
+        warn("[Aqua] Anti-AFK: "..tostring(err))
+    end
+end)
+toggle(perf,"Giới hạn FPS","cap")
+slider(perf,"FPS khi chơi","fps",20,240)
+toggle(perf,"Giảm FPS khi chuyển cửa sổ","background")
+slider(perf,"FPS khi chạy nền","bgfps",5,60)
+toggle(perf,"Tắt hình 3D khi chạy nền","hide3d","Tự bật lại khi quay về Roblox.")
+button(perf,"Tự lưu mỗi 5 giây","Bấm để lưu ngay theo tài khoản.",function() notify(pcall(saveConfig) and "Đã lưu" or "Không lưu được") end)
+button(perf,"Gỡ Aqua • End","Dừng tất cả và khôi phục cài đặt đã thay đổi.",unload)
+if win.SelectTab then win:SelectTab(1) end
+local function update()
+    if not active then return end
+    local root,h=rig()
+    performance(false)
+    showPlayers(root)
+    if not inBattle() and (target or lastBattle) then resetBattle() end
+    if not (opt.farm or opt.battle or opt.quest or opt.catch or opt.talk or opt.swap or opt.ending or opt.collect or #picks()>0) and not paused then
+        halt()
+        say("Sẵn sàng")
+        return
+    end
+    if paused then halt(); say("Tạm dừng • F8"); return end
+    if autoSwap() then halt(); return end
+    if not trustedFocus() and not inBattle() then
+        halt()
+        return
+    end
+    if not root or not h or h.Health<=0 then halt(); say("Đợi hồi sinh"); return end
+    if visible(at(mainUI("ConfirmBox_Ui"),"Box")) then halt(); say("Cần xác nhận thủ công"); return end
+    if inBattle() then halt(); battleStep(); return end
+    if dialogue() then halt(); return end
+    if (opt.ending or opt.quest) and visible(at(pg,"Battle","LevelUp_Ui")) then halt(); advance(at(pg,"Battle","LevelUp_Ui")); return end
+    if opt.fly or (not opt.farm and not opt.quest and not opt.collect) then halt(); say("Sẵn sàng"); return end
+    if h.WalkSpeed<=0 or root.Anchored then
+        halt()
+        say("Đợi game cho di chuyển")
+        return
+    end
+    navigate(root,h)
+end
+connect(UIS.InputBegan,function(input,processed)
+    if UIS:GetFocusedTextBox() then return end
+    if input.KeyCode==Enum.KeyCode.End then unload()
+    elseif input.KeyCode==Enum.KeyCode.F8 then pause()
+    elseif input.KeyCode==Enum.KeyCode.F7 and not processed and inBattle() and ready() then
+        local enemy=currentTarget()
+        if enemy and os.clock()-seenAt>1.4 and identify(enemy,at(battleUI(),"EnemyPanel"))=="unknown" then
+            verified=enemy
+            notify("Đã xác nhận loại thường • "..enemy.Name)
+        end
+    end
+end)
+connect(player:GetAttributeChangedSignal("InBattle"),resetBattle)
+connect(UIS.WindowFocused,function() if active then performance(false) end end)
+connect(Run.PreSimulation,movement)
+local savedAt=os.clock()
+local failed=false
+connect(Run.Heartbeat,function()
+    if active and loaded and os.clock()-savedAt>=5 then
+        savedAt=os.clock()
+        local ok=pcall(saveConfig)
+        if not ok and not failed then notify("Lỗi lưu cấu hình") end
+        failed=not ok
+    end
+end)
+local running=false
+local damageUpdatedAt=0
+connect(Run.Heartbeat,function()
+    if active and os.clock()-damageUpdatedAt>=.4 then
+        damageUpdatedAt=os.clock()
+        pcall(updateDamageLabels)
+    end
+end)
+connect(Run.Heartbeat,function()
+    if not active or running then return end
+    running=true
+    local ok,err=pcall(update)
+    if not ok then
+        paused=true
+        halt()
+        say("Đã dừng • kiểm tra console")
+        warn("[Aqua] "..tostring(err))
+    end
+    if status~=prevStatus then
+        prevStatus=status
+        pcall(function()
+            info:SetTitle(status)
+            win:SetAuthor(status.."    •    F8")
+            if status:find("Gợi ý") or status:find("SHINY") or status:find("F7") or not ok then notify(status) end
+        end)
+    end
+    task.wait(moving and 0.1 or 0.32)
+    running=false
+end)
+print("[Aqua] 8 tabs ready",opt.zone,table.concat(species(opt.zone),", "),table.concat(picks(),", "))
+
