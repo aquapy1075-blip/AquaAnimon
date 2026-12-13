@@ -1495,6 +1495,19 @@ function drops.inspect(x)
     local title=label or (hint and hint.ObjectText~="" and hint.ObjectText) or obj.Name
     return {part=part,obj=obj,input=x,prompt=prompt,title=title,auto=not not (known or loot or pickup)}
 end
+function drops.lair(map)
+    if not map then return end
+    local key,title
+    if map.Name=="Map1(Route1Cave)" then
+        key,title="ToSecretLair","Secret Lair entrance"
+    elseif map.Name=="Map1(SecretLair)" then
+        key,title="ToRoute1Cave","Return to Route 1 Cave"
+    else return end
+    local obj=map:FindFirstChild(key,true)
+    if not obj then return end
+    local part=obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart",true)
+    if part then return {part=part,title=title,guide=true,auto=false} end
+end
 function drops.scan(root)
     if not opt.eventESP and not opt.eventAuto then
         if drops.listening then
@@ -1520,6 +1533,10 @@ function drops.scan(root)
         local d=drops.inspect(x)
         if d and (not found[d.part] or not d.prompt) then found[d.part]=d end
     end
+    if opt.eventESP then
+        local guide=drops.lair(currentMap())
+        if guide then found[guide.part]=guide end
+    end
     for part,gui in pairs(drops.marks) do
         if not opt.eventESP or not found[part] then gui:Destroy(); drops.marks[part]=nil end
     end
@@ -1533,7 +1550,7 @@ function drops.scan(root)
                 gui.Name="AquaEventDrop"
                 gui.Adornee=part
                 gui.AlwaysOnTop=true
-                gui.Size=UDim2.fromOffset(240,32)
+                gui.Size=UDim2.fromOffset(310,32)
                 gui.StudsOffsetWorldSpace=Vector3.new(0,3,0)
                 local text=Instance.new("TextLabel")
                 text.Name="Caption"
@@ -1547,7 +1564,7 @@ function drops.scan(root)
                 drops.marks[part]=gui
             end
             gui.Caption.TextColor3=d.auto and Color3.fromRGB(255,219,98) or Color3.fromRGB(177,210,255)
-            gui.Caption.Text=(d.auto and "" or "? ")..d.title.." • "..math.floor(d.dist).." studs"
+            gui.Caption.Text=((d.auto or d.guide) and "" or "? ")..d.title.." • "..math.floor(d.dist).." studs"
         end
         if d.auto and now>=(drops.retry[part] or 0) and (not drops.best or d.dist<drops.best.dist) then drops.best=d end
     end
@@ -1778,7 +1795,16 @@ local travelPage=win:Tab({Title="Travel",Icon="map-pin"})
 local move=win:Tab({Title="Movement",Icon="navigation"})
 do
     local events=win:Tab({Title="Events",Icon="sparkles"})
-    toggle(events,"Event ESP","eventESP","Gold marks pickups. Blue ? marks unverified event objects on the loaded map.")
+    toggle(events,"Event ESP","eventESP","Gold = pickups. Blue = Secret Lair directions. ? = unverified object.")
+    button(events,"Meteor Crash Guide","The entrance marker shows the route even when the raid is closed.",function()
+        local g=drops.lair(currentMap())
+        local root=rig()
+        if g and root then
+            notify(g.title.." • "..math.floor((root.Position-g.part.Position).Magnitude).." studs. Enable Event ESP for directions.")
+        else
+            notify("Enter Sukuna Cave from Route 1 and look for Secret Lair. Wait for the entrance marker to load.")
+        end
+    end)
     toggle(events,"Auto Collect Events","eventAuto","Teleport to nearby event drops and interact. Waits during battles, dialogue and travel.")
 end
 local arcade=win:Tab({Title="Arcade",Icon="gamepad-2"})
