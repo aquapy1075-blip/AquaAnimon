@@ -76,7 +76,7 @@ local function trustedFocus()
 end
 local travelling=false
 local trainers={on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
-local opt={healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
+local opt={eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catch=false, slot=1, quest=false, talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
@@ -1276,7 +1276,174 @@ local win=WindUI:CreateWindow({
     Size=UDim2.fromOffset(630,476),SideBarWidth=166,Theme="Dark",ToggleKey=Enum.KeyCode.RightShift,
     Transparent=false,Resizable=true,ScrollBarEnabled=true,User={Enabled=false}
 })
+local drops={held=nil,listening=nil,removing=nil,pending=nil,best=nil,sources={},marks={},retry=setmetatable({},{__mode="k"}),nextScan=0}
+function drops.add(x)
+    if x:IsA("ClickDetector") or x:IsA("ProximityPrompt") then drops.sources[x]=true end
+end
+function drops.clear()
+    for _,gui in pairs(drops.marks) do gui:Destroy() end
+    table.clear(drops.marks)
+    if drops.held then pcall(function() drops.held:InputHoldEnd() end); drops.held=nil end
+    drops.pending=nil
+    drops.best=nil
+end
+function drops.inspect(x)
+    local prompt=x:IsA("ProximityPrompt")
+    if not x.Parent or x.MaxActivationDistance<=0 or (prompt and not x.Enabled) then return end
+    local action=prompt and x.ActionText:lower():gsub("%W","") or ""
+    local pickup=action:match("^pickup") or action:match("^collect") or action:match("^gather") or action:match("^grab") or action:match("^take")
+    if prompt and not pickup and action~="" and action~="interact" then return end
+    local obj=x.Parent
+    if obj:IsA("Attachment") then obj=obj.Parent end
+    if not obj or not obj:IsA("PVInstance") then return end
+    local part=obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart",true)
+    if not part then return end
+    local v=obj
+    local event,loot,label,known
+    while v and v~=world do
+        local name=v.Name:lower():gsub("%W","")
+        if name=="npcs" or name=="sharedrooms" or name=="battlescenes" or name=="rooms" or name=="shootingstar"
+            or name:find("shop") or name:find("door") or name:find("machine") or name:find("chest")
+            or name:find("npc") or v:GetAttribute("TrainerParty") or v:FindFirstChildOfClass("Humanoid") then return end
+        if name:find("event") or name=="worlddrops" or name=="worldpickups" or name=="meteordrops" or name=="cometdrops" or v:GetAttribute("EventId") or v:GetAttribute("EventName") or v:GetAttribute("EventDrop") or v:GetAttribute("WorldEvent") or v:GetAttribute("EventItem") then
+            event=true
+            if name=="stareventfx" and v~=obj then
+                local comet=obj:FindFirstChild("Comet_low",true)
+                if part.Name=="Comet_low" or comet or obj:FindFirstAncestor("Comet_low") then
+                    label="Comet • "..obj.Name
+                    known=true
+                end
+            elseif name=="deathnoteeventfx" and (obj.Name=="Note" or obj:FindFirstAncestor("Note")) then
+                label="Death Note"
+                known=true
+            end
+        end
+        if v:GetAttribute("EventDrop") or v:GetAttribute("EventItem") or name:find("pickup") or name:find("drop") or name:find("collectible") or name:find("shard")
+            or name:find("fragment") or name:find("item") or v:GetAttribute("ItemId") or v:GetAttribute("PickupId") then loot=true end
+        v=v.Parent
+    end
+    if v~=world or not event then return end
+    local hint=obj:FindFirstChildWhichIsA("ProximityPrompt",true)
+    if hint then
+        local a=hint.ActionText:lower()
+        if a:find("talk") or a:find("buy") or a:find("open") or a:find("battle") or a:find("enter") or a:find("trade") or a:find("place") then return end
+        pickup=pickup or a:find("pick up") or a:find("collect") or a:find("gather")
+    end
+    local title=label or (hint and hint.ObjectText~="" and hint.ObjectText) or obj.Name
+    return {part=part,obj=obj,input=x,prompt=prompt,title=title,auto=not not (known or loot or pickup)}
+end
+function drops.scan(root)
+    if not opt.eventESP and not opt.eventAuto then
+        if drops.listening then
+            drops.listening:Disconnect()
+            drops.removing:Disconnect()
+            drops.listening=nil
+            table.clear(drops.sources)
+            drops.clear()
+        end
+        return
+    end
+    if not drops.listening then
+        drops.listening=world.DescendantAdded:Connect(drops.add)
+        drops.removing=world.DescendantRemoving:Connect(function(x) drops.sources[x]=nil end)
+        for _,v in ipairs(world:GetDescendants()) do drops.add(v) end
+    end
+    local now=os.clock()
+    if now<drops.nextScan then return end
+    drops.nextScan=now+.45
+    local found={}
+    drops.best=nil
+    for x in pairs(drops.sources) do
+        local d=drops.inspect(x)
+        if d and (not found[d.part] or not d.prompt) then found[d.part]=d end
+    end
+    for part,gui in pairs(drops.marks) do
+        if not opt.eventESP or not found[part] then gui:Destroy(); drops.marks[part]=nil end
+    end
+    if not root then return end
+    for part,d in pairs(found) do
+        d.dist=(root.Position-part.Position).Magnitude
+        if opt.eventESP then
+            local gui=drops.marks[part]
+            if not gui then
+                gui=Instance.new("BillboardGui")
+                gui.Name="AquaEventDrop"
+                gui.Adornee=part
+                gui.AlwaysOnTop=true
+                gui.Size=UDim2.fromOffset(240,32)
+                gui.StudsOffsetWorldSpace=Vector3.new(0,3,0)
+                local text=Instance.new("TextLabel")
+                text.Name="Caption"
+                text.Size=UDim2.fromScale(1,1)
+                text.BackgroundTransparency=1
+                text.Font=Enum.Font.GothamBold
+                text.TextStrokeTransparency=.15
+                text.TextSize=14
+                text.Parent=gui
+                gui.Parent=pg
+                drops.marks[part]=gui
+            end
+            gui.Caption.TextColor3=d.auto and Color3.fromRGB(255,219,98) or Color3.fromRGB(177,210,255)
+            gui.Caption.Text=(d.auto and "" or "? ")..d.title.." • "..math.floor(d.dist).." studs"
+        end
+        if d.auto and now>=(drops.retry[part] or 0) and (not drops.best or d.dist<drops.best.dist) then drops.best=d end
+    end
+end
+function drops.step(root,h)
+    local now=os.clock()
+    if not opt.eventAuto or opt.fly or h.WalkSpeed<=0 or root.Anchored or player:GetAttribute("InIndoorArea")
+        or player:GetAttribute("InRaid") or player:GetAttribute("InCutscene") or trainers.target or recovery.pending then
+        drops.pending=nil
+        return false
+    end
+    if drops.held then return true end
+    local d=drops.pending or drops.best
+    if not d or (drops.retry[d.part] or 0)>now then return false end
+    local fresh=drops.inspect(d.input)
+    if not fresh or fresh.part~=d.part or not fresh.auto then drops.pending=nil; drops.best=nil; return false end
+    local pos=d.part.Position
+    local dist=(pos-root.Position).Magnitude
+    if not drops.pending then
+        if dist>d.input.MaxActivationDistance or dist>6 then
+            local params=RaycastParams.new()
+            params.FilterDescendantsInstances={player.Character,d.obj}
+            params.RespectCanCollide=true
+            local hit
+            for _,offset in ipairs({Vector3.new(3,0,0),Vector3.new(-3,0,0),Vector3.new(0,0,3),Vector3.new(0,0,-3)}) do
+                local r=world:Raycast(pos+offset+Vector3.new(0,4,0),Vector3.new(0,-12,0),params)
+                if r and r.Normal.Y>.65 and (r.Position+Vector3.new(0,3,0)-pos).Magnitude<=d.input.MaxActivationDistance then hit=r.Position; break end
+            end
+            if not hit then drops.retry[d.part]=now+5; return false end
+            halt()
+            player.Character:PivotTo(CFrame.lookAt(hit+Vector3.new(0,3,0),Vector3.new(pos.X,hit.Y+3,pos.Z)))
+            root.AssemblyLinearVelocity=Vector3.zero
+        end
+        halt()
+        drops.pending=d
+        d.at=now+.5
+        say("Event • "..d.title)
+        return true
+    end
+    if now<d.at then return true end
+    drops.pending=nil
+    drops.retry[d.part]=now+10
+    if dist>d.input.MaxActivationDistance then return false end
+    if d.prompt then
+        local input=d.input
+        if not pcall(function() input:InputHoldBegin() end) then return false end
+        drops.held=input
+        task.delay(input.HoldDuration+.1,function()
+            if drops.held==input then drops.held=nil; if input.Parent then pcall(function() input:InputHoldEnd() end) end end
+        end)
+    else
+        pcall(fireclickdetector,d.input,dist,"mouseclick")
+    end
+    say("Pickup requested • "..d.title)
+    return true
+end
 local function stop()
+    if drops.listening then drops.listening:Disconnect(); drops.removing:Disconnect() end
+    drops.clear()
     if not active then return end
     if loaded then pcall(saveConfig) end
     active=false
@@ -1343,6 +1510,11 @@ local shiny=win:Tab({Title="Catching",Icon="sparkles"})
 local story=win:Tab({Title="Quests & Items",Icon="backpack"})
 local travelPage=win:Tab({Title="Travel",Icon="map-pin"})
 local move=win:Tab({Title="Movement",Icon="navigation"})
+do
+    local events=win:Tab({Title="Events",Icon="sparkles"})
+    toggle(events,"Event ESP","eventESP","Gold marks pickups. Blue ? marks unverified event objects on the loaded map.")
+    toggle(events,"Auto Collect Events","eventAuto","Teleport to nearby event drops and interact. Waits during battles, dialogue and travel.")
+end
 local arcade=win:Tab({Title="Arcade",Icon="gamepad-2"})
 local esp=win:Tab({Title="Player ESP",Icon="eye"})
 local perf=win:Tab({Title="Settings",Icon="settings"})
@@ -2156,6 +2328,8 @@ function switches.sync()
 end
 local function update()
     switches.sync()
+    drops.scan(rig())
+    if not opt.eventAuto or paused or inBattle() or travelling then drops.pending=nil end
     if travelling then halt(); return end
     if (dance.on or karoo.on) and not inBattle() then halt(); return end
     if not active then return end
@@ -2167,7 +2341,7 @@ local function update()
     if trainers.on and inBattle() then trainers.target=nil; trainers.nextAt=os.clock()+3 end
     if not inBattle() and trainers.refresh then trainers.refresh(false) end
     if not paused and openStats() then return end
-    if not (trainers.on or opt.farm or opt.battle or opt.quest or opt.catch or opt.talk or opt.swap or opt.ending or opt.collect or #picks()>0) and not paused then
+    if not (opt.eventAuto or trainers.on or opt.farm or opt.battle or opt.quest or opt.catch or opt.talk or opt.swap or opt.ending or opt.collect or #picks()>0) and not paused then
         halt()
         say("Ready")
         return
@@ -2200,6 +2374,7 @@ local function update()
             recovery.home={cf=player.Character:GetPivot(),zone=m.Name}
         end
     end
+    if opt.eventAuto and drops.step(root,h) then return end
     if trainers.on then trainers.step(root,h); return end
     if opt.fly or (not opt.farm and not opt.quest and not opt.collect) then halt(); say("Ready"); return end
     if h.WalkSpeed<=0 or root.Anchored then
@@ -2263,5 +2438,5 @@ connect(Run.Heartbeat,function()
     task.wait(moving and 0.1 or 0.32)
     running=false
 end)
-print("[Aqua] 10 tabs ready",opt.zone,table.concat(species(opt.zone),", "),table.concat(picks(),", "))
+print("[Aqua] 11 tabs ready",opt.zone,table.concat(species(opt.zone),", "),table.concat(picks(),", "))
 
