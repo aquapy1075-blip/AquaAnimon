@@ -669,6 +669,28 @@ function trainers.valid(v)
     local d=v:FindFirstChildWhichIsA("ClickDetector",true)
     return d and d.MaxActivationDistance>0
 end
+function trainers.rematch(box)
+    local npc=trainers.target
+    local yes=at(box,"YesButton")
+    local function allowed()
+        local q=at(box,"QuestionPanel","Question")
+        local m=currentMap()
+        local group=at(m,"NPCs","Trainers")
+        return trainers.on and npc and trainers.target==npc and not inBattle()
+            and group and m.Name==trainers.zone and npc:IsDescendantOf(group)
+            and table.find(opt.npcChoices[m.Name] or {},trainers.label(npc))~=nil
+            and visible(q) and q:IsA("TextLabel")
+            and q.Text:upper():match("^%s*REMATCH%s*%?%s*$")~=nil
+            and usable(yes)
+    end
+    if not allowed() then say("Manual confirmation required"); return end
+    trainers.nextAt=os.clock()+6
+    say("Confirming rematch • "..npc.Name)
+    if click(yes,allowed) then
+        trainers.target=nil
+        trainers.nextAt=os.clock()+10
+    end
+end
 function trainers.step(root,h)
     halt()
     local now=os.clock()
@@ -1348,7 +1370,7 @@ do
     button(npcPage,"Refresh Trainers","Scan the current map.",function() refresh(true) end)
 end
 switches.npc={value=false}
-switches.npc.ui=npcPage:Toggle({Title="Auto NPC",Desc="Visit selected trainers and advance dialogue. Enable Auto Battle to fight.",Value=false,Callback=function(v)
+switches.npc.ui=npcPage:Toggle({Title="Auto NPC",Desc="Visit selected trainers and accept rematches. Enable Auto Battle to fight.",Value=false,Callback=function(v)
     switches.npc.value=v
     if not v then trainers.stop(); return end
     if trainers.on then return end
@@ -2132,7 +2154,8 @@ local function update()
         return
     end
     if not root or not h or h.Health<=0 then halt(); say("Waiting for respawn"); return end
-    if visible(at(mainUI("ConfirmBox_Ui"),"Box")) then halt(); say("Manual confirmation required"); return end
+    local confirm=at(mainUI("ConfirmBox_Ui"),"Box")
+    if visible(confirm) then halt(); trainers.rematch(confirm); return end
     if trainers.on and dialogue() then halt(); trainers.nextAt=os.clock()+2; return end
     if inBattle() then halt(); battleStep(); return end
     if dialogue() then halt(); return end
