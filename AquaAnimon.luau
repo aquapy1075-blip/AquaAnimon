@@ -1527,9 +1527,9 @@ local function updateDamageLabels()
             local power=tonumber(move:GetAttribute("MovePower")) or 0
             if power<=0 then label.Text=""; continue end
             local second=at(b,"EnemyPanel2")
-            if visible(second) then
+            if visible(second) or player:GetAttribute("BattleKind")=="double" then
                 local function rangeFor(foePanel)
-                    if not foePanel then return "?" end
+                    if not visible(foePanel) then return "—" end
                     local _,lo,hi,approx=scoreMove(move,foePanel)
                     if not lo then return "?" end
                     return tostring(lo)..(lo==hi and "" or "–"..hi)..(approx and "*" or "")
@@ -2762,7 +2762,12 @@ local function openStats()
     for _,side in ipairs({"EnemyPanel","EnemyPanel2","PlayerPanel","PlayerPanel2"}) do
         local panel=at(b,side)
         local hit=at(panel,"DrawerHit")
-        if usable(hit) then
+        -- Doubles drawers on the same side close each other. Read live glyphs even when collapsed.
+        local dual=player:GetAttribute("BattleKind")=="double"
+        local index=side:find("Enemy",1,true) and 2 or 1
+        if dual and visible(panel) and drawerStat(panel,index) and drawerStat(panel,index+2) then
+            drawerAttempts[side]=nil
+        elseif usable(hit) then
             if panel:GetAttribute("DrawerOpen") then
                 drawerAttempts[side]=nil
             else
