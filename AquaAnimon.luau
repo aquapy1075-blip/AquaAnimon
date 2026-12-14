@@ -6,7 +6,7 @@ local function classify(explicit, actual, normal, rare)
     return "unknown"
 end
 local function decision(kind, rarity, confirmed, opt)
-    if kind ~= "raid" and kind ~= "wild" and kind ~= "horde" and kind ~= "trainer" and kind ~= "story" and kind ~= "npc" then return "manual" end
+    if kind ~= "double" and kind ~= "raid" and kind ~= "wild" and kind ~= "horde" and kind ~= "trainer" and kind ~= "story" and kind ~= "npc" then return "manual" end
     if rarity == "shiny" then
         if kind == "wild" and opt.catch then return "catch" end
         return "protect"
@@ -474,10 +474,11 @@ local function battleStep()
         return string.lower(tostring(player:GetAttribute("BattleKind")))
     end
     local kind=readKind()
-    if kind~="raid" and kind~="wild" and kind~="horde" and kind~="trainer" and kind~="story" and kind~="npc" then say("Manual battle"); return end
+    if kind~="double" and kind~="raid" and kind~="wild" and kind~="horde" and kind~="trainer" and kind~="story" and kind~="npc" then say("Manual battle"); return end
     local enemy=currentTarget()
+    local dual=kind=="double"
     if kind=="horde" and selectedInGroup() then say("Selected target in horde • catch manually"); return end
-    if not visible(b) or (enemy and enemy:GetAttribute("BattleEnding")) then
+    if not visible(b) or (not dual and enemy and enemy:GetAttribute("BattleEnding")) then
         say("Waiting for transition")
         if opt.ending or opt.sideQuest or trainers.on then
             if not advance(at(pg,"Battle","LevelUp_Ui")) then advance(at(pg,"BattleNotify")) end
@@ -486,8 +487,25 @@ local function battleStep()
     end
     if not (opt.battle or opt.catch or #picks()>0) then say("Manual battle"); return end
     local panel=at(b,"EnemyPanel")
+    if dual and not visible(panel) then panel=at(b,"EnemyPanel2") end
     if (kind~="raid" and kind~="horde" and not visible(panel)) or os.clock()-seenAt<1.4 then say("Waiting for opponent"); return end
     local function readRarity()
+        if dual then
+            for _,key in ipairs({"EnemyPanel","EnemyPanel2"}) do
+                local foe=at(b,key)
+                if visible(foe) then
+                    if foe:GetAttribute("Shiny") or foe:GetAttribute("IsShiny") then return "shiny" end
+                    for _,icon in ipairs(foe:GetDescendants()) do
+                        if icon:IsA("GuiObject") and icon.Name:lower():find("shiny",1,true) and visible(icon) then return "shiny" end
+                    end
+                end
+            end
+            for _,m in ipairs(world:GetChildren()) do
+                if m:IsA("Model") and m:GetAttribute("BattleOwner")==player.UserId and m:GetAttribute("ScoutSpecies")~=nil
+                    and not m:GetAttribute("BattleFainted") and identify(m,nil)=="shiny" then return "shiny" end
+            end
+            return "unknown"
+        end
         if kind=="horde" then return groupRarity(panel) end
         return identify(enemy,panel)
     end
@@ -498,7 +516,7 @@ local function battleStep()
     local wanted=kind=="wild" and selected(enemy)
     if wanted then action="catch" end
     local function stillHere()
-        return inBattle() and opponent()==enemy and (not enemy or not enemy:GetAttribute("BattleEnding"))
+        return inBattle() and (dual or (opponent()==enemy and (not enemy or not enemy:GetAttribute("BattleEnding"))))
             and lastBattle==player:GetAttribute("BattleActivityAt") and readKind()==kind
     end
     local moves=at(b,"MovePanel")
@@ -610,6 +628,11 @@ local function battleStep()
         local v=at(moves,"Move"..i)
         if usable(v) then
             local fallback,low,high=scoreMove(v)
+            if dual then
+                -- Target buttons use screen order. Score the first remaining foe.
+                local base,lo,hi=scoreMove(v,panel)
+                if lo then fallback,low,high=base,lo,hi end
+            end
             table.insert(list,{button=v,pp=movePP(v) or 0,fallback=fallback,low=low,high=high})
         end
     end
