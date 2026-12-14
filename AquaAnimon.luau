@@ -2126,7 +2126,7 @@ local function updateDamageLabels()
 end
 local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
 local win=WindUI:CreateWindow({
-    Folder="AquaAnimon",Title="Aqua  /  Anímon",Author="Right Shift • Menu    F8 • Pause",
+    Folder="AquaAnimon",Title="Aqua  /  Anímon",Author="Den v2 • Right Shift • Menu    F8 • Pause",
     Size=UDim2.fromOffset(630,476),SideBarWidth=166,Theme="Dark",ToggleKey=Enum.KeyCode.RightShift,
     Transparent=false,Resizable=true,ScrollBarEnabled=true,User={Enabled=false}
 })
@@ -2817,6 +2817,13 @@ syncZone=function(area)
 end
 toggle(shiny,"Auto Catch Shinies","catch","Throw the selected Catch Ball once per shiny without attacking.")
 shiny:Paragraph({Title="Shiny Protection",Desc="Always on. If rarity is unclear, attacks pause. Press F7 only if the target is normal."})
+side.densToggle=story:Toggle({Title="Auto Den Rewards",Desc="Visit Route 1, Shibuya, Route 2 and Marine Outpost once. Skip claimed rewards. Start outdoors.",Value=false,Callback=function(v)
+    if side.setDens then return side.setDens(v) end
+    if v then
+        notify("Den travel is still loading. Try again shortly.")
+        if side.densToggle then side.densToggle:Set(false) end
+    end
+end})
 side.setup(story)
 toggle(story,"Auto Dialogue","talk","Advance text without choosing purchases or move changes.")
 toggle(chat,"Auto Swap","swap","Auto Battle also selects a teammate when prompted.")
@@ -3878,7 +3885,7 @@ function side.denRun()
     end
     notify(("Dens • %d claimed • %d already claimed • %d unconfirmed"):format(claimed,skipped,failed))
 end
-side.densToggle=story:Toggle({Title="Auto Den Rewards",Desc="Visit Route 1, Shibuya, Route 2 and Marine Outpost once. Skip claimed rewards. Start outdoors.",Value=false,Callback=function(v)
+function side.setDens(v)
     if not v then side.densOn=false; return end
     if side.densOn then return end
     if travelling or inBattle() or paused or opt.fly or player:GetAttribute("InRaid") then
@@ -3893,7 +3900,7 @@ side.densToggle=story:Toggle({Title="Auto Den Rewards",Desc="Visit Route 1, Shib
         if side.densToggle then side.densToggle:Set(false) end
         if not ok then warn("[Aqua][Den] "..tostring(err)); notify("Den run interrupted") end
     end)
-end})
+end
 
 function side.matches(v,id,group)
     if not v:IsA("Model") or not v:FindFirstChild("HumanoidRootPart") then return false end
