@@ -3109,21 +3109,26 @@ function recovery.run()
         return false
     end
     if not origin or not root or not home or not allowed() then return end
-    local dest=healMaps[opt.healZone]
-    for _,name in pairs(healMaps) do if origin.Name==name then dest=name end end
-    if origin.Name=="Map2(DevilsSewer)" or origin.Name=="Map2(ShibuyaStation)" then dest=healMaps.Shibuya end
-    if origin.Name=="Map1(Route1Cave)" then dest=healMaps["Route 1"] end
-    local path=mapPath(dest)
-    if not player:GetAttribute("InIndoorArea") and (not path or not followMaps(path,dest,"Auto Heal",true,allowed)) then return end
     local room=at(world,"SharedRooms","Room(AniCenter)")
     local nurse=at(room,"Nurse","HumanoidRootPart")
     local detector=at(room,"Nurse","ClickDetector")
     local door=at(room,"AniDoor")
-    if not nurse or not detector or not door then return end
+    if not nurse or not detector or not door then
+        trainers.debug("Heal","missing","AniCenter nurse, detector or exit door is not loaded",true)
+        return
+    end
+    local r,h=rig()
+    if not r or not h or h.WalkSpeed<=0 or r.Anchored or player:GetAttribute("InCutscene") then return end
+    local nursePos=nurse.Position+nurse.CFrame.LookVector*5
+    trainers.debug("Heal","direct","Teleporting directly to AniCenter nurse")
+    player.Character:PivotTo(CFrame.lookAt(nursePos,nurse.Position))
     if not waitFor(function()
-        local r,h=rig()
-        return r and h and h.WalkSpeed>0 and not r.Anchored and (r.Position-nurse.Position).Magnitude<150
-    end,45) then return end
+        local current,hum=rig()
+        return current and hum and hum.WalkSpeed>0 and not current.Anchored and (current.Position-nurse.Position).Magnitude<=15
+    end,12) then
+        trainers.debug("Heal","direct-failed","Direct nurse teleport did not reach AniCenter",true)
+        return
+    end
     local healed=false
     for attempt=1,3 do
         if not allowed() then return end
@@ -4389,7 +4394,10 @@ local function update()
             if not m then return end
             if player:GetAttribute("InIndoorArea") then
                 local nurse=at(world,"SharedRooms","Room(AniCenter)","Nurse","HumanoidRootPart")
-                if not nurse or (root.Position-nurse.Position).Magnitude>150 or not recovery.home then return end
+                if not nurse or not recovery.home then
+                    trainers.debug("Heal","indoor-wait","Waiting for AniCenter nurse or saved return point",true)
+                    return
+                end
             end
             if not recovery.home or recovery.home.zone~=m.Name then
                 recovery.home={cf=player.Character:GetPivot(),zone=m.Name}
