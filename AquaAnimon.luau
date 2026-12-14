@@ -333,12 +333,23 @@ local function movePP(v)
     return tonumber(v:GetAttribute("MovePP"))
 end
 local recovery={home=nil,last=nil,pending=false,locked=false,swap=false,waitUntil=0}
+function recovery.enabled()
+    return opt.autoHeal and (opt.battle or trainers.on or opt.farm)
+end
+function recovery.power(value,id)
+    local power=tonumber(value)
+    if power or not id then return power end
+    local ok,def=pcall(function()
+        return require(game:GetService("ReplicatedStorage").Data.AnimonData).Moves[id]
+    end)
+    if ok and def then return tonumber(def.power) end
+end
 function recovery.empty(moves)
     local attacks=0
     for i=1,4 do
         local v=at(moves,"Move"..i)
         if v and v:GetAttribute("MoveId") then
-            local power=tonumber(v:GetAttribute("MovePower"))
+            local power=recovery.power(v:GetAttribute("MovePower"),v:GetAttribute("MoveId"))
             if not power then return false end
             if power>0 then
                 if movePP(v)~=0 then return false end
@@ -367,10 +378,11 @@ function recovery.available(card)
     if not unit or unit.name~=card:GetAttribute("Species") or not unit.moves then return true end
     local known=false
     for _,move in ipairs(unit.moves) do
-        if not tonumber(move.power) then return true end
-        if move.power>0 then
+        local power=recovery.power(move.power,move.id)
+        if not power and tonumber(move.pp)~=0 then return true end
+        if power and power>0 then
             known=true
-            if move.pp~=0 then return true end
+            if tonumber(move.pp)~=0 then return true end
         end
     end
     return not known
@@ -381,9 +393,9 @@ function recovery.needs(party,slot)
     if tonumber(unit.hp)<=0 then return true end
     local attacks=0
     for _,move in ipairs(unit.moves or {}) do
-        local power=tonumber(move.power)
-        if not power then return false end
-        if power>0 then
+        local power=recovery.power(move.power,move.id)
+        if not power and tonumber(move.pp)~=0 then return false end
+        if power and power>0 then
             if tonumber(move.pp)~=0 then return false end
             attacks=attacks+1
         end
@@ -397,7 +409,7 @@ function recovery.checkParty()
     if ok and type(party)=="table" then return recovery.needs(party,opt.healSlot) end
 end
 function recovery.preflight()
-    if not opt.autoHeal or not (trainers.on or opt.farm) or inBattle() or player:GetAttribute("InRaid") then return false end
+    if not recovery.enabled() or inBattle() or player:GetAttribute("InRaid") then return false end
     if recovery.pending then return false end
     local now=os.clock()
     if recovery.checking then
@@ -413,7 +425,7 @@ function recovery.preflight()
         local need=recovery.checkParty()
         if recovery.checking~=now then return end
         recovery.checking=nil
-        if not active or inBattle() or not opt.autoHeal or recovery.checkedSlot~=opt.healSlot then return end
+        if not active or inBattle() or not recovery.enabled() or recovery.checkedSlot~=opt.healSlot then return end
         recovery.checkFailed=need==nil
         recovery.checkAt=os.clock()+(need==nil and 4 or 30)
         if need then recovery.pending=true; recovery.waitUntil=os.clock()+.5 end
@@ -421,7 +433,7 @@ function recovery.preflight()
     return true
 end
 function recovery.watch()
-    if not opt.autoHeal or not (trainers.on or opt.farm) then
+    if not recovery.enabled() then
         recovery.pending,recovery.locked,recovery.swap=false,false,false
         recovery.checkAt,recovery.checking,recovery.home=nil,nil,nil
         return
@@ -433,7 +445,7 @@ function recovery.watch()
         recovery.battleCheck=id
         task.spawn(function()
             local need=recovery.checkParty()
-            if need and active and recovery.battleCheck==id and opt.autoHeal and (trainers.on or opt.farm) then
+            if need and active and recovery.battleCheck==id and recovery.enabled() then
                 recovery.pending=true
                 recovery.waitUntil=os.clock()+2
             end
@@ -466,7 +478,7 @@ function recovery.watch()
     for i=1,4 do
         local v=at(moves,"Move"..i)
         if visible(v) and v:GetAttribute("MoveId") then
-            local power=tonumber(v:GetAttribute("MovePower"))
+            local power=recovery.power(v:GetAttribute("MovePower"),v:GetAttribute("MoveId"))
             if not power then return end
             if power>0 then
                 local n=movePP(v)
@@ -2409,7 +2421,7 @@ button(farm,"Set Farm Center","Lock Area uses the nearest encounter patch.",func
     if r and not inBattle() then anchor,bush,lockedArea,avoid=r.Position,nil,nil,nil; notify("Farm center saved") end
 end)
 slider(farm,"Search Radius (studs)","range",10,450)
-toggle(farm,"Auto Heal","autoHeal","Return after battle if this slot faints or runs out of attack PP. Applies to wild and NPC farming.")
+toggle(farm,"Auto Heal","autoHeal","Return after battle if this slot faints or runs out of attack PP. Works with Auto Battle, Auto Farm and Auto NPC.")
 slider(farm,"Party Slot","healSlot",1,5)
 local zones,folders={},{}
 for _,zone in ipairs(templates:GetChildren()) do
@@ -2710,7 +2722,7 @@ function recovery.run()
     local root=rig()
     local home=recovery.home
     local function allowed()
-        return active and not paused and opt.autoHeal and (opt.farm or trainers.on) and not inBattle() and not player:GetAttribute("InRaid")
+        return active and not paused and recovery.enabled() and not inBattle() and not player:GetAttribute("InRaid")
     end
     local function waitFor(check,seconds)
         local deadline=os.clock()+seconds
@@ -3845,7 +3857,7 @@ local function update()
     if inBattle() then halt(); battleStep(); return end
     if dialogue() then halt(); if opt.sideQuest then side.nextAt=os.clock()+1; side.refreshAt=0 end; return end
     if (opt.ending or opt.sideQuest or trainers.on) and visible(at(pg,"Battle","LevelUp_Ui")) then halt(); advance(at(pg,"Battle","LevelUp_Ui")); return end
-    if opt.autoHeal and (opt.farm or trainers.on) then
+    if recovery.enabled() then
         if recovery.pending then
             halt()
             if recovery.failed then say("Auto Heal • nurse failed, farming paused"); return end
@@ -3861,7 +3873,7 @@ local function update()
             if not recovery.home or recovery.home.zone~=m.Name then
                 recovery.home={cf=player.Character:GetPivot(),zone=m.Name}
             end
-            if trainers.on and player.Character:GetAttribute("Surfing") then recovery.home.sea=true end
+            if player.Character:GetAttribute("Surfing") then recovery.home.sea=true end
             recovery.locked=true
             trainers.target=nil
             travelTask(function()
@@ -3874,7 +3886,7 @@ local function update()
         end
         local m=currentMap()
         if m and not root.Anchored and not player:GetAttribute("InIndoorArea") and not player:GetAttribute("InCutscene") then
-            recovery.home={cf=player.Character:GetPivot(),zone=m.Name,sea=trainers.on and player.Character:GetAttribute("Surfing")==true}
+            recovery.home={cf=player.Character:GetPivot(),zone=m.Name,sea=player.Character:GetAttribute("Surfing")==true}
         end
     end
     if opt.sideQuest then side.step(root,h); return end
