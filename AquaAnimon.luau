@@ -348,12 +348,59 @@ function recovery.available(card)
     end
     return not known
 end
+function recovery.needs(party,slot)
+    local unit=party and party[slot]
+    if not unit or tonumber(unit.hp)==nil then return nil end
+    if tonumber(unit.hp)<=0 then return true end
+    local attacks=0
+    for _,move in ipairs(unit.moves or {}) do
+        local power=tonumber(move.power)
+        if not power then return false end
+        if power>0 then
+            if tonumber(move.pp)~=0 then return false end
+            attacks=attacks+1
+        end
+    end
+    return attacks>0
+end
+function recovery.checkParty()
+    local remote=at(game:GetService("ReplicatedStorage"),"Remotes","AniCenterRemotes","AniCenter_GetParty")
+    if not remote then return nil end
+    local ok,party=pcall(function() return remote:InvokeServer() end)
+    if ok and type(party)=="table" then return recovery.needs(party,opt.healSlot) end
+end
+function recovery.preflight()
+    if not opt.autoHeal or not (trainers.on or opt.farm) or inBattle() or player:GetAttribute("InRaid") then return false end
+    if recovery.pending then return false end
+    local now=os.clock()
+    if recovery.checking then
+        if now-recovery.checking<10 then return true end
+        recovery.checking=nil
+        recovery.checkAt=now+3
+        recovery.checkFailed=true
+    end
+    if now<(recovery.checkAt or 0) and recovery.checkedSlot==opt.healSlot then return recovery.checkFailed end
+    recovery.checkedSlot=opt.healSlot
+    recovery.checking=now
+    task.spawn(function()
+        local need=recovery.checkParty()
+        if recovery.checking~=now then return end
+        recovery.checking=nil
+        if not active or inBattle() or not opt.autoHeal or recovery.checkedSlot~=opt.healSlot then return end
+        recovery.checkFailed=need==nil
+        recovery.checkAt=os.clock()+(need==nil and 4 or 30)
+        if need then recovery.pending=true; recovery.waitUntil=os.clock()+.5 end
+    end)
+    return true
+end
 function recovery.watch()
     if not opt.autoHeal or not (trainers.on or opt.farm) then
         recovery.pending,recovery.locked,recovery.swap=false,false,false
+        recovery.checkAt,recovery.checking,recovery.home=nil,nil,nil
         return
     end
     if not inBattle() then recovery.swap=false; return end
+    recovery.checkAt,recovery.checking=nil,nil
     if player:GetAttribute("InRaid") then return end
     local b=battleUI()
     local panel=at(b,"PlayerPanel")
@@ -369,7 +416,7 @@ function recovery.watch()
     if visible(view) then
         for i=1,5 do
             local c=at(view,"Card"..i)
-            if visible(c) and c:GetAttribute("Slot")==opt.healSlot and c:GetAttribute("Fainted")==true then request() end
+            if visible(c) and c:GetAttribute("Fainted")==true and ((species and species~="" and c:GetAttribute("Species")==species and c:GetAttribute("SwapIndex")==opt.healSlot) or (not species and c:GetAttribute("SwapIndex")==opt.healSlot)) then request() end
         end
     end
     if not visible(panel) then return end
@@ -2029,7 +2076,7 @@ local function unload()
 end
 env.AquaAnimonClose=unload
 env.AquaAnimonStatus=function()
-    return {status=status,focus=trustedFocus(),inputReady=ready(),paused=paused,chosen=tostring(chosenCell),pending=pendingThrow~=nil,picker=visible(mainUI("AniCellSelect_Ui"))}
+    return {npc=trainers.on,healPending=recovery.pending,healing=recovery.locked,status=status,focus=trustedFocus(),inputReady=ready(),paused=paused,chosen=tostring(chosenCell),pending=pendingThrow~=nil,picker=visible(mainUI("AniCellSelect_Ui"))}
 end
 win:OnDestroy(stop)
 menuFrame=win.UIElements.Main
@@ -2638,7 +2685,15 @@ function recovery.run()
     end,45) then return end
     local back=mapPath(home.zone)
     if not back or not followMaps(back,home.zone,"Returning to farm",false) or not allowed() then return end
-    player.Character:PivotTo(home.cf)
+    if home.sea then
+        trainers.shoreTries=0
+        trainers.shoreClick=nil
+        trainers.sailing=nil
+    else
+        player.Character:PivotTo(home.cf)
+    end
+    recovery.checkAt=nil
+    recovery.home=nil
     trainers.nextAt=os.clock()+2
     recovery.pending,recovery.locked=false,false
     recovery.last=os.clock()
@@ -3672,7 +3727,16 @@ local function update()
         return
     end
     if not root or not h or h.Health<=0 then halt(); say("Waiting for respawn"); return end
+    if recovery.preflight() then halt(); say("Auto Heal • checking party"); return end
     local confirm=at(mainUI("ConfirmBox_Ui"),"Box")
+    if recovery.pending and not inBattle() and visible(confirm) then
+        local q=confirm:FindFirstChild("Question",true)
+        if visible(q) and q.Text:upper():match("^%s*REMATCH%s*%?%s*$") then
+            click(at(confirm,"NoButton"))
+            trainers.target=nil
+            return
+        end
+    end
     if visible(confirm) then halt(); if not side.confirm(confirm) then trainers.rematch(confirm) end; return end
     if trainers.on and dialogue() then halt(); trainers.nextAt=os.clock()+2; return end
     if inBattle() then halt(); battleStep(); return end
@@ -3683,14 +3747,26 @@ local function update()
             halt()
             if recovery.locked then say("Auto Heal stopped • check nurse, PP and return route"); return end
             if os.clock()<recovery.waitUntil or root.Anchored or h.WalkSpeed<=0 or player:GetAttribute("InCutscene") then return end
+            if recovery.last and os.clock()-recovery.last<30 then say("Auto Heal • cooldown"); return end
+            local m=currentMap()
+            if not m or player:GetAttribute("InIndoorArea") then return end
+            if not recovery.home or recovery.home.zone~=m.Name then
+                recovery.home={cf=player.Character:GetPivot(),zone=m.Name}
+            end
+            if trainers.on and player.Character:GetAttribute("Surfing") then recovery.home.sea=true end
             recovery.locked=true
-            if recovery.last and os.clock()-recovery.last<30 then return end
-            travelTask(recovery.run)
+            trainers.target=nil
+            travelTask(function()
+                local ok,err=pcall(recovery.run)
+                recovery.locked=false
+                if recovery.pending then recovery.waitUntil=os.clock()+12; say("Auto Heal • retry in 12s") end
+                if not ok then warn(tostring(err)) end
+            end)
             return
         end
         local m=currentMap()
         if m and not root.Anchored and not player:GetAttribute("InIndoorArea") and not player:GetAttribute("InCutscene") then
-            recovery.home={cf=player.Character:GetPivot(),zone=m.Name}
+            recovery.home={cf=player.Character:GetPivot(),zone=m.Name,sea=trainers.on and player.Character:GetAttribute("Surfing")==true}
         end
     end
     if opt.sideQuest then side.step(root,h); return end
