@@ -240,13 +240,13 @@ local target,verified,seenAt,lastBattle=nil,nil,0,nil
 local pendingThrow
 local soften={state=nil}
 local chosenCell,chosenEnemy
-local lastCaught,openedCatch,chosenSwap,swapAt=nil,nil,nil,0
+local openedCatch,chosenSwap,swapAt=nil,nil,0
 local function resetBattle()
     pendingThrow=nil
     chosenCell,chosenEnemy=nil,nil
-    target,verified,lastCaught,openedCatch,chosenSwap,lastBattle=nil,nil,nil,nil,nil,nil
+    target,verified,openedCatch,chosenSwap,lastBattle=nil,nil,nil,nil,nil
 end
-local caughtModels=setmetatable({}, {__mode="k"})
+local throwHistory=setmetatable({}, {__mode="k"})
 local watchCatch
 local watched=setmetatable({}, {__mode="k"})
 local function currentTarget()
@@ -340,11 +340,11 @@ function soften.hp(panel)
     return nil
 end
 function soften.cost(m,hp,goal,lo,hi)
-    if not m or not lo or not hi or lo<1 or hi<lo or 2*hi>=hp then return end
+    if not m or not lo or not hi or lo<1 or hi<lo or hi>=hp then return end
     if m.category~="Physical" and m.category~="Special" then return end
     local desc=(m.description or ""):lower()
     if m.multiHit or m.hits or m.fixedDamage or m.recoil or m.charge or m.trap then return end
-    for _,word in ipairs({"times","twice","multiple","multi-hit","hits the target two","burn","poison","bleed","confus","trap","recoil","critical","next turn","each turn","every turn","consecutive","in a row","more damage","power doubles","variable","faints","counter","recharge","switches out"}) do
+    for _,word in ipairs({"times","twice","multiple","multi-hit","hits the target two","burn","poison","bleed","confus","trap","recoil","next turn","each turn","every turn","consecutive","in a row","more damage","power doubles","variable","faints","counter","recharge","switches out"}) do
         if desc:find(word,1,true) then return end
     end
     return math.abs(hp-lo-goal)+math.max(0,goal-(hp-hi))*.25
@@ -529,7 +529,7 @@ local function battleStep()
     local rarity=readRarity()
     if kind=="horde" and rarity=="unknown" then say("Checking horde"); return end
     local action=decision(kind,rarity,enemy~=nil and verified==enemy,opt)
-    if enemy and enemy:GetAttribute("BattleCaught") then return end
+    if enemy and enemy:GetAttribute("BattleCaught") then pendingThrow=nil; throwHistory[enemy]=nil; return end
     local wanted=kind=="wild" and selected(enemy)
     if wanted then action="catch" end
     local function stillHere()
@@ -546,37 +546,31 @@ local function battleStep()
     if action=="protect" then say("Shiny • attacks paused"); return end
     if action=="catch" then
         say(wanted and "Catching "..enemy.Name or "Shiny • one catch attempt only")
-        if pendingThrow and pendingThrow.enemy==enemy then
-            local consumed=false
-            for cell,before in pairs(pendingThrow.beforeCounts) do
-                local count=at(cell,"Count")
-                local current=count and tonumber(count.Text:match("%d+"))
-                if current and current<before then consumed=true end
-            end
-            if consumed then
-                lastCaught=enemy
-                caughtModels[enemy]=true
-                pendingThrow=nil
-            elseif os.clock()-pendingThrow.at<8 then
-                say("Waiting for AniCell confirmation")
-                return
-            else
-                pendingThrow=nil
-                lastCaught=enemy
-                say("No confirmation • retries stopped")
+        local previous=throwHistory[enemy]
+        if previous then
+            if previous.shiny or rarity=="shiny" then
+                say("Shiny protected • one AniCell attempted")
                 return
             end
+            local controls=usable(at(b,"Buttons","Catch")) or usable(at(moves,"BackBtn")) or visible(mainUI("AniCellSelect_Ui"))
+            if not controls then previous.busy=true end
+            local elapsed=os.clock()-previous.at
+            if elapsed<2 or not controls or (not previous.busy and elapsed<8) then
+                say("Waiting for next catch turn")
+                return
+            end
+            throwHistory[enemy]=nil
+            pendingThrow=nil
         end
-        if lastCaught==enemy or caughtModels[enemy] then say("Catch attempted • waiting for you"); return end
         local function canCatch() return stillHere() and (selected(enemy) or (opt.catch and identify(enemy,panel)=="shiny")) end
         local picker=mainUI("AniCellSelect_Ui")
         local remote=at(game:GetService("ReplicatedStorage"),"Remotes","BattleRemotes","Battle_ThrowBall")
         if not remote or not remote:IsA("RemoteEvent") then say("Battle_ThrowBall unavailable"); return end
         if not canCatch() or not ready() then return end
-        if pendingThrow then return end
+        if pendingThrow and pendingThrow.enemy~=enemy then pendingThrow=nil end
         if opt.weaken and wanted and rarity=="normal" and not visible(picker) then
             local hp,max=soften.hp(panel)
-            if hp and hp<=0 then say("Waiting for HP"); return end
+            if not hp or hp<=0 then say("Waiting for HP"); return end
             if not soften.state or soften.state.enemy~=enemy then
                 soften.state={enemy=enemy,tried={},wait=0}
             end
@@ -589,31 +583,21 @@ local function battleStep()
                 end
                 local ok,handled=pcall(chooseSoftMove,b,panel,enemy,moves,s,hp,max,guard)
                 if ok and handled then return end
-                if not ok then warn("[Aqua] Skipping weaken: "..tostring(handled)) end
+                if not ok then say("Weaken failed • "..tostring(handled)); return end
                 if not canCatch() then return end
             end
-        end
-        local countRoot=at(picker,"Inventory","MiddleOption","Slots")
-        local function counts()
-            local result={}
-            if countRoot then
-                for _,cell in ipairs(countRoot:GetChildren()) do
-                    local label=at(cell,"Count")
-                    if label and cell:IsA("ImageButton") then result[cell]=tonumber(label.Text:match("%d+")) or 0 end
-                end
-            end
-            return result
         end
         if not visible(picker) and not usable(at(b,"Buttons","Catch")) and not usable(at(moves,"BackBtn")) then
             say("Waiting to throw AniCell")
             return
         end
-        local before=counts()
-        pendingThrow={enemy=enemy,beforeCounts=before,at=os.clock()}
+        if enemy:GetAttribute("BattleCaught") or not canCatch() then return end
+        pendingThrow={enemy=enemy,at=os.clock()}
+        throwHistory[enemy]={at=pendingThrow.at,shiny=rarity=="shiny"}
         local ok,err=pcall(function() remote:FireServer("AniCell") end)
         local record=getgenv().AquaCombatRecord
         if type(record)=="function" then pcall(record,remote.Name,ok,err,"AniCell") end
-        if not ok then pendingThrow=nil; say("AniCell throw failed"); warn("[Aqua Catch] "..tostring(err)); return end
+        if not ok then throwHistory[enemy]=nil; pendingThrow=nil; say("AniCell throw failed"); warn("[Aqua Catch] "..tostring(err)); return end
         print("[Aqua Catch] Battle_ThrowBall AniCell sent")
         say("AniCell thrown • awaiting confirmation")
         return
@@ -1441,9 +1425,9 @@ chooseSoftMove=function(b,panel,e,moves,s,hp,max,guard)
         end
     end
     if best then
-        if s.hitHP==hp then return false end
+        if s.hitHP==hp and now-s.hitAt<5 then say("Waiting for attack result"); return true end
         say("Weaken • "..tostring(best:GetAttribute("MoveId")))
-        if click(best,guard) then s.hitHP=hp; s.wait=now+2; s.panel=nil end
+        if click(best,guard) then s.hitHP=hp; s.hitAt=now; s.wait=now+2; s.panel=nil end
         return true
     end
     if not species or s.failed then return false end
@@ -2102,7 +2086,7 @@ button(shiny,"Open AniDex","Open the in-game AniDex. Right Shift hides Aqua.",fu
     end
     event:Fire()
 end)
-toggle(shiny,"Weaken Before Catch","weaken","Use safe attacks or swap teammates first. Shinies and uncertain targets are never attacked.")
+toggle(shiny,"Weaken Before Catch","weaken","Normal targets only. Max damage must be below HP. Critical hits can KO. Retries missed catches.")
 slider(shiny,"Target HP (%)","catchHP",1,60)
 toggle(shiny,"Catch Once","catchOnce","Remove each caught species from this area’s selection.")
 local zonePicker=shiny:Dropdown({Title="Catch Area",Values=zones,Value=opt.zone,Multi=false,Callback=function(v)
