@@ -3781,6 +3781,120 @@ function side.exit(room)
     end
     return nil
 end
+function side.denRun()
+    local function running()
+        return active and side.densOn and not paused and not opt.fly and not inBattle() and not player:GetAttribute("InRaid")
+    end
+    local function waitUntil(test,seconds)
+        local deadline=os.clock()+seconds
+        repeat
+            if not running() then return false end
+            if test() then return true end
+            task.wait(.3)
+        until os.clock()>=deadline
+        return false
+    end
+    local function room()
+        return side.room(player:GetAttribute("CurrentRoom") or "")
+    end
+    local function door(target)
+        local entering=target~=nil
+        local retry=0
+        return waitUntil(function()
+            local cur=room()
+            if entering and cur==side.room(target) or not entering and cur=="" and not player:GetAttribute("InIndoorArea") then return true end
+            local m=currentMap()
+            local root,h=rig()
+            if not m or not root or not h or root.Anchored or h.WalkSpeed<=0 or player:GetAttribute("InCutscene") or os.clock()<retry then return end
+            retry=os.clock()+1
+            local gate
+            if entering and cur=="" then
+                gate=side.door(m,target)
+            elseif not entering and cur~="" and cur:match("Den$") then
+                gate=side.exit(at(m,"Rooms","Room("..cur..")") or at(world,"SharedRooms","Room("..cur..")"))
+            end
+            if gate then
+                retry=os.clock()+4
+                player.Character:PivotTo(gate.CFrame+Vector3.new(0,2,0))
+                h:MoveTo(gate.Position)
+            end
+        end,24)
+    end
+    local function visit(d,name)
+        if room()==side.room(d.room) then return true end
+        if room()~="" or player:GetAttribute("InIndoorArea") then
+            if not door(nil) then return false,"Cannot exit room • "..room() end
+        end
+        if not running() then return false end
+        local m=currentMap()
+        if not m or m.Name~=d.map then
+            local path=mapPath(d.map)
+            if not path or not followMaps(path,d.map,name,false,running) then return false,"Travel failed" end
+        end
+        say("Entering "..name)
+        return door(d.room),"Entrance not confirmed"
+    end
+    halt()
+    local rev=side.revision
+    side.refresh()
+    if not waitUntil(function() return side.revision>rev and not side.loading end,15) then
+        if running() then notify("Den • Quest journal unavailable") end
+        return
+    end
+    local claimed,skipped,failed=0,0,0
+    for _,id in ipairs({"den_route1","den_shibuya","den_route2","den_marine_outpost"}) do
+        if not running() then return end
+        local def=side.defs[id]
+        local name=def and def.name or id
+        local function received() return side.rows[id] and side.rows[id].claimed==true end
+        local function check(test)
+            if waitUntil(test,3) then return true end
+            if running() then side.refresh() end
+            return waitUntil(test,8)
+        end
+        local function collect()
+            if not def or not def.den then return false,"Missing quest data" end
+            if not side.done(id) then
+                local ok,why=visit(def.den,name)
+                if not ok then return false,why end
+                if not check(function() return side.done(id) or received() end) then return false,"Discovery not confirmed" end
+            end
+            if received() then return true end
+            if not running() or not side.done(id) then return false,"Not ready" end
+            local event=at(game:GetService("ReplicatedStorage"),"Remotes","QuestRemotes","Quest_ClaimReward")
+            if not event or not event:IsA("RemoteEvent") then return false,"Claim unavailable" end
+            event:FireServer(id)
+            return check(received),"Reward unconfirmed • check journal"
+        end
+        if received() then
+            skipped=skipped+1
+        else
+            say("Den • "..name)
+            local ok,why=collect()
+            if not running() then return end
+            if ok then claimed=claimed+1 else failed=failed+1 end
+            trainers.debug("Den",id,name.." • "..(ok and "Claimed" or tostring(why)),not ok)
+        end
+    end
+    notify(("Dens • %d claimed • %d already claimed • %d unconfirmed"):format(claimed,skipped,failed))
+end
+side.densToggle=story:Toggle({Title="Auto Den Rewards",Desc="Visit Route 1, Shibuya, Route 2 and Marine Outpost once. Skip claimed rewards. Start outdoors.",Value=false,Callback=function(v)
+    if not v then side.densOn=false; return end
+    if side.densOn then return end
+    if travelling or inBattle() or paused or opt.fly or player:GetAttribute("InRaid") then
+        notify("Finish travel or battle, resume and turn off Fly first.")
+        if side.densToggle then side.densToggle:Set(false) end
+        return
+    end
+    side.densOn=true
+    travelTask(function()
+        local ok,err=pcall(side.denRun)
+        side.densOn=false
+        if side.densToggle then side.densToggle:Set(false) end
+        if not ok then warn("[Aqua][Den] "..tostring(err)); notify("Den run interrupted") end
+    end)
+end})
+
 function side.matches(v,id,group)
     if not v:IsA("Model") or not v:FindFirstChild("HumanoidRootPart") then return false end
     if id=="road_rage" and v:GetAttribute("StoryEvent") then return false end
