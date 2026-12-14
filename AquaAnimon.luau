@@ -180,6 +180,21 @@ local function signature(model)
     return table.concat(parts,",")
 end
 local refs={}
+-- Battle PFP uses AnimonPortraits even when the shiny 3D model is missing.
+local function portraitRarity(name,panel)
+    if not panel or not visible(panel) or player:GetAttribute("BattleKind")~="wild" then return "unknown" end
+    local face=at(panel,"PFP")
+    if not face or not visible(face) or not (face:IsA("ImageLabel") or face:IsA("ImageButton")) then return "unknown" end
+    local actual=face.Image
+    if not actual:match("^rbxassetid://[1-9]%d*$") then return "unknown" end
+    local ok,normal,rare=pcall(function()
+        local portraits=require(game:GetService("ReplicatedStorage").Data.AnimonPortraits)
+        return portraits.get(name,false),portraits.get(name,true)
+    end)
+    if not ok or type(normal)~="string" or type(rare)~="string" or not normal:match("^rbxassetid://[1-9]%d*$")
+        or not rare:match("^rbxassetid://[1-9]%d*$") then return "unknown" end
+    return classify(false,actual,normal,rare)
+end
 local function identify(model,panel)
     if not model then return "unknown" end
     local name=model.Name
@@ -196,7 +211,11 @@ local function identify(model,panel)
         if normal and rare then refs[name]={normal=signature(normal),rare=signature(rare)} end
     end
     local pair=refs[name] or {}
-    return classify(false,signature(model),pair.normal,pair.rare)
+    local portrait=portraitRarity(name,panel)
+    if portrait=="shiny" or model:GetAttribute("_ShinyAuraOn")==true then return "shiny" end
+    local visual=classify(false,signature(model),pair.normal,pair.rare)
+    if visual~="unknown" then return visual end
+    return portrait
 end
 local function picks()
     return opt.targets[opt.zone] or {}
