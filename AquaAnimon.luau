@@ -1106,7 +1106,12 @@ function trainers.clickWater(map,water,root,point)
     return false
 end
 function trainers.wildSea()
-    return opt.farm and opt.area=="Route 3" and not trainers.on and not opt.fly and not opt.sideQuest
+    if not opt.farm or trainers.on or opt.fly or opt.sideQuest then return false end
+    if opt.area=="Route 3" then return true end
+    if opt.area~="Nearest" and opt.area~="Lock Area" then return false end
+    return player:GetAttribute("CurrentMap")=="Map3(DawnIsland)" and (trainers.seaFarm or
+        (player.Character and player.Character:GetAttribute("Surfing")==true))
+
 end
 function trainers.startSurf(map,root,h)
     if player.Character:GetAttribute("Surfing")==true then
@@ -1310,6 +1315,7 @@ function trainers.weedStep(root,h)
     if not map or map.Name~="Map3(DawnIsland)" then say("Route 3 • travel to Dawn Island first"); return end
     local now=os.clock()
     if player:GetAttribute("InCutscene") or root.Anchored then return end
+    trainers.seaFarm=true
     if not player.Character:GetAttribute("Surfing") then
         trainers.weed=nil
         if now>=trainers.nextAt then trainers.startSurf(map,root,h) end
@@ -2242,7 +2248,7 @@ local function toggle(page,title,k,desc)
         switches[k].value=v
         opt[k]=v
         if k=="autoHeal" and not v then recovery.failed=nil; recovery.pending,recovery.locked,recovery.swap=false,false,false end
-        if k=="farm" then trainers.weed=nil; trainers.shoreTries=0; trainers.shoreClick=nil; anchor,bush,avoid,lockedArea=nil,nil,nil,nil end
+        if k=="farm" then trainers.weed=nil; trainers.seaFarm=nil; trainers.shoreTries=0; trainers.shoreClick=nil; anchor,bush,avoid,lockedArea=nil,nil,nil,nil end
     end})
 end
 local function slider(page,title,k,lo,hi)
@@ -2258,7 +2264,7 @@ local function choice(page,title,k,vals)
         opt[k]=type(v)=="table" and v[1] or v
         
         if k=="area" then
-            trainers.weed=nil; trainers.shoreTries=0; trainers.shoreClick=nil
+            trainers.weed=nil; trainers.seaFarm=nil; trainers.shoreTries=0; trainers.shoreClick=nil
             anchor,bush,lockedArea=nil,nil,nil
             if syncZone then syncZone(opt.area) end
         end
@@ -3969,6 +3975,7 @@ local function update()
         side.refreshAt=0
         side.nextAt=os.clock()+2
     end
+    if not opt.farm or (not travelling and not inBattle() and player:GetAttribute("CurrentMap")~="Map3(DawnIsland)") then trainers.seaFarm=nil; trainers.weed=nil end
     if inBattle() and trainers.weed then trainers.weed.aim=nil end
     if trainers.on and inBattle() then
         if trainers.sailing then
