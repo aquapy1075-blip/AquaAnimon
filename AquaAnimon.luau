@@ -148,7 +148,7 @@ end
 local function click(btn,guard)
     if not ready() or os.clock()<busyUntil then return false end
     local pos=clickable(btn,.5,.5)
-    if not pos and (btn.Name=="YesButton" or btn.Name:lower():find("continue") or btn.Name=="MenuClickCatcher") then
+    if not pos and (btn.Name=="YesButton" or btn.Name=="NoButton" or btn.Name:lower():find("continue") or btn.Name=="MenuClickCatcher") then
         for _,x in ipairs({.12,.88}) do
             pos=clickable(btn,x,.5) or clickable(btn,x,.15) or clickable(btn,x,.85)
             if pos then break end
@@ -824,6 +824,7 @@ local function interact(prompt)
 end
 local bush,avoid,stuckAt,tries=nil,nil,0,{}
 function trainers.stop()
+    trainers.shore=nil; trainers.shoreTries=0
     trainers.on=false
     trainers.target=nil
 end
@@ -881,6 +882,81 @@ function trainers.rematch(box)
         trainers.nextAt=os.clock()+10
     end
 end
+function trainers.prompt(box)
+    if not visible(box) or paused then return false end
+    local q=box:FindFirstChild("Question",true)
+    if not visible(q) or not q:IsA("TextLabel") then return false end
+    local line=q.Text:upper():match("^%s*(.-)%s*$")
+    local function unchanged()
+        return not paused and visible(q) and q.Text:upper():match("^%s*(.-)%s*$")==line
+    end
+    if line=="SWAP ANIMON?" and inBattle() and (opt.battle or opt.swap) then
+        local b=battleUI()
+        local hp=at(b,"PlayerPanel","HPNumbers")
+        local exhausted,count=true,0
+        for i=1,4 do
+            local v=at(b,"MovePanel","Move"..i)
+            if v and v:GetAttribute("MoveId") then
+                local power=tonumber(v:GetAttribute("MovePower"))
+                if not power then exhausted=false
+                elseif power>0 then
+                    count=count+1
+                    if movePP(v)~=0 then exhausted=false end
+                end
+            end
+        end
+        local swap=(hp and hp.Text:match("^%s*0%s*/")) or (count>0 and exhausted)
+        say(swap and "Switching • fainted or out of PP" or "Keeping current Animon")
+        click(at(box,swap and "YesButton" or "NoButton"),function() return unchanged() and inBattle() end)
+        return true
+    end
+    local function boarding()
+        return trainers.on and trainers.shore and trainers.shore==currentMap() and not inBattle()
+            and player.Character and not player.Character:GetAttribute("Surfing")
+    end
+    if boarding() and line:find("%f[%a]SURF%f[%A]") and not line:find("STOP") and not line:find("CANCEL")
+        and not line:find("LEARN") and not line:find("TEACH") and not line:find("%d") then
+        click(at(box,"YesButton"),function() return unchanged() and boarding() end)
+        trainers.nextAt=os.clock()+3
+        say("Waiting for Surf")
+        return true
+    end
+    return false
+end
+function trainers.startSurf(map,root,h)
+    if player.Character:GetAttribute("Surfing")==true then
+        trainers.shore=nil
+        trainers.shoreTries=0
+        return true
+    end
+    local water=at(map,"Surf","OceanWater")
+    if not water then say("Waiting for ocean"); trainers.nextAt=os.clock()+2; return false end
+    trainers.shore=map
+    local n= trainers.shoreTries or 0
+    if n>=3 then
+        say("Surf required • teach MD31 Surf and enter the water")
+        trainers.nextAt=os.clock()+3
+        return false
+    end
+    trainers.shoreTries=n+1
+    trainers.nextAt=os.clock()+8
+    local x=({-305,-318,-282})[n+1]
+    local z=({97,95,103})[n+1]
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances={player.Character,map.Surf.ShoreWalls,map.Surf.OceanBlockers}
+    local land=world:Raycast(Vector3.new(x,25,z),Vector3.new(0,-25,0),params)
+    local sea=world:Raycast(Vector3.new(x,25,z-15),Vector3.new(0,-25,0),params)
+    if not land or not land.Instance.CanCollide or land.Normal.Y<.8 or not sea or not sea.Instance:IsDescendantOf(water) then
+        say("Waiting for Route 3 shore"); return false
+    end
+    local pos=land.Position+Vector3.new(0,3,0)
+    root.CFrame=CFrame.lookAt(pos,Vector3.new(x,pos.Y,z-15))
+    root.AssemblyLinearVelocity=Vector3.zero
+    h:MoveTo(sea.Position)
+    say("Entering Surf • "..(n+1).."/3")
+    return false
+end
 function trainers.step(root,h)
     halt()
     local now=os.clock()
@@ -893,6 +969,12 @@ function trainers.step(root,h)
     if now<trainers.nextAt then return end
     if #trainers.groups(map)==0 then say("Waiting for trainers"); trainers.nextAt=now+3; return end
     local npc=trainers.target
+    if npc and npc:GetAttribute("Swimming") and not player.Character:GetAttribute("Surfing") then
+        trainers.seen[npc:GetFullName()]=nil
+        trainers.target=nil
+        trainers.nextAt=now+2
+        return
+    end
     if npc then
         local detector=npc:FindFirstChildWhichIsA("ClickDetector",true)
         if trainers.belongs(map,npc) and detector and npc:FindFirstChild("HumanoidRootPart") then
@@ -935,6 +1017,8 @@ function trainers.step(root,h)
         end
         return
     end
+    local sea=best:GetAttribute("Swimming")==true and best:FindFirstAncestor("Section(Route3)")
+    if sea and not trainers.startSurf(map,root,h) then return end
     trainers.seen[best:GetFullName()]=true
     trainers.nextAt=now+1.5
     local part=best.HumanoidRootPart
@@ -943,10 +1027,9 @@ function trainers.step(root,h)
     params.FilterDescendantsInstances={player.Character,best}
     params.RespectCanCollide=true
     local ground=world:Raycast(pos+Vector3.new(0,2,0),Vector3.new(0,-10,0),params)
-    local sea=best:GetAttribute("Swimming")==true and best:FindFirstAncestor("Section(Route3)")
     if not sea and (not ground or ground.Normal.Y<0.6) then say("No safe ground • skipping "..best.Name); return end
     trainers.target,trainers.clicks=best,0
-    local stand=sea and pos+Vector3.new(0,1,0) or ground.Position+Vector3.new(0,3,0)
+    local stand=sea and Vector3.new(pos.X,root.Position.Y,pos.Z) or ground.Position+Vector3.new(0,3,0)
     if sea then trainers.nextAt=now+.35 end
     root.CFrame=CFrame.lookAt(stand,Vector3.new(part.Position.X,stand.Y,part.Position.Z))
     root.AssemblyLinearVelocity=Vector3.zero
@@ -3426,6 +3509,7 @@ local function update()
     showPlayers(root)
     if not inBattle() or not opt.weaken then soften.state=nil end
     if not inBattle() and (target or lastBattle) then resetBattle() end
+    if trainers.prompt(at(mainUI("ConfirmBox_Ui"),"Box")) then return end
     if trainers.advanceBattle() then return end
     if trainers.skipHorde() then return end
     if not paused then recovery.watch() end
