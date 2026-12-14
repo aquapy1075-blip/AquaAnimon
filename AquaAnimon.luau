@@ -824,7 +824,7 @@ local function interact(prompt)
 end
 local bush,avoid,stuckAt,tries=nil,nil,0,{}
 function trainers.stop()
-    trainers.shore=nil; trainers.shoreTries=0
+    trainers.shore=nil; trainers.shoreTries=0; trainers.sailing=nil; trainers.shoreClick=nil
     trainers.on=false
     trainers.target=nil
 end
@@ -914,8 +914,7 @@ function trainers.prompt(box)
         return trainers.on and trainers.shore and trainers.shore==currentMap() and not inBattle()
             and player.Character and not player.Character:GetAttribute("Surfing")
     end
-    if boarding() and line:find("%f[%a]SURF%f[%A]") and not line:find("STOP") and not line:find("CANCEL")
-        and not line:find("LEARN") and not line:find("TEACH") and not line:find("%d") then
+    if boarding() and (line=="SURF?" or line=="USE SURF?" or line=="WOULD YOU LIKE TO SURF?") then
         click(at(box,"YesButton"),function() return unchanged() and boarding() end)
         trainers.nextAt=os.clock()+3
         say("Waiting for Surf")
@@ -926,12 +925,26 @@ end
 function trainers.startSurf(map,root,h)
     if player.Character:GetAttribute("Surfing")==true then
         trainers.shore=nil
+        trainers.shoreClick=nil
         trainers.shoreTries=0
         return true
     end
     local water=at(map,"Surf","OceanWater")
     if not water then say("Waiting for ocean"); trainers.nextAt=os.clock()+2; return false end
     trainers.shore=map
+    trainers.sailing=nil
+    local pending=trainers.shoreClick
+    if pending then
+        trainers.shoreClick=nil
+        local detector=at(water,"ClickDetector")
+        local dist=(root.Position-pending).Magnitude
+        if detector and dist<=math.min(22,detector.MaxActivationDistance) then
+            trainers.nextAt=os.clock()+7
+            say("Surf • clicking water")
+            pcall(fireclickdetector,detector,dist,"mouseclick")
+            return false
+        end
+    end
     local n= trainers.shoreTries or 0
     if n>=3 then
         say("Surf required • teach MD31 Surf and enter the water")
@@ -953,9 +966,50 @@ function trainers.startSurf(map,root,h)
     local pos=land.Position+Vector3.new(0,3,0)
     root.CFrame=CFrame.lookAt(pos,Vector3.new(x,pos.Y,z-15))
     root.AssemblyLinearVelocity=Vector3.zero
-    h:MoveTo(sea.Position)
+    trainers.shoreClick=sea.Position
+    trainers.nextAt=os.clock()+.8
     say("Entering Surf • "..(n+1).."/3")
     return false
+end
+-- Follow Route 3 in short steps. Never reposition an active surfer.
+function trainers.sail(root,h,npc)
+    local part=npc.HumanoidRootPart
+    local dest=part.Position
+    local here=root.Position
+    local now=os.clock()
+    local state=trainers.sailing
+    if not state or state.npc~=npc then
+        state={npc=npc,last=here,at=now}
+        trainers.sailing=state
+    end
+    local distance=flat(here,dest)
+    if distance<=9 then
+        h:MoveTo(here)
+        trainers.sailing=nil
+        trainers.target,trainers.clicks=npc,0
+        trainers.nextAt=now+.2
+        return
+    end
+    if flat(here,state.last)>4 then state.last,state.at=here,now end
+    if now-state.at>10 then
+        say("Surf stalled • move into open water")
+        trainers.nextAt=now+1
+        return
+    end
+    local aim=dest
+    local route={{-400,0},{-570,-95},{-730,-180},{-840,-305},{-1150,-255},{-1430,-140},{-1650,-80},{-1940,-80},{-2210,55}}
+    local direction=dest.X<here.X and 1 or -1
+    for i=1,#route do
+        local point=route[direction==1 and i or #route+1-i]
+        if (here.X-point[1])*direction>20 and (point[1]-dest.X)*direction>35 then
+            aim=Vector3.new(point[1],here.Y,point[2])
+            break
+        end
+    end
+    local delta=Vector3.new(aim.X-here.X,0,aim.Z-here.Z)
+    h:MoveTo(here+delta.Unit*math.min(32,delta.Magnitude))
+    trainers.nextAt=now+.3
+    say("Surf • "..npc.Name.." • "..math.floor(distance).." studs")
 end
 function trainers.step(root,h)
     halt()
@@ -981,6 +1035,7 @@ function trainers.step(root,h)
             local hit=detector.Parent:IsA("BasePart") and detector.Parent or npc.HumanoidRootPart
             local dist=(root.Position-hit.Position).Magnitude
             if dist<=detector.MaxActivationDistance and trainers.clicks<2 then
+                trainers.seen[npc:GetFullName()]=true
                 trainers.clicks=trainers.clicks+1
                 trainers.nextAt=now+5
                 pcall(fireclickdetector,detector,dist,"mouseclick")
@@ -1018,7 +1073,10 @@ function trainers.step(root,h)
         return
     end
     local sea=best:GetAttribute("Swimming")==true and best:FindFirstAncestor("Section(Route3)")
-    if sea and not trainers.startSurf(map,root,h) then return end
+    if sea then
+        if trainers.startSurf(map,root,h) then trainers.sail(root,h,best) end
+        return
+    end
     trainers.seen[best:GetFullName()]=true
     trainers.nextAt=now+1.5
     local part=best.HumanoidRootPart
@@ -1027,10 +1085,9 @@ function trainers.step(root,h)
     params.FilterDescendantsInstances={player.Character,best}
     params.RespectCanCollide=true
     local ground=world:Raycast(pos+Vector3.new(0,2,0),Vector3.new(0,-10,0),params)
-    if not sea and (not ground or ground.Normal.Y<0.6) then say("No safe ground • skipping "..best.Name); return end
+    if not ground or ground.Normal.Y<0.6 then say("No safe ground • skipping "..best.Name); return end
     trainers.target,trainers.clicks=best,0
-    local stand=sea and Vector3.new(pos.X,root.Position.Y,pos.Z) or ground.Position+Vector3.new(0,3,0)
-    if sea then trainers.nextAt=now+.35 end
+    local stand=ground.Position+Vector3.new(0,3,0)
     root.CFrame=CFrame.lookAt(stand,Vector3.new(part.Position.X,stand.Y,part.Position.Z))
     root.AssemblyLinearVelocity=Vector3.zero
     say("Approaching trainer • "..best.Name)
@@ -3522,7 +3579,16 @@ local function update()
         side.refreshAt=0
         side.nextAt=os.clock()+2
     end
-    if trainers.on and inBattle() then trainers.target=nil; trainers.nextAt=os.clock()+3 end
+    if trainers.on and inBattle() then
+        if trainers.sailing then
+            local npc=trainers.sailing.npc
+            if npc and npc.Parent and npc:FindFirstChild("HumanoidRootPart") and root and flat(root.Position,npc.HumanoidRootPart.Position)<25 then
+                trainers.seen[npc:GetFullName()]=true
+            end
+            trainers.sailing=nil
+        end
+        trainers.target=nil; trainers.nextAt=os.clock()+3
+    end
     if opt.sideQuest and trainers.on then trainers.stop() end
     if not opt.sideQuest and side.stamp~="" then side.stamp=""; side.reset(); halt() end
     if not inBattle() and trainers.refresh then trainers.refresh(false) end
