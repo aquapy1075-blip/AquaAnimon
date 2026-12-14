@@ -78,7 +78,7 @@ local travelling=false
 local trainers={webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 local opt={rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
-    zone="Route 1", targets={}, weaken=true, catchHP=25, catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
+    zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
     esp=false, names=true, health=true, dist=true, limit=350, custom=nil, color="Mint",
     cap=false, fps=60, background=false, bgfps=15, hide3d=false}
@@ -752,10 +752,13 @@ local function battleStep()
     if action=="protect" then say("Shiny • attacks paused"); return end
     if action=="catch" then
         say(wanted and "Catching "..enemy.Name or "Shiny • one catch attempt only")
+        local ball=opt.catchCell
+        local ballName=trainers.cellLabels and trainers.cellLabels[ball]
+        if not ballName then say("Select a valid Catch Ball"); return end
         local previous=throwHistory[enemy]
         if previous then
             if previous.shiny or rarity=="shiny" then
-                say("Shiny protected • one AniCell attempted")
+                say("Shiny protected • one ball attempted")
                 return
             end
             local controls=usable(at(b,"Buttons","Catch")) or usable(at(moves,"BackBtn")) or visible(mainUI("AniCellSelect_Ui"))
@@ -794,18 +797,18 @@ local function battleStep()
             end
         end
         if not visible(picker) and not usable(at(b,"Buttons","Catch")) and not usable(at(moves,"BackBtn")) then
-            say("Waiting to throw AniCell")
+            say("Waiting to throw "..ballName)
             return
         end
         if enemy:GetAttribute("BattleCaught") or not canCatch() then return end
         pendingThrow={enemy=enemy,at=os.clock()}
         throwHistory[enemy]={at=pendingThrow.at,shiny=rarity=="shiny"}
-        local ok,err=pcall(function() remote:FireServer("AniCell") end)
+        local ok,err=pcall(function() remote:FireServer(ball) end)
         local record=getgenv().AquaCombatRecord
-        if type(record)=="function" then pcall(record,remote.Name,ok,err,"AniCell") end
-        if not ok then throwHistory[enemy]=nil; pendingThrow=nil; say("AniCell throw failed"); warn("[Aqua Catch] "..tostring(err)); return end
-        print("[Aqua Catch] Battle_ThrowBall AniCell sent")
-        say("AniCell thrown • awaiting confirmation")
+        if type(record)=="function" then pcall(record,remote.Name,ok,err,ball) end
+        if not ok then throwHistory[enemy]=nil; pendingThrow=nil; say(ballName.." throw failed"); warn("[Aqua Catch] "..tostring(err)); return end
+        print("[Aqua Catch] Battle_ThrowBall "..ball.." sent")
+        say(ballName.." thrown • awaiting confirmation")
         return
     end
     if not opt.battle then say("Manual battle • watching for shinies"); return end
@@ -2660,6 +2663,27 @@ button(shiny,"Open AniDex","Open the in-game AniDex. Right Shift hides Aqua.",fu
     end
     event:Fire()
 end)
+do
+    local data=require(game:GetService("ReplicatedStorage").Data.AnimonData)
+    local names,ids,labels={},{},{}
+    for _,id in ipairs(data.CellOrder) do
+        if data.CellTypes[id] then
+            local item=data.Items[id]
+            local label=item and item.name or id
+            if ids[label] then label=label.." ("..id..")" end
+            ids[label],labels[id]=id,label
+            table.insert(names,label)
+        end
+    end
+    trainers.cellLabels=labels
+    shiny:Dropdown({Title="Catch Ball",Desc="Used for selected species and shinies. No automatic substitution. Rare cells are consumed if selected.",Values=names,Value=labels[opt.catchCell],Multi=false,Callback=function(value)
+        local name=type(value)=="table" and value[1] or value
+        if ids[name] and opt.catchCell~=ids[name] then
+            opt.catchCell=ids[name]
+            pcall(saveConfig)
+        end
+    end})
+end
 toggle(shiny,"Weaken Before Catch","weaken","Normal targets only. Max damage must be below HP. Critical hits can KO. Retries missed catches.")
 slider(shiny,"Target HP (%)","catchHP",1,60)
 toggle(shiny,"Catch Once","catchOnce","Remove each caught species from this area’s selection.")
@@ -2689,7 +2713,7 @@ syncZone=function(area)
     local name=zoneFor(area)
     if name and name~=opt.zone then zonePicker:Select(name) end
 end
-toggle(shiny,"Auto Catch Shinies","catch","Throw one standard AniCell per shiny without attacking.")
+toggle(shiny,"Auto Catch Shinies","catch","Throw the selected Catch Ball once per shiny without attacking.")
 shiny:Paragraph({Title="Shiny Protection",Desc="Always on. If rarity is unclear, attacks pause. Press F7 only if the target is normal."})
 side.setup(story)
 toggle(story,"Auto Dialogue","talk","Advance text without choosing purchases or move changes.")
