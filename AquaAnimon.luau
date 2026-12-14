@@ -452,7 +452,7 @@ function recovery.preflight()
         recovery.checkAt=now+3
         recovery.checkFailed=true
     end
-    if now<(recovery.checkAt or 0) and recovery.checkedSlot==opt.healSlot then return recovery.checkFailed end
+    if now<(recovery.checkAt or 0) and recovery.checkedSlot==opt.healSlot then return recovery.pending or recovery.checkFailed end
     recovery.checkedSlot=opt.healSlot
     recovery.checking=now
     task.spawn(function()
@@ -4354,7 +4354,16 @@ local function update()
         return
     end
     if not root or not h or h.Health<=0 then halt(); say("Waiting for respawn"); return end
-    if recovery.preflight() then halt(); say("Auto Heal • checking party"); return end
+    local healing=recovery.pending and not inBattle()
+    if not healing and recovery.preflight() then
+        halt()
+        if recovery.pending then
+            trainers.debug("Heal","pending","Target slot exhausted attack PP • returning to heal")
+        else
+            say("Auto Heal • checking party")
+            return
+        end
+    end
     local confirm=at(mainUI("ConfirmBox_Ui"),"Box")
     if recovery.pending and not inBattle() and visible(confirm) then
         local q=confirm:FindFirstChild("Question",true)
@@ -4382,7 +4391,7 @@ local function update()
                 local nurse=at(world,"SharedRooms","Room(AniCenter)","Nurse","HumanoidRootPart")
                 if not nurse or (root.Position-nurse.Position).Magnitude>150 or not recovery.home then return end
             end
-            if not recovery.home or (recovery.home.zone~=m.Name and recovery.home.zone~="Map1(Route1Cave)") then
+            if not recovery.home or recovery.home.zone~=m.Name then
                 recovery.home={cf=player.Character:GetPivot(),zone=m.Name}
             end
             if player.Character:GetAttribute("Surfing") then recovery.home.sea=true end
