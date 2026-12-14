@@ -992,6 +992,7 @@ function trainers.sail(root,h,npc)
     end
     if flat(here,state.last)>4 then state.last,state.at=here,now end
     if now-state.at>10 then
+        state.aim=nil
         say("Surf stalled • move into open water")
         trainers.nextAt=now+1
         return
@@ -1007,10 +1008,25 @@ function trainers.sail(root,h,npc)
         end
     end
     local delta=Vector3.new(aim.X-here.X,0,aim.Z-here.Z)
-    h:MoveTo(here+delta.Unit*math.min(32,delta.Magnitude))
+    state.aim=here+delta
+    state.expires=now+.8
     trainers.nextAt=now+.3
     say("Surf • "..npc.Name.." • "..math.floor(distance).." studs")
 end
+connect(game:GetService("RunService").PreSimulation,function()
+    local state=trainers.sailing
+    if not state or not state.aim or not active or paused or travelling or not trainers.on or os.clock()>state.expires then return end
+    local c=player.Character
+    if not c or not c:GetAttribute("Surfing") or player:GetAttribute("InBattle") or player:GetAttribute("InCutscene")
+        or player:GetAttribute("CurrentMap")~=trainers.zone or not state.npc.Parent then return end
+    local root=at(c,"HumanoidRootPart")
+    local velocity=at(root,"LinearVelocity")
+    if not velocity or not at(root,"SurfAttachment") or root.Anchored or velocity.RelativeTo~=Enum.ActuatorRelativeTo.World then return end
+    local offset=state.aim-root.Position
+    local flatDelta=Vector3.new(offset.X,0,offset.Z)
+    local dist=flatDelta.Magnitude
+    velocity.VectorVelocity=dist>5 and flatDelta.Unit*math.min(28,(dist-5)*4) or Vector3.zero
+end)
 function trainers.step(root,h)
     halt()
     local now=os.clock()
