@@ -1029,6 +1029,43 @@ function trainers.prompt(box)
     end
     return false
 end
+function trainers.clickWater(map,water,root,point)
+    local cam=world.CurrentCamera
+    if not cam or not supported or not virtual or not ready() or os.clock()<busyUntil then return false end
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances={player.Character,map.Surf.ShoreWalls,map.Surf.OceanBlockers}
+    for _,dx in ipairs({0,-4,4,-8,8}) do
+        for _,dz in ipairs({-8,-11,-14}) do
+            local target=Vector3.new(root.Position.X+dx,point.Y,root.Position.Z+dz)
+            local pt,on=cam:WorldToViewportPoint(target)
+            if on and pt.Z>0 then
+                local pixel=Vector2.new(pt.X,pt.Y)
+                local ui=pixel-Gui:GetGuiInset()
+                local blocked=false
+                if panelShown and menuFrame and menuFrame.Visible then
+                    local off=ui-menuFrame.AbsolutePosition
+                    local size=menuFrame.AbsoluteSize
+                    blocked=off.X>=0 and off.Y>=0 and off.X<size.X and off.Y<size.Y
+                end
+                for _,v in ipairs(pg:GetGuiObjectsAtPosition(ui.X,ui.Y)) do
+                    if v.Active or v:IsA("GuiButton") then blocked=true; break end
+                end
+                local hit=not blocked and world:Raycast(cam.CFrame.Position,(target-cam.CFrame.Position)*1.2,params)
+                if hit and hit.Instance:IsDescendantOf(water) and (hit.Position-root.Position).Magnitude<18 then
+                    busyUntil=os.clock()+.65
+                    local ok=pcall(function()
+                        virtual:SendMouseButton(pixel,Enum.UserInputType.MouseButton1,true,0)
+                        task.wait(.07)
+                        virtual:SendMouseButton(pixel,Enum.UserInputType.MouseButton1,false,0)
+                    end)
+                    if ok then return true end
+                end
+            end
+        end
+    end
+    return false
+end
 function trainers.startSurf(map,root,h)
     if player.Character:GetAttribute("Surfing")==true then
         trainers.shore=nil
@@ -1045,7 +1082,12 @@ function trainers.startSurf(map,root,h)
         trainers.shoreClick=nil
         local detector=at(water,"ClickDetector")
         local dist=(root.Position-pending).Magnitude
-        if detector and dist<=math.min(22,detector.MaxActivationDistance) then
+        if dist<=18 and trainers.clickWater(map,water,root,pending) then
+            trainers.nextAt=os.clock()+7
+            say("Surf • waiting for water prompt")
+            return false
+        end
+        if detector and dist<=math.min(14,detector.MaxActivationDistance) then
             trainers.nextAt=os.clock()+7
             say("Surf • clicking water")
             pcall(fireclickdetector,detector,dist,"mouseclick")
@@ -1054,14 +1096,14 @@ function trainers.startSurf(map,root,h)
     end
     local n= trainers.shoreTries or 0
     if n>=3 then
-        say("Surf required • teach MD31 Surf and enter the water")
+        say("Surf not confirmed • waiting for Surf or restart Auto NPC")
         trainers.nextAt=os.clock()+3
         return false
     end
     trainers.shoreTries=n+1
     trainers.nextAt=os.clock()+8
-    local x=({-305,-318,-282})[n+1]
-    local z=({97,95,103})[n+1]
+    local x=({-282,-305,-318})[n+1]
+    local z=({103,97,95})[n+1]
     local params=RaycastParams.new()
     params.FilterType=Enum.RaycastFilterType.Exclude
     params.FilterDescendantsInstances={player.Character,map.Surf.ShoreWalls,map.Surf.OceanBlockers}
@@ -1073,8 +1115,9 @@ function trainers.startSurf(map,root,h)
     local pos=land.Position+Vector3.new(0,3,0)
     root.CFrame=CFrame.lookAt(pos,Vector3.new(x,pos.Y,z-15))
     root.AssemblyLinearVelocity=Vector3.zero
+    h:MoveTo(sea.Position)
     trainers.shoreClick=sea.Position
-    trainers.nextAt=os.clock()+.8
+    trainers.nextAt=os.clock()+1.1
     say("Entering Surf • "..(n+1).."/3")
     return false
 end
