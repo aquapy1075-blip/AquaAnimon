@@ -76,7 +76,7 @@ local function trustedFocus()
 end
 local travelling=false
 local trainers={webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
-local opt={skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
+local opt={rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
@@ -1057,7 +1057,7 @@ function trainers.prompt(box)
         return true
     end
     local function boarding()
-        return trainers.on and trainers.shore and trainers.shore==currentMap() and not inBattle()
+        return (trainers.on or trainers.wildSea()) and trainers.shore and trainers.shore==currentMap() and not inBattle()
             and player.Character and not player.Character:GetAttribute("Surfing")
     end
     if boarding() and (line=="SURF?" or line=="USE SURF?" or line=="WOULD YOU LIKE TO SURF?") then
@@ -1104,6 +1104,9 @@ function trainers.clickWater(map,water,root,point)
         end
     end
     return false
+end
+function trainers.wildSea()
+    return opt.farm and opt.area=="Route 3" and not trainers.on and not opt.fly and not opt.sideQuest
 end
 function trainers.startSurf(map,root,h)
     if player.Character:GetAttribute("Surfing")==true then
@@ -1203,18 +1206,23 @@ function trainers.sail(root,h,npc)
     say("Surf • "..npc.Name.." • "..math.floor(distance).." studs")
 end
 connect(game:GetService("RunService").PreSimulation,function()
-    local state=trainers.sailing
-    if not state or not state.aim or not active or paused or travelling or not trainers.on or os.clock()>state.expires then return end
+    local wild=trainers.wildSea()
+    local state=wild and trainers.weed or trainers.sailing
+    if not state or not state.aim or not active or paused or travelling or os.clock()>state.expires then return end
+    if wild then
+        if not state.patch or not state.patch.Parent or recovery.pending or player:GetAttribute("CurrentMap")~="Map3(DawnIsland)" then return end
+    elseif not trainers.on or not state.npc.Parent or player:GetAttribute("CurrentMap")~=trainers.zone then return end
     local c=player.Character
     if not c or not c:GetAttribute("Surfing") or player:GetAttribute("InBattle") or player:GetAttribute("InCutscene")
-        or player:GetAttribute("CurrentMap")~=trainers.zone or not state.npc.Parent then return end
+        then return end
     local root=at(c,"HumanoidRootPart")
     local velocity=at(root,"LinearVelocity")
     if not velocity or not at(root,"SurfAttachment") or root.Anchored or velocity.RelativeTo~=Enum.ActuatorRelativeTo.World then return end
     local offset=state.aim-root.Position
     local flatDelta=Vector3.new(offset.X,0,offset.Z)
     local dist=flatDelta.Magnitude
-    velocity.VectorVelocity=dist>5 and flatDelta.Unit*math.min(28,(dist-5)*4) or Vector3.zero
+    local stopAt=wild and 0.5 or 5
+    velocity.VectorVelocity=dist>stopAt and flatDelta.Unit*math.min(28,(dist-stopAt)*4) or Vector3.zero
 end)
 function trainers.step(root,h)
     halt()
@@ -1297,9 +1305,56 @@ function trainers.step(root,h)
     root.AssemblyLinearVelocity=Vector3.zero
     say("Approaching trainer • "..best.Name)
 end
+function trainers.weedStep(root,h)
+    halt()
+    if not map or map.Name~="Map3(DawnIsland)" then say("Route 3 • travel to Dawn Island first"); return end
+    local now=os.clock()
+    if player:GetAttribute("InCutscene") or root.Anchored then return end
+    if not player.Character:GetAttribute("Surfing") then
+        trainers.weed=nil
+        if now>=trainers.nextAt then trainers.startSurf(map,root,h) end
+        return
+    end
+    trainers.startSurf(map,root,h)
+    local pos=root.Position
+    local state=trainers.weed
+    if not state then state={}; trainers.weed=state end
+    local patch=state.patch
+    if patch and (not patch:IsDescendantOf(map) or now>state.deadline or flat(state.aim or where(patch),pos)<3) then
+        if patch.Parent and flat(where(patch),pos)<3 then state.center=state.center or where(patch) end
+        state.previous=patch
+        state.patch=nil
+        state.aim=nil
+    end
+    if not state.patch then
+        local closest=math.huge
+        for obj,area in pairs(bushes) do
+            if area=="Route 3" and obj:IsDescendantOf(map) and obj~=state.previous then
+                local pt=where(obj)
+                local dist=flat(pt,pos)
+                if dist<closest and (not state.center or flat(pt,state.center)<=opt.range) then
+                    closest=dist
+                    state.patch=obj
+                end
+            end
+        end
+        if not state.patch and state.previous and state.previous:IsDescendantOf(map) then
+            state.patch=state.previous
+            state.sign=-(state.sign or 1)
+        else state.sign=nil end
+        if not state.patch then say("Waiting for Route 3 seaweed"); return end
+        state.deadline=now+math.max(9,closest<math.huge and closest/15+5 or 9)
+    end
+    local target=where(state.patch)
+    if state.sign then target=target+Vector3.new(state.sign*5,0,0) end
+    state.aim=target
+    state.expires=now+.8
+    say("Route 3 • seaweed • "..math.floor(flat(pos,target)).." studs")
+end
 local function navigate(root,h,questArea)
     updateMap()
     if not map then halt(); say("Waiting for map"); return end
+    if trainers.wildSea() and not questArea then trainers.weedStep(root,h); return end
     local pos=root.Position
     if opt.collect and not questArea then
         local best,part,pick,object=opt.radius,nil,nil,nil
@@ -2187,7 +2242,7 @@ local function toggle(page,title,k,desc)
         switches[k].value=v
         opt[k]=v
         if k=="autoHeal" and not v then recovery.failed=nil; recovery.pending,recovery.locked,recovery.swap=false,false,false end
-        if k=="farm" then anchor,bush,avoid,lockedArea=nil,nil,nil,nil end
+        if k=="farm" then trainers.weed=nil; trainers.shoreTries=0; trainers.shoreClick=nil; anchor,bush,avoid,lockedArea=nil,nil,nil,nil end
     end})
 end
 local function slider(page,title,k,lo,hi)
@@ -2203,6 +2258,7 @@ local function choice(page,title,k,vals)
         opt[k]=type(v)=="table" and v[1] or v
         
         if k=="area" then
+            trainers.weed=nil; trainers.shoreTries=0; trainers.shoreClick=nil
             anchor,bush,lockedArea=nil,nil,nil
             if syncZone then syncZone(opt.area) end
         end
@@ -2335,6 +2391,103 @@ end
 local arcade=win:Tab({Title="Arcade",Icon="gamepad-2"})
 local esp=win:Tab({Title="Player ESP",Icon="eye"})
 local perf=win:Tab({Title="Settings",Icon="settings"})
+do
+    local page=win:Tab({Title="Auto Roll",Icon="dice-5"})
+    local rank={F=1,D=2,C=3,B=4,A=5,S=6,SS=7,SSS=8}
+    local names,seen={},{}
+    local ok,data=pcall(function() return require(game:GetService("ReplicatedStorage").Data.AnimonData) end)
+    if ok then
+        for _,entry in pairs(data.Abilities or {}) do
+            local name=type(entry)=="table" and entry.name
+            if type(name)=="string" and not seen[name] then
+                table.insert(names,name)
+                seen[name]=true
+            end
+        end
+    end
+    table.sort(names)
+    local job
+    local function finish(message)
+        local current=job
+        job=nil
+        if current and current.ui then pcall(function() current.ui:Set(false) end) end
+        if message then notify(message) end
+    end
+    local function read(kind,stat)
+        local summary=at(mainUI("PartyV2_Ui"),"Main","Summary")
+        local selected=at(summary,"Selected")
+        local row=kind=="Ability" and at(summary,"Details","Ability") or at(summary,"Details","Rows",stat)
+        if not visible(summary) or not selected or not visible(row) then return end
+        local id=selected:GetAttribute("PartyIndex")
+        local species=selected:GetAttribute("Species")
+        local label=at(row,kind=="Ability" and "Name" or "Grade")
+        local value=label and label:GetAttribute(kind=="Ability" and "BitmapText" or "Grade")
+        if not id or not species or type(value)~="string" or value=="" then return end
+        local btn=at(row,"Reroll")
+        if not btn or (kind=="Ability" and not btn:GetAttribute("RerollAbility")) or (kind=="Stat" and btn:GetAttribute("RerollStat")~=stat) then return end
+        return tostring(id).." / "..species,value:upper(),btn
+    end
+    local function reached(kind,value,target)
+        if kind=="Ability" then return value==target:upper() end
+        return rank[value] and rank[target] and rank[value]>=rank[target]
+    end
+    page:Paragraph({Title="Party → Summary → Details",Desc="Open the unit first. Rolls use your resources. Keep Details visible. Close the Aqua menu if it covers Reroll. Purchases and confirmations are manual."})
+    slider(page,"Max attempts per run","rollLimit",1,100)
+    local function add(kind)
+        local ui
+        ui=page:Toggle({Title="Auto Roll "..kind,Value=false,Desc="Stops at target, attempt limit, party change or F8.",Callback=function(on)
+            if not on then if job and job.kind==kind then job=nil end; return end
+            local id,value,btn=read(kind,opt.rollStat)
+            local target=kind=="Ability" and opt.rollAbility or opt.rollGrade
+            local function reject(msg)
+                notify(msg)
+                task.defer(function() if ui then ui:Set(false) end end)
+            end
+            if job then reject("Stop the current roll first."); return end
+            if paused or travelling or inBattle() or opt.farm or trainers.on or opt.sideQuest or opt.collect or opt.eventAuto then
+                reject("Stop farming, travel and collection before rolling."); return
+            end
+            if not id or not usable(btn) then reject("Open Party → Details with Reroll visible."); return end
+            if not target or target=="" or (kind=="Ability" and not seen[target]) then reject("Select a target first."); return end
+            if reached(kind,value,target) then reject("Target already reached."); return end
+            job={kind=kind,stat=opt.rollStat,target=target,id=id,ui=ui,left=math.clamp(math.floor(opt.rollLimit),1,100),nextAt=os.clock()+1,button=btn}
+            notify(id.." • "..kind.." → "..target.." • up to "..job.left.." attempts")
+        end})
+    end
+    page:Dropdown({Title="Target Ability",Values=names,Value=seen[opt.rollAbility] and opt.rollAbility or nil,Multi=false,Callback=function(v)
+        opt.rollAbility=(type(v)=="table" and v[1] or v) or ""
+    end})
+    add("Ability")
+    choice(page,"Stat","rollStat",{"HP","Attack","Defense","SpAttack","SpDefense","Speed"})
+    choice(page,"Minimum Grade","rollGrade",{"B","A","S","SSS"})
+    add("Stat")
+    function trainers.rollStep()
+        local j=job
+        if not j then return false end
+        if paused or inBattle() or travelling or trainers.on or opt.farm or opt.sideQuest or opt.eventAuto or opt.collect then
+            finish("Auto Roll stopped."); return false
+        end
+        if os.clock()<j.nextAt then return true end
+        local id,value,btn=read(j.kind,j.stat)
+        if id~=j.id or btn~=j.button or (j.kind=="Stat" and not rank[value]) then finish("Details changed • stopped"); return true end
+        if reached(j.kind,value,j.target) then finish("Target reached • "..value); return true end
+        if j.left<=0 then finish("Attempt limit reached • "..value); return true end
+        if visible(at(mainUI("ConfirmBox_Ui"),"Box")) then finish("Review the game prompt before continuing."); return true end
+        if not usable(btn) or not ready() or not clickable(btn) then
+            say("Auto Roll • waiting for Reroll to be visible")
+            return true
+        end
+        j.nextAt=os.clock()+4
+        if click(btn,function()
+            local who,current,button=read(j.kind,j.stat)
+            return job==j and who==j.id and current==value and button==btn and not paused and not inBattle()
+        end) then
+            j.left=j.left-1
+            say("Auto Roll • "..j.left.." attempts left")
+        end
+        return true
+    end
+end
 local function pause()
     paused=not paused
     if paused then halt(); restoreMove(); performance(true); showPlayers(nil) end
@@ -2345,7 +2498,7 @@ switches.pause.ui=farm:Toggle({Title="Pause Automation",Desc="F8 to pause or res
     switches.pause.value=v
     if paused~=v then pause() end
 end})
-toggle(farm,"Auto Wild Farm","farm","Search grass and sewer moss for wild encounters.")
+toggle(farm,"Auto Wild Farm","farm","Search grass and moss. Select Route 3 on Dawn Island to Surf through seaweed.")
 do
     local picker,zone,refreshing,checkAt,last
     local function refresh(force)
@@ -3791,6 +3944,7 @@ function trainers.skipHorde()
 end
 local function update()
     switches.sync()
+    if trainers.rollStep() then halt(); return end
     drops.scan(rig())
     if not opt.eventAuto or paused or inBattle() or travelling then drops.pending=nil end
     if travelling then halt(); return end
@@ -3815,6 +3969,7 @@ local function update()
         side.refreshAt=0
         side.nextAt=os.clock()+2
     end
+    if inBattle() and trainers.weed then trainers.weed.aim=nil end
     if trainers.on and inBattle() then
         if trainers.sailing then
             local npc=trainers.sailing.npc
@@ -3893,7 +4048,7 @@ local function update()
     if opt.eventAuto and drops.step(root,h) then return end
     if trainers.on then trainers.step(root,h); return end
     if opt.fly or (not opt.farm and not opt.sideQuest and not opt.collect) then halt(); say("Ready"); return end
-    if h.WalkSpeed<=0 or root.Anchored then
+    if (h.WalkSpeed<=0 and not trainers.wildSea()) or root.Anchored then
         halt()
         say("Waiting for movement")
         return
