@@ -296,14 +296,41 @@ local function cellAt(index)
     end)
     return slots[index]
 end
+local digitOffsets={["6,6"]="0",["133,6"]="1",["207,6"]="2",["338,6"]="3",["455,6"]="4",["590,6"]="5",["6,145"]="6",["122,145"]="7",["261,145"]="8",["379,145"]="9"}
 local function movePP(v)
-    local n=tonumber(v:GetAttribute("MovePP"))
-    if n then return n end
     local pp=at(v,"PPLabel")
-    if pp and (pp:IsA("TextLabel") or pp:IsA("TextButton")) then
-        return tonumber(pp.Text:match("(%d+)%s*/"))
+    if pp then
+        if pp:IsA("TextLabel") or pp:IsA("TextButton") then
+            local n=tonumber(pp.Text:match("(%d+)%s*/"))
+            if n then return n end
+        else
+            -- MovePP can still hold the maximum after the final use.
+            local slash,nums=nil,{}
+            for _,icon in ipairs(pp:GetDescendants()) do
+                if icon:IsA("ImageLabel") and icon.Visible then
+                    local x=icon.AbsolutePosition.X
+                    if icon.Image=="rbxassetid://87940997287621" then
+                        slash=x
+                    elseif icon.Image=="rbxassetid://125556263208319" then
+                        local offset=icon.ImageRectOffset
+                        local d=digitOffsets[offset.X..","..offset.Y]
+                        if d then table.insert(nums,{x=x,d=d}) end
+                    end
+                end
+            end
+            if slash then
+                table.sort(nums,function(a,b) return a.x<b.x end)
+                local value=""
+                for i,g in ipairs(nums) do
+                    if g.x>=slash then break end
+                    if i>1 and nums[i-1].x==g.x then return nil end
+                    value=value..g.d
+                end
+                return tonumber(value)
+            end
+        end
     end
-    return nil
+    return tonumber(v:GetAttribute("MovePP"))
 end
 local recovery={home=nil,last=nil,pending=false,locked=false,swap=false,waitUntil=0}
 function recovery.empty(moves)
@@ -815,7 +842,7 @@ local function battleStep()
         local move=bestMove(list)
         if not move then say("No usable attack • check PP or immunity"); return end
         say("Using "..tostring(move:GetAttribute("MoveId")))
-        click(move,safe)
+        click(move,function() return safe() and (movePP(move) or 0)>0 end)
     else
         say("Waiting for Fight")
         click(dualFight or at(b,"Buttons","Fight"),safe)
@@ -1463,7 +1490,6 @@ if type(old)=="function" then pcall(old) end
 local damageLabels=setmetatable({}, {__mode="k"})
 local specialMoves={}
 for id in string.gmatch("AirPunch,FireArrow,WorldCuttingSlash,DismantleCross,FallingLights,Fuga,SpiderWeb,MalevolentShrine,FrozenDeath,SlashVoid,RiftSlashes,Shadowstorm,PortalHit,DimensionCuts,OrbsOfDarkness,AtomicPortal,KitchenSlicer,TripleLife,AetherShot,SoulArrows,ArcBolt,CruelSun,SolarExplosion,TimeStopGear,SpiralShurikenGear,GiganticRoar,GiganticMeteor,PsychicBlast,YellowExplosion,EraserShotVolley,GetsugaRequiem,ElThor,ElTora,ElRaigo,JudgementCut,AbyssalExcalibur,CrimsonBarrage,SoulSnatcher,CosmicNuke,Kamehameha,CellBarrier,CelestialBeam,HeavensBolt,PiercingBlood,JudgementVoidSlash,DivineRoar,Rasengan,ReversalRed1,RasenganCombo,MeteorStrike,AngryKamehameha,SpiritShot,FoxSummon,FoxRoar,CurseQueenCalamity,DuskCannon,UmbralBomb,UmbraVolley,MoonFang,CrossFang,DreadCannon,BlackMoonFang,RecoilBlast,AbyssMaw,StormBrand,OozeBeam,BlazeShot,PyreEruption,MindWallCrush,RepulseWave,MeteorRain,StringCage,MirrorVolley,Surf,RimuruVortex,RimuruLightning,RimuruGluttony,TripleShot,DirectPull,BloodShower,Supernova,DismantleTechnique,CollateralStream,CursedElectricalCurrent,NailBullet,AtomicRadiation,SphereOfDestruction,CataclysmicOrb,DestroyersWrath,Hakai,KiBlast,GodKamehameha,UniversalSpiritBomb,CutsceneLordBills,CutsceneSaiyan,CutsceneBlackSwordsmanArmor,CutsceneBlackSwordsmanStrike,CutsceneSoulReaper,CutsceneSoulReaperBankai,Cutscene01,Cutscene02,Cutscene03,Cutscene04,CutsceneEnragedEsper,CutsceneDevilSwordsman,Cutscene05,CutsceneKingOfCurses,CutsceneHawkEyes,Cutscene06,Cutscene07,Cutscene08,Cutscene09,Cutscene10,Cutscene11,Cutscene12,Cutscene13,Cutscene14,Cutscene15,CutsceneLightAdmiral,CutsceneKingOfCurses2,Cutscene16,CutsceneRestlessGambler,CutsceneLawyer,Cutscene17,Cutscene18,Cutscene19,Cutscene20,Cutscene21,Cutscene22,Cutscene23,Cutscene24,Cutscene25,Cutscene26,Cutscene27,Cutscene28,CutsceneSoulReaper2,Cutscene29,Cutscene30,Cutscene31,Cutscene32,Cutscene33,Cutscene34,Cutscene35,Cutscene36,Cutscene37,Cutscene38,Cutscene39,Cutscene40,UchihaMight,ItoItoBarrage,ItoItoClash,GravitionAttack,StrongPunch,MageBlast,MageBlast2,MageSpike,MageTornado,MarineShot,MarineBarrage,SpiderAcid,SpiderWebShot,DemonKingLava,DemonKingMeteor,DemonKingRoar,CurseSpit,CurseBlast,CoyotePistolGear,HakaiGear,HollowPurpleGear,CutsceneExplosionGear,CutsceneHakiGear,FullPowerKamehameha,IceForm","[^,]+") do specialMoves[id]=true end
-local digitOffsets={["6,6"]="0",["133,6"]="1",["207,6"]="2",["338,6"]="3",["455,6"]="4",["590,6"]="5",["6,145"]="6",["122,145"]="7",["261,145"]="8",["379,145"]="9"}
 local typeIcons={Air="79483558907638",Dark="88147736516014",Demon="111087426444874",Dragon="104519483308971",Electric="103119584110113",Fighting="128226159489576",Fire="76572390654306",Ground="130569807304194",Ice="134896520755004",Leaf="110251585006823",Light="133525458711681",Normal="89962051438076",Power="129180709907244",Psychic="130256126834577",Shadow="128610041160515",Summon="72238382321921",Water="122293559553940",Weapon="77617206390189"}
 local function drawerStat(panel,index)
     local strip=at(panel,"DrawerStripClip","Strip")
@@ -1809,7 +1835,7 @@ chooseSoftMove=function(b,panel,e,moves,s,hp,max,guard)
     if best then
         if s.hitHP==hp and now-s.hitAt<5 then say("Waiting for attack result"); return true end
         say("Weaken • "..tostring(best:GetAttribute("MoveId")))
-        if click(best,guard) then s.hitHP=hp; s.hitAt=now; s.wait=now+2; s.panel=nil end
+        if click(best,function() return guard() and (movePP(best) or 0)>0 end) then s.hitHP=hp; s.hitAt=now; s.wait=now+2; s.panel=nil end
         return true
     end
     if not species or s.failed then return false end
