@@ -2148,7 +2148,7 @@ local function mapPath(destination)
         ["Map2(Shibuya)"]={ ["Map2(Tunnel)"]={"ToTunnel"}, ["Map2(ShibuyaStation)"]={"ToShibuyaStation"} },
         ["Map2(ShibuyaStation)"]={ ["Map2(Shibuya)"]={"ToShibuya"}, ["Map2(DevilsSewer)"]={"ShibuyaStation","DevilsSewerEntrance","DevilsSewerEnter"}, ["Map3(DawnIsland)"]={"StoryHelpers","21_WaPieceTrain","WaPieceTrain","BoardingCart"} },
         ["Map2(DevilsSewer)"]={ ["Map2(ShibuyaStation)"]={"ToShibuyaStation"} },
-        ["Map3(DawnIsland)"]={ ["Map2(ShibuyaStation)"]={"MapBuilds","TrainEntering","WaPieceTrain"}, ["Map4(MarineOutpost)"]={"Surf","ToMarineFord"} },
+        ["Map3(DawnIsland)"]={ ["Map2(ShibuyaStation)"]={"MapBuilds","Npcs","WaPieceGreeter"}, ["Map4(MarineOutpost)"]={"Surf","ToMarineFord"} },
         ["Map4(MarineOutpost)"]={ ["Map3(DawnIsland)"]={"ToDawnIsland"} },
         ["Map1(Route1Cave)"]={ ["Map1(TimberTown)"]={"Section(Route1Cave)","CaveExit"} },
     }
@@ -2193,7 +2193,8 @@ local function followMaps(path,dest,zone,heal,keepGoing)
         local leg=path[i]
         local expected=leg and leg.from or dest
         local gate=leg and leg.path[#leg.path]
-        local tunnel=gate=="TunnelEnter" or (gate=="ToShibuya" and expected=="Map2(Tunnel)")
+        local train=gate=="WaPieceGreeter"
+        local confirmTransition=train or gate=="TunnelEnter" or (gate=="ToShibuya" and expected=="Map2(Tunnel)")
         local attempts,retryAt=0,0
         local untilTime=os.clock()+120
         local stable,previous,previousRoot,previousMap
@@ -2202,11 +2203,25 @@ local function followMaps(path,dest,zone,heal,keepGoing)
             if keepGoing and not keepGoing() then return end
             if not active or paused or inBattle() or player:GetAttribute("InRaid") then return end
             local map=currentMap()
-            if tunnel and map and map.Name==leg.to then break end
+            if confirmTransition and map and map.Name==leg.to then break end
             local root,h=rig()
             local fade=at(pg,"ChunkFadeGui")
             local cover=fade and fade:FindFirstChildWhichIsA("Frame")
             local loading=cover and visible(cover) and cover.BackgroundTransparency<.98
+            if train and attempts>0 and map and map.Name==expected then
+                local box=at(mainUI("ConfirmBox_Ui"),"Box")
+                local question=at(box,"QuestionPanel","Question")
+                local yes=at(box,"YesButton")
+                if visible(question) and usable(yes) then
+                    local line=question.Text:lower()
+                    if line:find("shibuya",1,true) and not line:find("%d") then
+                        click(yes,function() return currentMap()==map and visible(question) and question.Text:lower()==line end)
+                    else
+                        say("Check train confirmation")
+                    end
+                    retryAt=os.clock()+5
+                end
+            end
             local point
             local reason="waiting for map"
             if map and map.Name==expected then
@@ -2232,7 +2247,21 @@ local function followMaps(path,dest,zone,heal,keepGoing)
                     if leg or heal then
                         local cf=point:GetPivot()
                         local offset=leg and 2 or 1
-                        if tunnel and attempts>0 then
+                        if train then
+                            local detector=at(point,"ClickDetector")
+                            if not detector or point:GetAttribute("TravelNPC")~="Wa Piece Train -> Shibuya Station" then
+                                notify("Shibuya train greeter unavailable"); return
+                            end
+                            local pos=cf:PointToWorldSpace(Vector3.new(0,1,-5))
+                            player.Character:PivotTo(CFrame.lookAt(pos,Vector3.new(cf.Position.X,pos.Y,cf.Position.Z)))
+                            root.AssemblyLinearVelocity=Vector3.zero
+                            task.wait(.65)
+                            if not active or paused or inBattle() or (keepGoing and not keepGoing()) then return end
+                            if currentMap()==map and detector.Parent and not player:GetAttribute("InCutscene") then
+                                local distance=(root.Position-cf.Position).Magnitude
+                                if distance<=detector.MaxActivationDistance then fireclickdetector(detector,distance,"mouseclick") end
+                            end
+                        elseif confirmTransition and attempts>0 then
                             -- Re-enter from outside the trigger if the first touch was missed.
                             local z=(attempts%2==1 and 1 or -1)*6
                             player.Character:PivotTo(cf*CFrame.new(0,2,z))
@@ -2243,7 +2272,7 @@ local function followMaps(path,dest,zone,heal,keepGoing)
                         root.AssemblyLinearVelocity=Vector3.zero
                         root.AssemblyAngularVelocity=Vector3.zero
                     end
-                    if not tunnel then break end
+                    if not confirmTransition then break end
                     attempts=attempts+1
                     retryAt=os.clock()+9
                 end
