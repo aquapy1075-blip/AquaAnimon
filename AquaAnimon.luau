@@ -306,6 +306,48 @@ local function movePP(v)
     return nil
 end
 local recovery={home=nil,last=nil,pending=false,locked=false,swap=false,waitUntil=0}
+function recovery.empty(moves)
+    local attacks=0
+    for i=1,4 do
+        local v=at(moves,"Move"..i)
+        if v and v:GetAttribute("MoveId") then
+            local power=tonumber(v:GetAttribute("MovePower"))
+            if not power then return false end
+            if power>0 then
+                if movePP(v)~=0 then return false end
+                attacks=attacks+1
+            end
+        end
+    end
+    return attacks>0
+end
+function recovery.requestSwap()
+    if recovery.pp then return end
+    local request={untilTime=os.clock()+15}
+    recovery.pp=request
+    task.spawn(function()
+        local ok,party=pcall(function()
+            local remote=at(game:GetService("ReplicatedStorage"),"Remotes","AniCenterRemotes","AniCenter_GetParty")
+            return remote:InvokeServer()
+        end)
+        if ok and type(party)=="table" then request.party=party end
+    end)
+end
+function recovery.available(card)
+    local index=card:GetAttribute("SwapIndex")
+    if (index and recovery.spent and recovery.spent[index]) then return false end
+    local unit=recovery.pp and recovery.pp.party and recovery.pp.party[index]
+    if not unit or unit.name~=card:GetAttribute("Species") or not unit.moves then return true end
+    local known=false
+    for _,move in ipairs(unit.moves) do
+        if not tonumber(move.power) then return true end
+        if move.power>0 then
+            known=true
+            if move.pp~=0 then return true end
+        end
+    end
+    return not known
+end
 function recovery.watch()
     if not opt.autoHeal or not (trainers.on or opt.farm) then
         recovery.pending,recovery.locked,recovery.swap=false,false,false
@@ -406,7 +448,14 @@ function soften.swap(view)
 end
 local function autoSwap()
     local view=at(pg,"Battle","SwapBattle","Main","Overview")
-    if not visible(view) then chosenSwap=nil; return false end
+    if not visible(view) then
+        if recovery.pp and (recovery.pp.submitted or os.clock()>recovery.pp.untilTime) then
+            recovery.pp=nil
+            recovery.swap=false
+        end
+        chosenSwap=nil
+        return false
+    end
     if soften.swap(view) then return true end
     say("Choosing a teammate")
     local hp=at(battleUI(),"PlayerPanel","HPNumbers")
@@ -414,17 +463,26 @@ local function autoSwap()
     if not (opt.swap or opt.battle or (not trainers.on and (recovery.swap or (opt.farm and fainted)))) then return true end
     if chosenSwap and chosenSwap.Parent==view and chosenSwap:GetAttribute("Fainted")==false and os.clock()-swapAt<5 then
         if os.clock()-swapAt>1 and os.clock()-swapAt<5 and chosenSwap:GetAttribute("Fainted")==false then
-            if click(at(view,"Swap")) then swapAt=os.clock()+1 end
+            if click(at(view,"Swap")) then swapAt=os.clock()+1; if recovery.pp then recovery.pp.submitted=true end end
         end
         return true
     end
-    for i=1,5 do
-        local card=at(view,"Card"..i)
-        if visible(card) and (not recovery.swap or card:GetAttribute("Slot")~=opt.healSlot) and card:GetAttribute("Fainted")==false and (fainted or card:GetAttribute("Slot")~=player:GetAttribute("FollowerPartyIndex")) then
-            if click(at(card,"Hit")) then chosenSwap,swapAt=card,os.clock() end
-            break
+    if recovery.pp then
+        local first=at(view,"Card1")
+        local index=first and first:GetAttribute("SwapIndex")
+        if index then
+            recovery.spent=recovery.spent or {}
+            recovery.spent[index]=true
         end
     end
+    for i=2,5 do
+        local card=at(view,"Card"..i)
+        if visible(card) and card:GetAttribute("Fainted")==false and recovery.available(card) and usable(at(card,"Hit")) then
+            if click(at(card,"Hit")) then chosenSwap,swapAt=card,os.clock() end
+            return true
+        end
+    end
+    say("Waiting for an available teammate")
     return true
 end
 local function advance(root)
@@ -661,7 +719,8 @@ local function battleStep()
         if not stillHere() or not opt.battle or (kind~="raid" and kind~="horde" and not visible(panel)) then return false end
         return decision(kind,readRarity(),enemy~=nil and verified==enemy,opt)=="fight"
     end
-    if recovery.swap then
+    if visible(moves) and recovery.empty(moves) then recovery.requestSwap() end
+    if recovery.pp or recovery.swap then
         local swap=at(b,"Buttons","Animon")
         if usable(swap) then click(swap,safe) else click(at(moves,"BackBtn") or at(b,"Back"),safe) end
         say("Out of PP • switching teammates")
@@ -893,19 +952,9 @@ function trainers.prompt(box)
     if line=="SWAP ANIMON?" and inBattle() and (opt.battle or opt.swap) then
         local b=battleUI()
         local hp=at(b,"PlayerPanel","HPNumbers")
-        local exhausted,count=true,0
-        for i=1,4 do
-            local v=at(b,"MovePanel","Move"..i)
-            if v and v:GetAttribute("MoveId") then
-                local power=tonumber(v:GetAttribute("MovePower"))
-                if not power then exhausted=false
-                elseif power>0 then
-                    count=count+1
-                    if movePP(v)~=0 then exhausted=false end
-                end
-            end
-        end
-        local swap=(hp and hp.Text:match("^%s*0%s*/")) or (count>0 and exhausted)
+        local empty=recovery.empty(at(b,"MovePanel"))
+        local swap=(hp and hp.Text:match("^%s*0%s*/")) or empty
+        if empty then recovery.requestSwap() end
         say(swap and "Switching • fainted or out of PP" or "Keeping current Animon")
         click(at(box,swap and "YesButton" or "NoButton"),function() return unchanged() and inBattle() end)
         return true
@@ -3581,6 +3630,7 @@ local function update()
     performance(false)
     showPlayers(root)
     if not inBattle() or not opt.weaken then soften.state=nil end
+    if not inBattle() or not opt.battle then recovery.pp=nil; recovery.spent=nil end
     if not inBattle() and (target or lastBattle) then resetBattle() end
     if trainers.prompt(at(mainUI("ConfirmBox_Ui"),"Box")) then return end
     if trainers.advanceBattle() then return end
