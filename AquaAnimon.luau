@@ -123,9 +123,15 @@ local function ready()
 end
 local supported,virtual=pcall(function() return UIS:CreateVirtualInput() end)
 local busyUntil=0
-local function clickable(btn)
+local function clickable(btn,x,y)
+    x,y=x or .5,y or .5
     if not usable(btn) or not world.CurrentCamera then return nil end
-    local center=btn.AbsolutePosition+btn.AbsoluteSize/2
+    local center=btn.AbsolutePosition+Vector2.new(btn.AbsoluteSize.X*x,btn.AbsoluteSize.Y*y)
+    if panelShown and menuFrame and menuFrame:IsA("GuiObject") and menuFrame.Visible then
+        local delta=center-menuFrame.AbsolutePosition
+        local size=menuFrame.AbsoluteSize
+        if delta.X>=0 and delta.Y>=0 and delta.X<size.X and delta.Y<size.Y then return nil end
+    end
     local top=pg:GetGuiObjectsAtPosition(math.floor(center.X),math.floor(center.Y))
     local found=false
     for _,v in ipairs(top) do
@@ -141,16 +147,14 @@ local function clickable(btn)
 end
 local function click(btn,guard)
     if not ready() or os.clock()<busyUntil then return false end
-    local pos=clickable(btn)
-    if not pos then return false end
-    if panelShown and menuFrame and menuFrame:IsA("GuiObject") and menuFrame.Visible then
-        local delta=pos-Gui:GetGuiInset()-menuFrame.AbsolutePosition
-        local size=menuFrame.AbsoluteSize
-        if delta.X>=0 and delta.Y>=0 and delta.X<size.X and delta.Y<size.Y then
-            say("Move the menu away from "..btn.Name)
-            return false
+    local pos=clickable(btn,.5,.5)
+    if not pos and (btn.Name=="YesButton" or btn.Name:lower():find("continue") or btn.Name=="MenuClickCatcher") then
+        for _,x in ipairs({.12,.88}) do
+            pos=clickable(btn,x,.5) or clickable(btn,x,.15) or clickable(btn,x,.85)
+            if pos then break end
         end
     end
+    if not pos then return false end
     busyUntil=os.clock()+0.9
     if not supported or not virtual then say("Virtual input unavailable"); return false end
     if guard and not guard() then return false end
@@ -471,6 +475,34 @@ function trainers.continueText(bubble)
         end
     end
     say("Dialogue • no clear input area")
+end
+function trainers.advanceBattle()
+    if not (opt.ending or opt.sideQuest or trainers.on) or not ready() or os.clock()<busyUntil then return false end
+    if visible(at(mainUI("ConfirmBox_Ui"),"Box")) or visible(mainUI("AniCellSelect_Ui"))
+        or visible(at(pg,"Battle","SwapBattle","Main","Overview")) then return false end
+    local level=at(pg,"Battle","LevelUp_Ui")
+    local notice=at(pg,"BattleNotify")
+    if (visible(level) and advance(level)) or (visible(notice) and advance(notice)) then return true end
+    local bubble=at(pg,"World","DialogueBubble","Bubble")
+    if inBattle() and visible(bubble) then trainers.continueText(bubble); return true end
+    for _,screen in ipairs(pg:GetChildren()) do
+        if screen:IsA("ScreenGui") and screen.Enabled and (inBattle() or screen.Name:lower():find("battle") or screen.Name:lower():find("levelup")) then
+            local btn=at(screen,"Continue")
+            if usable(btn) and visible(at(screen,"Hint")) and btn.AbsoluteSize.X>=screen.AbsoluteSize.X*.9 then
+                return click(btn,function() return usable(btn) and visible(at(screen,"Hint")) end)
+            end
+        end
+    end
+    if inBattle() then
+        local b=battleUI()
+        if not visible(at(b,"MovePanel")) and not visible(at(b,"Buttons")) and not visible(at(b,"TargetButtons")) then
+            for _,name in ipairs({"Continue","ContinueButton","MenuClickCatcher"}) do
+                local hit=b and b:FindFirstChild(name,true)
+                if usable(hit) then return click(hit) end
+            end
+        end
+    end
+    return false
 end
 local function dialogue()
     local bubble=at(pg,"World","DialogueBubble","Bubble")
@@ -795,7 +827,32 @@ function trainers.stop()
     trainers.on=false
     trainers.target=nil
 end
+function trainers.groups(m)
+    local groups={}
+    local function add(g) if g then table.insert(groups,g) end end
+    add(at(m,"NPCs","Trainers"))
+    add(at(m,"Section(Route3)","Trainers"))
+    return groups
+end
+function trainers.belongs(m,npc)
+    for _,g in ipairs(trainers.groups(m)) do
+        if npc:IsDescendantOf(g) then return true end
+    end
+    return false
+end
+function trainers.list(m)
+    local result={}
+    for _,g in ipairs(trainers.groups(m)) do
+        for _,v in ipairs(g:GetDescendants()) do
+            if trainers.valid(v) then table.insert(result,v) end
+        end
+    end
+    return result
+end
 function trainers.label(v)
+    if v:FindFirstAncestor("Section(Route3)") then
+        return "Route 3 / "..(v:GetAttribute("TrainerName") or v.Name).." ("..v.Name..")"
+    end
     return v.Parent.Name.." / "..v.Name
 end
 function trainers.valid(v)
@@ -809,9 +866,8 @@ function trainers.rematch(box)
     local function allowed()
         local q=at(box,"QuestionPanel","Question")
         local m=currentMap()
-        local group=at(m,"NPCs","Trainers")
         return trainers.on and npc and trainers.target==npc and not inBattle()
-            and group and m.Name==trainers.zone and npc:IsDescendantOf(group)
+            and m and m.Name==trainers.zone and trainers.belongs(m,npc)
             and table.find(opt.npcChoices[m.Name] or {},trainers.label(npc))~=nil
             and visible(q) and q:IsA("TextLabel")
             and q.Text:upper():match("^%s*REMATCH%s*%?%s*$")~=nil
@@ -835,12 +891,11 @@ function trainers.step(root,h)
     end
     if map.Name~=trainers.zone or opt.fly then trainers.stop(); say("Auto NPC stopped • map changed or Fly enabled"); return end
     if now<trainers.nextAt then return end
-    local group=at(map,"NPCs","Trainers")
-    if not group then say("Waiting for trainers"); trainers.nextAt=now+3; return end
+    if #trainers.groups(map)==0 then say("Waiting for trainers"); trainers.nextAt=now+3; return end
     local npc=trainers.target
     if npc then
         local detector=npc:FindFirstChildWhichIsA("ClickDetector",true)
-        if npc:IsDescendantOf(group) and detector and npc:FindFirstChild("HumanoidRootPart") then
+        if trainers.belongs(map,npc) and detector and npc:FindFirstChild("HumanoidRootPart") then
             local hit=detector.Parent:IsA("BasePart") and detector.Parent or npc.HumanoidRootPart
             local dist=(root.Position-hit.Position).Magnitude
             if dist<=detector.MaxActivationDistance and trainers.clicks<2 then
@@ -854,8 +909,8 @@ function trainers.step(root,h)
         trainers.target=nil
     end
     local best,distance
-    for _,v in ipairs(group:GetDescendants()) do
-        if trainers.valid(v) and table.find(opt.npcChoices[map.Name] or {},trainers.label(v)) and not trainers.seen[v:GetFullName()] then
+    for _,v in ipairs(trainers.list(map)) do
+        if table.find(opt.npcChoices[map.Name] or {},trainers.label(v)) and not trainers.seen[v:GetFullName()] then
             local part=v:FindFirstChild("HumanoidRootPart")
             local detector=v:FindFirstChildWhichIsA("ClickDetector",true)
             if part and detector and detector.MaxActivationDistance>0 then
@@ -888,9 +943,11 @@ function trainers.step(root,h)
     params.FilterDescendantsInstances={player.Character,best}
     params.RespectCanCollide=true
     local ground=world:Raycast(pos+Vector3.new(0,2,0),Vector3.new(0,-10,0),params)
-    if not ground or ground.Normal.Y<0.6 then say("No safe ground • skipping "..best.Name); return end
+    local sea=best:GetAttribute("Swimming")==true and best:FindFirstAncestor("Section(Route3)")
+    if not sea and (not ground or ground.Normal.Y<0.6) then say("No safe ground • skipping "..best.Name); return end
     trainers.target,trainers.clicks=best,0
-    local stand=ground.Position+Vector3.new(0,3,0)
+    local stand=sea and pos+Vector3.new(0,1,0) or ground.Position+Vector3.new(0,3,0)
+    if sea then trainers.nextAt=now+.35 end
     root.CFrame=CFrame.lookAt(stand,Vector3.new(part.Position.X,stand.Y,part.Position.Z))
     root.AssemblyLinearVelocity=Vector3.zero
     say("Approaching trainer • "..best.Name)
@@ -1952,13 +2009,8 @@ do
         checkAt=os.clock()+4
         local m=currentMap()
         if not m then return end
-        local g=at(m,"NPCs","Trainers")
         local names={}
-        if g then
-            for _,v in ipairs(g:GetDescendants()) do
-                if trainers.valid(v) then table.insert(names,trainers.label(v)) end
-            end
-        end
+        for _,v in ipairs(trainers.list(m)) do table.insert(names,trainers.label(v)) end
         table.sort(names)
         local key=m.Name.."|"..table.concat(names,"|")
         if not force and key==last then return end
@@ -1988,7 +2040,7 @@ switches.npc.ui=npcPage:Toggle({Title="Auto NPC",Desc="Visit selected trainers a
     if not v then trainers.stop(); return end
     if trainers.on then return end
     local m=currentMap()
-    if not m or not at(m,"NPCs","Trainers") or opt.fly or inBattle() or travelling then notify("Wait for trainers, finish battle and disable Fly."); return end
+    if not m or #trainers.groups(m)==0 or opt.fly or inBattle() or travelling then notify("Wait for trainers, finish battle and disable Fly."); return end
     if #(opt.npcChoices[m.Name] or {})==0 then notify("Select a trainer first."); return end
     trainers.on,trainers.zone,trainers.seen,trainers.nextAt=true,m.Name,{},os.clock()+1
     notify("Auto NPC on • "..m.Name)
@@ -2139,7 +2191,7 @@ shiny:Paragraph({Title="Shiny Protection",Desc="Always on. If rarity is unclear,
 side.setup(story)
 toggle(story,"Auto Dialogue","talk","Advance text without choosing purchases or move changes.")
 toggle(chat,"Auto Swap","swap","Auto Battle also selects a teammate when prompted.")
-toggle(chat,"Auto Continue","ending","Advance battle results and level-up screens.")
+toggle(chat,"Auto Continue","ending","Advance combat dialogue, full-screen Continue prompts, results and level-ups.")
 toggle(story,"Auto Collect","collect","Collect nearby AniCells and Star Candies.")
 slider(story,"Pickup Radius (studs)","radius",5,120)
 local healMaps={["Route 1"]="Map1(TimberTown)",Shibuya="Map2(Shibuya)",["Dawn Island"]="Map3(DawnIsland)",["Marine Ford"]="Map4(MarineOutpost)"}
@@ -2227,17 +2279,19 @@ local function followMaps(path,dest,zone,heal,keepGoing)
             local fade=at(pg,"ChunkFadeGui")
             local cover=fade and fade:FindFirstChildWhichIsA("Frame")
             local loading=cover and visible(cover) and cover.BackgroundTransparency<.98
-            if lastGate and map and map.Name==lastGate.from and not loading then
+            if lastGate and map and map.Name==lastGate.from then
                 local box=at(mainUI("ConfirmBox_Ui"),"Box")
                 local question=box and box:FindFirstChild("Question",true)
                 local yes=at(box,"YesButton")
                 if visible(question) and question:IsA("TextLabel") and usable(yes) then
                     local line=question.Text:lower()
                     if trainers.travelPrompt(line,lastGate.to) then
-                        click(yes,function()
+                        local sent=click(yes,function()
                             return travelling and active and not paused and not inBattle() and currentMap()==map
                                 and visible(question) and question.Text:lower()==line and usable(yes)
                         end)
+                        if sent then say("Travel • Yes sent")
+                        elseif os.clock()>=busyUntil then say("Travel • waiting for Yes button to be clear") end
                     end
                     retryAt=os.clock()+5
                 end
@@ -2301,7 +2355,7 @@ local function followMaps(path,dest,zone,heal,keepGoing)
             else
                 previous=nil
             end
-            say(stage.." • "..reason)
+            if not visible(at(mainUI("ConfirmBox_Ui"),"Box")) then say(stage.." • "..reason) end
             if os.clock()>=untilTime then notify(stage.." • Timed out after 120s "..reason); return end
             task.wait(.25)
         end
@@ -3372,6 +3426,7 @@ local function update()
     showPlayers(root)
     if not inBattle() or not opt.weaken then soften.state=nil end
     if not inBattle() and (target or lastBattle) then resetBattle() end
+    if trainers.advanceBattle() then return end
     if trainers.skipHorde() then return end
     if not paused then recovery.watch() end
     if opt.sideQuest and inBattle() then
