@@ -148,7 +148,7 @@ end
 local function click(btn,guard)
     if not ready() or os.clock()<busyUntil then return false end
     local pos=clickable(btn,.5,.5)
-    if not pos and (btn.Name=="YesButton" or btn.Name=="NoButton" or btn.Name:lower():find("continue") or btn.Name=="MenuClickCatcher") then
+    if not pos and (btn.Name:match("^Move%d$") or btn.Name=="Fight" or btn.Name=="Hit" or btn.Name=="Swap" or btn.Name=="YesButton" or btn.Name=="NoButton" or btn.Name:lower():find("continue") or btn.Name=="MenuClickCatcher") then
         for _,x in ipairs({.12,.88}) do
             pos=clickable(btn,x,.5) or clickable(btn,x,.15) or clickable(btn,x,.85)
             if pos then break end
@@ -399,8 +399,19 @@ function recovery.watch()
         recovery.checkAt,recovery.checking,recovery.home=nil,nil,nil
         return
     end
-    if not inBattle() then recovery.swap=false; return end
+    if not inBattle() then recovery.swap=false; recovery.battleCheck=nil; return end
     recovery.checkAt,recovery.checking=nil,nil
+    if not recovery.battleCheck and not player:GetAttribute("InRaid") then
+        local id={}
+        recovery.battleCheck=id
+        task.spawn(function()
+            local need=recovery.checkParty()
+            if need and active and recovery.battleCheck==id and opt.autoHeal and (trainers.on or opt.farm) then
+                recovery.pending=true
+                recovery.waitUntil=os.clock()+2
+            end
+        end)
+    end
     if player:GetAttribute("InRaid") then return end
     local b=battleUI()
     local panel=at(b,"PlayerPanel")
