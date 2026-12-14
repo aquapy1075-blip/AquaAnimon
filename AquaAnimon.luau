@@ -133,7 +133,7 @@ function trainers.debug(group,key,msg,failed)
     if failed then warn(line) else print(line) end
 end
 function trainers.press(pos,hold,label,defer)
-    if trainers.pressing or not ready() or not supported or not virtual then return false end
+    if trainers.pressing or os.clock()<(trainers.releaseUntil or 0) or not ready() or not supported or not virtual then return false end
     local button=Enum.UserInputType.MouseButton1
     if UIS:IsMouseButtonPressed(button) then
         trainers.debug("Input","held","Waiting for mouse release • "..label,true)
@@ -147,15 +147,21 @@ function trainers.press(pos,hold,label,defer)
         end
         return ok
     end
-    if not send(true) then trainers.pressing=false; return false end
-    local function release()
-        local ok=send(false)
+    if not send(true) then
+        trainers.releaseUntil=os.clock()+.3
         trainers.pressing=false
-        return ok
+        return false
+    end
+    local released=false
+    local function release()
+        released=send(false)
+        trainers.releaseUntil=os.clock()+(defer and 0 or .09)
+        trainers.pressing=false
     end
     if defer then task.defer(release); return true end
-    task.wait(hold)
-    return release()
+    task.delay(hold,release)
+    repeat task.wait() until not trainers.pressing
+    return released
 end
 local function clickable(btn,x,y)
     x,y=x or .5,y or .5
@@ -1154,24 +1160,29 @@ function trainers.startSurf(map,root,h)
         trainers.shoreClick=nil
         local detector=at(water,"ClickDetector")
         local dist=(root.Position-pending).Magnitude
-        if dist<=18 and trainers.clickWater(map,water,root,pending) then
+        local attempt=trainers.shoreTries or 1
+        local sent=false
+        if attempt~=2 and detector and dist<=math.min(14,detector.MaxActivationDistance) then
+            local ok,result=pcall(fireclickdetector,detector)
+            sent=ok and result~=false
+            if not sent then trainers.debug("Surf","detector","Water click failed • "..tostring(result),true) end
+        end
+        if sent or (dist<=18 and trainers.clickWater(map,water,root,pending)) then
             trainers.nextAt=os.clock()+7
+            trainers.debug("Surf","water"..attempt,(sent and "Detector" or "Virtual click").." • waiting for Surf • "..attempt.."/3")
             say("Surf • waiting for water prompt")
             return false
         end
-        if detector and dist<=math.min(14,detector.MaxActivationDistance) then
-            trainers.nextAt=os.clock()+7
-            say("Surf • clicking water")
-            pcall(fireclickdetector,detector,dist,"mouseclick")
-            return false
-        end
+        trainers.debug("Surf","miss",string.format("Water click unavailable • %.1f studs",dist),true)
     end
     local n= trainers.shoreTries or 0
     if n>=3 then
+        if not trainers.surfWarned then trainers.debug("Surf","timeout","Surf not confirmed after 3 attempts",true); trainers.surfWarned=true end
         say("Surf not confirmed • waiting for Surf or restart Auto NPC")
         trainers.nextAt=os.clock()+3
         return false
     end
+    trainers.surfWarned=nil
     trainers.shoreTries=n+1
     trainers.nextAt=os.clock()+8
     local x=({-282,-305,-318})[n+1]
@@ -1302,10 +1313,7 @@ function trainers.interact(npc,detector,hit,dist)
     trainers.clicks=attempt
     trainers.nextAt=os.clock()+4
     local ok,result,method
-    if attempt==1 then
-        method="ClickDetector"
-        ok,result=pcall(function() return fireclickdetector(detector,dist,"mouseclick") end)
-    elseif attempt==2 then
+    if attempt<=2 then
         method="ClickDetector (single argument)"
         ok,result=pcall(function() return fireclickdetector(detector) end)
     else
@@ -1483,7 +1491,7 @@ local function navigate(root,h,questArea)
                 halt()
                 skipItem()
                 if pick:IsA("ClickDetector") then
-                    local ok,err=pcall(fireclickdetector,pick,best,"mouseclick")
+                    local ok,err=pcall(fireclickdetector,pick)
                     if not ok then warn("[Aqua Item] "..tostring(err)) end
                 elseif pick.Enabled then
                     pick:InputHoldBegin()
@@ -2299,7 +2307,7 @@ function drops.step(root,h)
             if drops.held==input then drops.held=nil; if input.Parent then pcall(function() input:InputHoldEnd() end) end end
         end)
     else
-        pcall(fireclickdetector,d.input,dist,"mouseclick")
+        pcall(fireclickdetector,d.input)
     end
     say("Pickup requested • "..d.title)
     return true
@@ -2955,7 +2963,7 @@ local function followMaps(path,dest,zone,heal,keepGoing)
                             if not active or paused or inBattle() or (keepGoing and not keepGoing()) then return end
                             if currentMap()==map and detector.Parent and not player:GetAttribute("InCutscene") then
                                 local distance=(root.Position-cf.Position).Magnitude
-                                if distance<=detector.MaxActivationDistance then fireclickdetector(detector,distance,"mouseclick") end
+                                if distance<=detector.MaxActivationDistance then fireclickdetector(detector) end
                             end
                         elseif confirmTransition and attempts>0 then
                             -- Re-enter from outside the trigger if the first touch was missed.
@@ -3040,7 +3048,11 @@ function recovery.run()
         task.wait(2)
         if not allowed() then return end
         say("Auto Heal • nurse "..attempt.."/3")
-        fireclickdetector(detector,(r.Position-nurse.Position).Magnitude,"mouseclick")
+        local distance=(r.Position-nurse.Position).Magnitude
+        local ok,result=false,"out of range"
+        if distance<=detector.MaxActivationDistance then ok,result=pcall(fireclickdetector,detector) end
+        local sent=ok and result~=false
+        trainers.debug("Heal","nurse"..attempt,string.format("Nurse %d/3 • %.1f studs • ",attempt,distance)..(sent and "waiting for dialogue" or tostring(result)),not sent)
         local started=false
         local quiet=os.clock()
         local nextClick=quiet+1
@@ -3058,9 +3070,10 @@ function recovery.run()
                 quiet=now
             elseif now-quiet>(started and 4 or 8) then return true end
             return false
-        end,35)
+        end,sent and 35 or 1)
         if not allowed() then return end
-        if recovery.checkParty()==false then healed=true; break end
+        if recovery.checkParty()==false then trainers.debug("Heal","ok","Party recovery confirmed"); healed=true; break end
+        trainers.debug("Heal","retry"..attempt,started and "Party recovery not confirmed" or "No nurse dialogue",true)
         task.wait(3)
     end
     if not healed then
@@ -3205,7 +3218,7 @@ function dance.tick()
         if root and d then
             local dist=(root.Position-d.Parent.Position).Magnitude
             if dist<=d.MaxActivationDistance then
-                fireclickdetector(d,dist,"mouseclick")
+                fireclickdetector(d)
             elseif dance.played and dist<45 and not root.Anchored then
                 dance.played=false
                 task.spawn(dance.travel)
@@ -3818,7 +3831,7 @@ function side.approach(x,root,h,trigger)
     side.attempts=side.attempts+1
     side.nextAt=os.clock()+4
     if cd and cd.MaxActivationDistance>0 then
-        pcall(fireclickdetector,cd,d,"mouseclick")
+        pcall(fireclickdetector,cd)
     elseif prompt and prompt.Enabled then
         pcall(function()
             prompt:InputHoldBegin()
