@@ -2148,7 +2148,7 @@ local function mapPath(destination)
         ["Map2(ShibuyaMall)"]={["Map2(Shibuya)"]={"ToShibuya"}},
         ["Map1(TimberTown)"]={ ["Map2(Tunnel)"]={"Section(Route1)","TunnelEnter"}, ["Map1(Route1Cave)"]={"Triggers","CaveStart"} },
         ["Map2(Tunnel)"]={ ["Map1(TimberTown)"]={"Tunnel","ToRoute1"}, ["Map2(Shibuya)"]={"Tunnel","ToShibuya"} },
-        ["Map2(Shibuya)"]={ ["Map2(Tunnel)"]={"ToTunnel"}, ["Map2(ShibuyaStation)"]={"ToShibuyaStation"} },
+        ["Map2(Shibuya)"]={ ["Map2(ShibuyaMall)"]={"ToShibuyaMall"}, ["Map2(Tunnel)"]={"ToTunnel"}, ["Map2(ShibuyaStation)"]={"ToShibuyaStation"} },
         ["Map2(ShibuyaStation)"]={ ["Map2(Shibuya)"]={"ToShibuya"}, ["Map2(DevilsSewer)"]={"ShibuyaStation","DevilsSewerEntrance","DevilsSewerEnter"}, ["Map3(DawnIsland)"]={"StoryHelpers","21_WaPieceTrain","WaPieceTrain","BoardingCart"} },
         ["Map2(DevilsSewer)"]={ ["Map2(ShibuyaStation)"]={"ToShibuyaStation"} },
         ["Map3(DawnIsland)"]={ ["Map2(ShibuyaStation)"]={"MapBuilds","Npcs","WaPieceGreeter"}, ["Map4(MarineOutpost)"]={"Surf","ToMarineFord"} },
@@ -2671,8 +2671,23 @@ connect(Run.RenderStepped,function()
     local ok,err=pcall(karoo.tick)
     if not ok then karoo.on=false; warn(tostring(err)); notify("Karoo Run stopped after an error") end
 end)
-local routeDestination=opt.zone
-travelPage:Dropdown({Title="Destination",Values=zones,Value=routeDestination,Multi=false,Callback=function(v)
+-- Travel is independent of the encounter models streamed into this client.
+local destinations={
+    ["Route 1"]="Map1(TimberTown)",
+    ["Sukuna Cave"]="Map1(Route1Cave)",
+    ["Tunnel"]="Map2(Tunnel)",
+    ["Shibuya"]="Map2(Shibuya)",
+    ["Shibuya Mall"]="Map2(ShibuyaMall)",
+    ["Shibuya Station"]="Map2(ShibuyaStation)",
+    ["Shibuya Sewers"]="Map2(DevilsSewer)",
+    ["Dawn Island"]="Map3(DawnIsland)",
+    ["Marine Ford"]="Map4(MarineOutpost)",
+}
+local routeOptions={}
+for name in pairs(destinations) do table.insert(routeOptions,name) end
+table.sort(routeOptions)
+local routeDestination=destinations[opt.zone] and opt.zone or "Route 1"
+travelPage:Dropdown({Title="Destination",Values=routeOptions,Value=routeDestination,Multi=false,Callback=function(v)
     routeDestination=type(v)=="table" and v[1] or v
 end})
 button(travelPage,"Teleport to Area","Wait for each map to load before continuing.",function()
@@ -2682,7 +2697,7 @@ button(travelPage,"Teleport to Area","Wait for each map to load before continuin
     if not root or not h or h.Health<=0 or root.Anchored then notify("Character cannot move yet."); return end
     local map=currentMap()
     local marker
-    if map then
+    if map and map.Name==destinations[routeDestination] then
         local triggers=map:FindFirstChild("Triggers")
         marker=triggers and triggers:FindFirstChild("AreaTrigger("..tostring(routeDestination)..")")
         if not marker then
@@ -2696,15 +2711,7 @@ button(travelPage,"Teleport to Area","Wait for each map to load before continuin
             end
         end
         if not marker then
-            local zoneMaps={
-                ["Route 1"]="Map1(TimberTown)",
-                ["Shibuya"]="Map2(Shibuya)",
-                ["Shibuya Sewers"]="Map2(DevilsSewer)",
-                ["Dawn Island"]="Map3(DawnIsland)",
-                ["Marine Ford"]="Map4(MarineOutpost)",
-                ["Sukuna Cave"]="Map1(Route1Cave)",
-            }
-            if map.Name==zoneMaps[routeDestination] then
+            if map.Name==destinations[routeDestination] then
                 local wild=map:FindFirstChild("WildEncounters")
                 local nearest=math.huge
                 if wild then
@@ -2719,24 +2726,16 @@ button(travelPage,"Teleport to Area","Wait for each map to load before continuin
         end
     end
     if not marker or not marker:IsA("PVInstance") then
-        local destinations={
-            ["Route 1"]={"Map1(TimberTown)","TunnelExit"},
-            ["Shibuya"]={"Map2(Shibuya)","FromTunnel"},
-            ["Shibuya Sewers"]={"Map2(DevilsSewer)","FromShibuyaStation"},
-            ["Dawn Island"]={"Map3(DawnIsland)","FromWaPieceTrain"},
-            ["Marine Ford"]={"Map4(MarineOutpost)","ToDawnIsland"},
-            ["Sukuna Cave"]={"Map1(Route1Cave)","CaveStart_Land"},
-        }
         local dest=destinations[routeDestination]
         if not dest then notify("No route to "..tostring(routeDestination)); return end
-        local route=mapPath(dest[1])
+        local route=mapPath(dest)
         if not route then notify("No route from here to "..routeDestination); return end
         trainers.stop()
-    opt.farm,opt.sideQuest,opt.fly=false,false,false
+        opt.farm,opt.sideQuest,opt.fly=false,false,false
         halt()
         restoreMove()
         local zone=routeDestination
-        travelTask(function() followMaps(route,dest[1],zone,false) end)
+        travelTask(function() followMaps(route,dest,zone,false) end)
         pcall(saveConfig)
         return
     end
