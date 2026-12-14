@@ -2192,6 +2192,9 @@ local function followMaps(path,dest,zone,heal,keepGoing)
     for i=1,#path+1 do
         local leg=path[i]
         local expected=leg and leg.from or dest
+        local gate=leg and leg.path[#leg.path]
+        local tunnel=gate=="TunnelEnter" or (gate=="ToShibuya" and expected=="Map2(Tunnel)")
+        local attempts,retryAt=0,0
         local untilTime=os.clock()+120
         local stable,previous,previousRoot,previousMap
         local stage=("Step %d/%d • %s"):format(i,#path+1,expected)
@@ -2199,6 +2202,7 @@ local function followMaps(path,dest,zone,heal,keepGoing)
             if keepGoing and not keepGoing() then return end
             if not active or paused or inBattle() or player:GetAttribute("InRaid") then return end
             local map=currentMap()
+            if tunnel and map and map.Name==leg.to then break end
             local root,h=rig()
             local fade=at(pg,"ChunkFadeGui")
             local cover=fade and fade:FindFirstChildWhichIsA("Frame")
@@ -2224,15 +2228,26 @@ local function followMaps(path,dest,zone,heal,keepGoing)
             if point and (point==map or point:IsA("PVInstance")) then
                 if point~=previous or root~=previousRoot or map~=previousMap then stable=os.clock() end
                 previous,previousRoot,previousMap=point,root,map
-                if os.clock()-stable>=1.2 then
+                if os.clock()-stable>=1.2 and os.clock()>=retryAt and attempts<5 then
                     if leg or heal then
-                        player.Character:PivotTo(point:GetPivot()*CFrame.new(0,leg and 2 or 1,0))
+                        local cf=point:GetPivot()
+                        local offset=leg and 2 or 1
+                        if tunnel and attempts>0 then
+                            -- Re-enter from outside the trigger if the first touch was missed.
+                            local z=(attempts%2==1 and 1 or -1)*6
+                            player.Character:PivotTo(cf*CFrame.new(0,2,z))
+                            h:MoveTo(cf.Position)
+                        else
+                            player.Character:PivotTo(cf*CFrame.new(0,offset,0))
+                        end
                         root.AssemblyLinearVelocity=Vector3.zero
                         root.AssemblyAngularVelocity=Vector3.zero
                     end
-                    break
+                    if not tunnel then break end
+                    attempts=attempts+1
+                    retryAt=os.clock()+9
                 end
-                reason="waiting for stability"
+                reason=attempts>0 and ("waiting for "..leg.to.." • "..gate.." "..attempts.."/5") or "waiting for stability"
             else
                 previous=nil
             end
