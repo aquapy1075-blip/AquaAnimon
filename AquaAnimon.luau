@@ -897,6 +897,14 @@ end
 local items,bushes={},{}
 local map,added,anchor,lockedArea=nil,nil,nil,nil
 local pickupTarget,pickupUntil
+trainers.caves={"Cave 1 - Cave Entrance","Cave 2 - Cave Depths","Cave 3 - Cursed King's Lair"}
+function trainers.caveLabel(id)
+    local n=id:match("^Cave([123])$")
+    return n and trainers.caves[tonumber(n)]
+end
+function trainers.caveSelected()
+    return opt.farm and not trainers.on and not opt.sideQuest and table.find(trainers.caves,opt.area)
+end
 local function index(x)
     if x:IsA("ClickDetector") or (x:IsA("ProximityPrompt") and x.ActionText=="Interact") then
         local model=x.Parent
@@ -913,7 +921,7 @@ local function index(x)
     elseif x.Parent and x.Parent.Name=="WildEncounters" and x:IsA("PVInstance") then
         local section=x.Parent.Parent
         local id=x.Name:gsub("%s*%(G%d+%)$","")
-        bushes[x]=({Sewers1="Shibuya Sewers",Route2Grass="Dawn Island",["Seaweed Grass"]="Route 3"})[id] or (section and section.Name or "Map")
+        bushes[x]=trainers.caveLabel(id) or ({Sewers1="Shibuya Sewers",Route2Grass="Dawn Island",["Seaweed Grass"]="Route 3"})[id] or (section and section.Name or "Map")
     end
 end
 local function updateMap()
@@ -1462,6 +1470,72 @@ function trainers.weedStep(root,h)
     state.expires=now+.8
     say("Route 3 • seaweed • "..math.floor(flat(pos,target)).." studs")
 end
+function trainers.caveStep(root,h)
+    if map.Name~="Map1(Route1Cave)" then halt(); say("Enter Sukuna Cave first"); return end
+    local now=os.clock()
+    local state=trainers.caveState
+    if not state or state.map~=map or state.area~=opt.area then
+        halt()
+        state={map=map,area=opt.area,nextAt=0,attempts=0}
+        trainers.caveState=state
+    end
+    local pos=root.Position
+    local patch,dist=nil,math.huge
+    for obj,area in pairs(bushes) do
+        if area==opt.area and obj:IsDescendantOf(map) then
+            local d=(where(obj)-pos).Magnitude
+            if d<dist then patch,dist=obj,d end
+        end
+    end
+    if not patch then
+        halt()
+        say("Loading "..opt.area)
+        trainers.debug("Cave","loading"..opt.area,"Waiting for encounter patch • "..opt.area,true)
+        return
+    end
+    local cf,size
+    if patch:IsA("BasePart") then cf,size=patch.CFrame,patch.Size
+    elseif patch:IsA("Model") then cf,size=patch:GetBoundingBox()
+    else halt(); return end
+    local params=RaycastParams.new()
+    params.RespectCanCollide=true
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances={player.Character,patch}
+    local function ground(offset)
+        local p=cf:PointToWorldSpace(offset)
+        local hit=world:Raycast(p+Vector3.new(0,7,0),Vector3.new(0,-21,0),params)
+        if hit and hit.Normal.Y>.6 then return hit.Position end
+    end
+    local center=ground(Vector3.zero)
+    if not center then halt(); say("Waiting for ground • "..opt.area); return end
+    local radius=math.min(opt.range,math.max(5,math.max(size.X,size.Z)*.32))
+    local rel=cf:PointToObjectSpace(pos)
+    if math.abs(rel.X)>size.X*.5 or math.abs(rel.Z)>size.Z*.5 or math.abs(center.Y-pos.Y)>10 then
+        halt()
+        if now<state.nextAt or player:GetAttribute("InCutscene") or player:GetAttribute("InIndoorArea") then return end
+        if state.attempts>=3 then
+            trainers.debug("Cave","return","Position not confirmed • "..opt.area.." • retry in 20s",true)
+            state.attempts,state.nextAt=0,now+20
+            return
+        end
+        state.attempts=state.attempts+1
+        state.nextAt=now+4
+        state.aim=nil
+        player.Character:PivotTo(CFrame.new(center+Vector3.new(0,3,0)))
+        say("Returning to "..opt.area)
+        return
+    end
+    state.attempts=0
+    state.confirmed=player.Character:GetPivot()
+    if not state.aim or flat(pos,state.aim)<2.5 or now>state.deadline then
+        state.sign=-(state.sign or 1)
+        local offset=(size.X>=size.Z and Vector3.new(1,0,0) or Vector3.new(0,0,1))*radius*state.sign
+        state.aim=ground(offset) or ground(offset*.5) or center
+        state.deadline=now+6
+    end
+    say("Wild • "..opt.area)
+    go(root,h,state.aim)
+end
 local function navigate(root,h,questArea)
     updateMap()
     if not map then halt(); say("Waiting for map"); return end
@@ -1503,6 +1577,7 @@ local function navigate(root,h,questArea)
     end
     if pickupTarget then pickupTarget=nil; halt() end
     if not opt.farm and not questArea then halt(); say("Waiting for battle or items"); return end
+    if not questArea and trainers.caveSelected() then trainers.caveStep(root,h); return end
     local searchArea=questArea or opt.area
     if anchor and math.abs(anchor.Y-pos.Y)>60 then anchor,bush,avoid,lockedArea=nil,nil,nil,nil end
     anchor=anchor or pos
@@ -2370,6 +2445,7 @@ local function choice(page,title,k,vals)
         
         if k=="area" then
             trainers.weed=nil; trainers.seaFarm=nil; trainers.shoreTries=0; trainers.shoreClick=nil
+            trainers.caveState=nil
             anchor,bush,lockedArea=nil,nil,nil
             if syncZone then syncZone(opt.area) end
         end
@@ -2667,6 +2743,10 @@ toggle(chat,"Show Damage Estimates","showDamage","Includes buffs, STAB and type 
 local function areas()
     updateMap()
     local seen,options={},{"Nearest","Lock Area"}
+    for _,label in ipairs(trainers.caves) do
+        seen[label]=true
+        table.insert(options,label)
+    end
     for obj,area in pairs(bushes) do
         if obj.Parent and not seen[area] then
             seen[area]=true
@@ -2714,6 +2794,9 @@ local function species(zone)
     return list
 end
 local function zoneFor(area)
+    if table.find(trainers.caves,area) then
+        return folders["Sukuna Cave"] and "Sukuna Cave" or (folders["Cursed King's Cave"] and "Cursed King's Cave" or nil)
+    end
     local key=tostring(area):gsub("^Section%((.-)%)$","%1"):lower():gsub("%W","")
     for name,folder in pairs(folders) do
         if folder.Name:lower()==key then return name end
@@ -3097,7 +3180,23 @@ function recovery.run()
     end,45) then return end
     local back=mapPath(home.zone)
     if not back or not followMaps(back,home.zone,"Returning to farm",false) or not allowed() then return end
-    if home.sea then
+    if home.zone=="Map1(Route1Cave)" and trainers.caveSelected() then
+        local previous=trainers.caveState
+        trainers.caveState=nil
+        anchor,bush,avoid,lockedArea=nil,nil,nil,nil
+        halt()
+        if waitFor(function()
+            updateMap()
+            local r,h=rig()
+            return map and map.Name==home.zone and r and h and not r.Anchored and h.WalkSpeed>0 and not player:GetAttribute("InCutscene")
+        end,12) and allowed() and trainers.caveSelected() then
+            if previous and previous.area==opt.area and previous.confirmed then
+                player.Character:PivotTo(previous.confirmed)
+            else
+                trainers.caveStep(rig())
+            end
+        end
+    elseif home.sea then
         trainers.shoreTries=0
         trainers.shoreClick=nil
         trainers.sailing=nil
@@ -4283,7 +4382,7 @@ local function update()
                 local nurse=at(world,"SharedRooms","Room(AniCenter)","Nurse","HumanoidRootPart")
                 if not nurse or (root.Position-nurse.Position).Magnitude>150 or not recovery.home then return end
             end
-            if not recovery.home or recovery.home.zone~=m.Name then
+            if not recovery.home or (recovery.home.zone~=m.Name and recovery.home.zone~="Map1(Route1Cave)") then
                 recovery.home={cf=player.Character:GetPivot(),zone=m.Name}
             end
             if player.Character:GetAttribute("Surfing") then recovery.home.sea=true end
