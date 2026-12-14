@@ -2149,7 +2149,7 @@ local function mapPath(destination)
         ["Map1(TimberTown)"]={ ["Map2(Tunnel)"]={"Section(Route1)","TunnelEnter"}, ["Map1(Route1Cave)"]={"Triggers","CaveStart"} },
         ["Map2(Tunnel)"]={ ["Map1(TimberTown)"]={"Tunnel","ToRoute1"}, ["Map2(Shibuya)"]={"Tunnel","ToShibuya"} },
         ["Map2(Shibuya)"]={ ["Map2(ShibuyaMall)"]={"ToShibuyaMall"}, ["Map2(Tunnel)"]={"ToTunnel"}, ["Map2(ShibuyaStation)"]={"ToShibuyaStation"} },
-        ["Map2(ShibuyaStation)"]={ ["Map2(Shibuya)"]={"ToShibuya"}, ["Map2(DevilsSewer)"]={"ShibuyaStation","DevilsSewerEntrance","DevilsSewerEnter"}, ["Map3(DawnIsland)"]={"StoryHelpers","21_WaPieceTrain","WaPieceTrain","BoardingCart"} },
+        ["Map2(ShibuyaStation)"]={ ["Map2(Shibuya)"]={"ToShibuya"}, ["Map2(DevilsSewer)"]={"ShibuyaStation","DevilsSewerEntrance","DevilsSewerEnter"}, ["Map3(DawnIsland)"]={"NPCs","Misc","Conductor"} },
         ["Map2(DevilsSewer)"]={ ["Map2(ShibuyaStation)"]={"ToShibuyaStation"} },
         ["Map3(DawnIsland)"]={ ["Map2(ShibuyaStation)"]={"MapBuilds","Npcs","WaPieceGreeter"}, ["Map4(MarineOutpost)"]={"Surf","ToMarineFord"} },
         ["Map4(MarineOutpost)"]={ ["Map3(DawnIsland)"]={"ToDawnIsland"} },
@@ -2191,12 +2191,28 @@ local function healDoor(map)
 end
 if not healMaps[opt.healZone] then opt.healZone="Route 1" end
 choice(travelPage,"Healing Center","healZone",{"Route 1","Shibuya","Dawn Island","Marine Ford"})
+function trainers.travelPrompt(line,dest)
+    for _,bad in ipairs({"trade","purchase","buy ","sell ","robux","rematch","battle","quest","invite","gift","delete"}) do
+        if line:find(bad,1,true) then return false end
+    end
+    local name=dest:match("%((.-)%)") or ""
+    name=name:gsub("(%l)(%u)","%1 %2"):lower()
+    if #name>0 and line:find(name,1,true) then return true end
+    if dest=="Map3(DawnIsland)" and line:find("route 2",1,true) then return true end
+    for _,word in ipairs({"travel","teleport","board","train","ride","surf","enter","leave","depart","return to","go to","proceed","continue"}) do
+        if line:find("%f[%a]"..word.."%f[%A]") then return true end
+    end
+    return false
+end
 local function followMaps(path,dest,zone,heal,keepGoing)
+    local lastGate
     for i=1,#path+1 do
         local leg=path[i]
         local expected=leg and leg.from or dest
         local gate=leg and leg.path[#leg.path]
-        local train=gate=="WaPieceGreeter"
+        local outbound=gate=="Conductor"
+        local train=outbound or gate=="WaPieceGreeter"
+        local ticket=outbound and "Wa Piece Train -> Route 2" or "Wa Piece Train -> Shibuya Station"
         local confirmTransition=train or gate=="TunnelEnter" or (gate=="ToShibuya" and expected=="Map2(Tunnel)")
         local attempts,retryAt=0,0
         local untilTime=os.clock()+120
@@ -2211,16 +2227,17 @@ local function followMaps(path,dest,zone,heal,keepGoing)
             local fade=at(pg,"ChunkFadeGui")
             local cover=fade and fade:FindFirstChildWhichIsA("Frame")
             local loading=cover and visible(cover) and cover.BackgroundTransparency<.98
-            if train and attempts>0 and map and map.Name==expected then
+            if lastGate and map and map.Name==lastGate.from and not loading then
                 local box=at(mainUI("ConfirmBox_Ui"),"Box")
-                local question=at(box,"QuestionPanel","Question")
+                local question=box and box:FindFirstChild("Question",true)
                 local yes=at(box,"YesButton")
-                if visible(question) and usable(yes) then
+                if visible(question) and question:IsA("TextLabel") and usable(yes) then
                     local line=question.Text:lower()
-                    if line:find("shibuya",1,true) and not line:find("%d") then
-                        click(yes,function() return currentMap()==map and visible(question) and question.Text:lower()==line end)
-                    else
-                        say("Check train confirmation")
+                    if trainers.travelPrompt(line,lastGate.to) then
+                        click(yes,function()
+                            return travelling and active and not paused and not inBattle() and currentMap()==map
+                                and visible(question) and question.Text:lower()==line and usable(yes)
+                        end)
                     end
                     retryAt=os.clock()+5
                 end
@@ -2248,12 +2265,13 @@ local function followMaps(path,dest,zone,heal,keepGoing)
                 previous,previousRoot,previousMap=point,root,map
                 if os.clock()-stable>=1.2 and os.clock()>=retryAt and attempts<5 then
                     if leg or heal then
+                        lastGate=leg
                         local cf=point:GetPivot()
                         local offset=leg and 2 or 1
                         if train then
-                            local detector=at(point,"ClickDetector")
-                            if not detector or point:GetAttribute("TravelNPC")~="Wa Piece Train -> Shibuya Station" then
-                                notify("Shibuya train greeter unavailable"); return
+                            local detector=point:FindFirstChildWhichIsA("ClickDetector",true)
+                            if not detector or point:GetAttribute("TravelNPC")~=ticket then
+                                notify("Train NPC unavailable • "..gate); return
                             end
                             local pos=cf:PointToWorldSpace(Vector3.new(0,1,-5))
                             player.Character:PivotTo(CFrame.lookAt(pos,Vector3.new(cf.Position.X,pos.Y,cf.Position.Z)))
