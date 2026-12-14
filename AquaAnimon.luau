@@ -2291,6 +2291,40 @@ local function travelHeal()
     pcall(saveConfig)
     followMaps(path,dest,zone,true)
 end
+button(travelPage,"Teleport to Pawn Shop","Shibuya only. Waits up to 15 seconds for the shopkeeper.",function()
+    if player:GetAttribute("CurrentMap")~="Map2(Shibuya)" then notify("Go to Shibuya first."); return end
+    if player:GetAttribute("InIndoorArea") then notify("Exit the building first."); return end
+    travelTask(function()
+        local deadline=os.clock()+15
+        repeat
+            if not active or paused or player:GetAttribute("CurrentMap")~="Map2(Shibuya)" then return end
+            if inBattle() or player:GetAttribute("InRaid") or player:GetAttribute("InIndoorArea") then notify("Travel unavailable here."); return end
+            local map=currentMap()
+            local root,h=rig()
+            if map and root and h and h.Health>0 and not root.Anchored and not player:GetAttribute("InCutscene") then
+                for _,obj in ipairs(map:GetDescendants()) do
+                    if obj:GetAttribute("PawnShopNPC") and not obj:FindFirstAncestor("Rooms") and not obj:FindFirstAncestor("BattleScenes") then
+                        local npc=obj:IsA("Model") and obj or obj:FindFirstAncestorOfClass("Model")
+                        local part=at(npc,"HumanoidRootPart") or (obj:IsA("BasePart") and obj)
+                        if part and part:IsA("BasePart") then
+                            local target=part.Position
+                            local pos=part.CFrame:PointToWorldSpace(Vector3.new(0,1,-4))
+                            halt()
+                            trainers.stop()
+                            opt.farm,opt.sideQuest,opt.fly,opt.collect=false,false,false,false
+                            restoreMove()
+                            player.Character:PivotTo(CFrame.lookAt(pos,Vector3.new(target.X,pos.Y,target.Z)))
+                            root.AssemblyLinearVelocity=Vector3.zero
+                            return
+                        end
+                    end
+                end
+            end
+            task.wait(.75)
+        until os.clock()>=deadline
+        notify("Pawn Shop NPC not found in loaded Shibuya.")
+    end)
+end)
 button(travelPage,"Teleport to AniCenter","Route 1 leads to Timber Town. Stops farming, quests, flight and collection.",function()
     travelTask(travelHeal)
 end)
