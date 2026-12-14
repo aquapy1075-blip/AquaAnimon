@@ -2105,7 +2105,7 @@ local function toggle(page,title,k,desc)
     switches[k].ui=page:Toggle({Title=title,Desc=desc,Value=opt[k],Callback=function(v)
         switches[k].value=v
         opt[k]=v
-        if k=="autoHeal" and not v then recovery.pending,recovery.locked,recovery.swap=false,false,false end
+        if k=="autoHeal" and not v then recovery.failed=nil; recovery.pending,recovery.locked,recovery.swap=false,false,false end
         if k=="farm" then anchor,bush,avoid,lockedArea=nil,nil,nil,nil end
     end})
 end
@@ -2658,7 +2658,7 @@ function recovery.run()
     if origin.Name=="Map2(DevilsSewer)" or origin.Name=="Map2(ShibuyaStation)" then dest=healMaps.Shibuya end
     if origin.Name=="Map1(Route1Cave)" then dest=healMaps["Route 1"] end
     local path=mapPath(dest)
-    if not path or not followMaps(path,dest,"Auto Heal",true) then return end
+    if not player:GetAttribute("InIndoorArea") and (not path or not followMaps(path,dest,"Auto Heal",true,allowed)) then return end
     local room=at(world,"SharedRooms","Room(AniCenter)")
     local nurse=at(room,"Nurse","HumanoidRootPart")
     local detector=at(room,"Nurse","ClickDetector")
@@ -2668,27 +2668,50 @@ function recovery.run()
         local r,h=rig()
         return r and h and h.WalkSpeed>0 and not r.Anchored and (r.Position-nurse.Position).Magnitude<150
     end,45) then return end
-    task.wait(1)
-    if not allowed() then return end
-    player.Character:PivotTo(CFrame.lookAt(nurse.Position+nurse.CFrame.LookVector*5,nurse.Position))
-    task.wait(.8)
-    if not allowed() then return end
-    say("Auto Heal • talking to nurse")
-    fireclickdetector(detector,5,"mouseclick")
-    local started=false
-    local quiet=os.clock()
-    if not waitFor(function()
+    local healed=false
+    for attempt=1,3 do
+        if not allowed() then return end
+        local pos=nurse.Position+nurse.CFrame.LookVector*(attempt==1 and 4 or 7)
         local r,h=rig()
-        local bubble=at(pg,"World","DialogueBubble","Bubble")
-        if visible(bubble) then
-            started=true
-            trainers.continueText(bubble)
-            quiet=os.clock()
-        elseif not r or not h or h.WalkSpeed<=0 or r.Anchored or player:GetAttribute("InCutscene") then
-            quiet=os.clock()
-        elseif started and os.clock()-quiet>3 then return true end
-        return false
-    end,45) then return end
+        if not r or not h then return end
+        h:MoveTo(pos)
+        if not waitFor(function() return (r.Position-pos).Magnitude<2 end,4) then
+            if not allowed() then return end
+            player.Character:PivotTo(CFrame.lookAt(pos,nurse.Position))
+        end
+        task.wait(2)
+        if not allowed() then return end
+        say("Auto Heal • nurse "..attempt.."/3")
+        fireclickdetector(detector,(r.Position-nurse.Position).Magnitude,"mouseclick")
+        local started=false
+        local quiet=os.clock()
+        local nextClick=quiet+1
+        waitFor(function()
+            local bubble=at(pg,"World","DialogueBubble","Bubble")
+            local now=os.clock()
+            if visible(bubble) then
+                started=true
+                if now>=nextClick then
+                    trainers.continueText(bubble)
+                    nextClick=now+1.25
+                end
+                quiet=now
+            elseif h.WalkSpeed<=0 or r.Anchored or player:GetAttribute("InCutscene") then
+                quiet=now
+            elseif now-quiet>(started and 4 or 8) then return true end
+            return false
+        end,35)
+        if not allowed() then return end
+        if recovery.checkParty()==false then healed=true; break end
+        task.wait(3)
+    end
+    if not healed then
+        recovery.failed=true
+        say("Auto Heal • nurse failed, farming paused")
+        notify("Healing not confirmed. Check the nurse and toggle Auto Heal to retry.")
+        return
+    end
+    if not allowed() then return end
     player.Character:PivotTo(door.CFrame+Vector3.new(0,3,0))
     if not waitFor(function()
         local r,h=rig()
@@ -3756,11 +3779,16 @@ local function update()
     if opt.autoHeal and (opt.farm or trainers.on) then
         if recovery.pending then
             halt()
+            if recovery.failed then say("Auto Heal • nurse failed, farming paused"); return end
             if recovery.locked then say("Auto Heal stopped • check nurse, PP and return route"); return end
             if os.clock()<recovery.waitUntil or root.Anchored or h.WalkSpeed<=0 or player:GetAttribute("InCutscene") then return end
             if recovery.last and os.clock()-recovery.last<30 then say("Auto Heal • cooldown"); return end
             local m=currentMap()
-            if not m or player:GetAttribute("InIndoorArea") then return end
+            if not m then return end
+            if player:GetAttribute("InIndoorArea") then
+                local nurse=at(world,"SharedRooms","Room(AniCenter)","Nurse","HumanoidRootPart")
+                if not nurse or (root.Position-nurse.Position).Magnitude>150 or not recovery.home then return end
+            end
             if not recovery.home or recovery.home.zone~=m.Name then
                 recovery.home={cf=player.Character:GetPivot(),zone=m.Name}
             end
@@ -3770,7 +3798,7 @@ local function update()
             travelTask(function()
                 local ok,err=pcall(recovery.run)
                 recovery.locked=false
-                if recovery.pending then recovery.waitUntil=os.clock()+12; say("Auto Heal • retry in 12s") end
+                if recovery.pending and not recovery.failed then recovery.waitUntil=os.clock()+12; say("Auto Heal • retry in 12s") end
                 if not ok then warn(tostring(err)) end
             end)
             return
