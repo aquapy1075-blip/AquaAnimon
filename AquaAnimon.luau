@@ -467,6 +467,23 @@ local function dialogue()
 end
 local moveScorer
 local chooseSoftMove
+function trainers.doubleUI(b)
+    local screen=at(pg,"DoublesBattleScreen")
+    local moves,slot,targets,fight
+    for _,root in ipairs({b,screen}) do
+        if root and visible(root) then
+            for i=1,2 do
+                local m=root:FindFirstChild("DoublesMovePanel_slot"..i,true)
+                if visible(m) and not moves then moves,slot=m,i end
+            end
+            for _,v in ipairs(root:GetDescendants()) do
+                if v.Name=="TargetButtons" and visible(v) then targets=v end
+                if v.Name=="Fight" and usable(v) then fight=v end
+            end
+        end
+    end
+    return moves,slot,targets,fight
+end
 local function battleStep()
     local b=battleUI()
     local function readKind()
@@ -520,6 +537,12 @@ local function battleStep()
             and lastBattle==player:GetAttribute("BattleActivityAt") and readKind()==kind
     end
     local moves=at(b,"MovePanel")
+    local slot,dualTargets,dualFight
+    if dual then
+        local live
+        live,slot,dualTargets,dualFight=trainers.doubleUI(b)
+        moves=live or moves
+    end
     if action=="protect" then say("Shiny • attacks paused"); return end
     if action=="catch" then
         say(wanted and "Catching "..enemy.Name or "Shiny • one catch attempt only")
@@ -609,7 +632,7 @@ local function battleStep()
         say("Out of PP • switching teammates")
         return
     end
-    local targets=at(b,"TargetButtons")
+    local targets=dualTargets or at(b,"TargetButtons")
     if visible(targets) then
         for i=1,6 do
             local btn=at(targets,"Target"..i)
@@ -623,7 +646,7 @@ local function battleStep()
         return
     end
     local list={}
-    local scoreMove=moveScorer(b)
+    local scoreMove=moveScorer(b,slot)
     for i=1,4 do
         local v=at(moves,"Move"..i)
         if usable(v) then
@@ -643,7 +666,7 @@ local function battleStep()
         click(move,safe)
     else
         say("Waiting for Fight")
-        click(at(b,"Buttons","Fight"),safe)
+        click(dualFight or at(b,"Buttons","Fight"),safe)
     end
 end
 
@@ -1311,10 +1334,11 @@ function trainers.panelEffect(panel,kind)
     end
     if next(seen) then return effect end
 end
-moveScorer=function(b)
-    local levelLabel=at(b,"PlayerPanel","LevelLabel")
+moveScorer=function(b,slot)
+    local own=slot==2 and "PlayerPanel2" or "PlayerPanel"
+    local levelLabel=at(b,own,"LevelLabel")
     local level=levelLabel and tonumber(levelLabel.Text:match("%d+"))
-    local playerPanel=at(b,"PlayerPanel")
+    local playerPanel=at(b,own)
     local enemyPanel=at(b,"EnemyPanel")
     local enemyLevel=at(enemyPanel,"LevelLabel")
     local enemyLv=enemyLevel and tonumber(enemyLevel.Text:match("%d+"))
@@ -1343,7 +1367,7 @@ moveScorer=function(b)
         local defense=drawerStat(targetPanel or enemyPanel,special and 4 or 2) or nil
 
         local estimated=not attack or not defense
-        attack=attack or estimatedStat(actor,level,special and 3 or 1)
+        if not slot then attack=attack or estimatedStat(actor,level,special and 3 or 1) end
         if not targetPanel then defense=defense or estimatedStat(foe,enemyLv,special and 4 or 2) end
         local stab=matchesType(playerPanel,move:GetAttribute("MoveType")) and 1.5 or 1
         local fallback=power*effect*stab
@@ -1472,9 +1496,15 @@ local function updateDamageLabels()
     if not opt.showDamage or not inBattle() then return end
     local b=battleUI()
     local panel=at(b,"MovePanel")
+    local slot
+    if player:GetAttribute("BattleKind")=="double" then
+        local live
+        live,slot=trainers.doubleUI(b)
+        panel=live or panel
+    end
     if not panel then return end
     if not visible(panel) then return end
-    local scoreMove=moveScorer(b)
+    local scoreMove=moveScorer(b,slot)
     for i=1,4 do
         local move=at(panel,"Move"..i)
         if move and move:IsA("GuiButton") then
@@ -2729,7 +2759,7 @@ local function openStats()
     if not (opt.showDamage or (opt.weaken and selected(opponent()))) or not ready() or not supported or not virtual then return false end
     local b=battleUI()
     if not visible(b) or visible(at(pg,"Battle","SwapBattle","Main","Overview")) or visible(mainUI("AniCellSelect_Ui")) then return false end
-    for _,side in ipairs({"EnemyPanel","EnemyPanel2","PlayerPanel"}) do
+    for _,side in ipairs({"EnemyPanel","EnemyPanel2","PlayerPanel","PlayerPanel2"}) do
         local panel=at(b,side)
         local hit=at(panel,"DrawerHit")
         if usable(hit) then
