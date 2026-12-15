@@ -147,13 +147,6 @@ function trainers.press(pos,hold,label,defer)
         end
         return ok
     end
-    -- Reset a stale VirtualInput mouse state before starting a fresh click.
-    local released=send(false)
-    if not released then
-        trainers.pressing=false
-        trainers.releaseUntil=os.clock()+.25
-        return false
-    end
     if not send(true) then
         trainers.releaseUntil=os.clock()+.3
         trainers.pressing=false
@@ -162,6 +155,10 @@ function trainers.press(pos,hold,label,defer)
     local released=false
     local function release()
         released=send(false)
+        if not released and UIS:IsMouseButtonPressed(button) then
+            task.wait(.08)
+            if UIS:IsMouseButtonPressed(button) then released=send(false) end
+        end
         trainers.releaseUntil=os.clock()+(defer and 0 or .09)
         trainers.pressing=false
     end
@@ -193,7 +190,7 @@ local function clickable(btn,x,y)
     return center
 end
 local function click(btn,guard)
-    if not ready() or os.clock()<busyUntil then return false end
+    if not btn or not ready() or os.clock()<busyUntil then return false end
     local pos=clickable(btn,.5,.5)
     if not pos and (btn.Name:match("^Move%d$") or btn.Name=="Fight" or btn.Name=="Hit" or btn.Name=="Swap" or btn.Name=="YesButton" or btn.Name=="NoButton" or btn.Name:lower():find("continue") or btn.Name=="MenuClickCatcher") then
         for _,x in ipairs({.12,.88}) do
@@ -469,7 +466,13 @@ function recovery.preflight()
         if not active or inBattle() or not recovery.enabled() or recovery.checkedSlot~=opt.healSlot then return end
         recovery.checkFailed=need==nil
         recovery.checkAt=os.clock()+(need==nil and 4 or 30)
-        if need then recovery.pending=true; recovery.waitUntil=os.clock()+.5 end
+        if need then
+            recovery.pending=true
+            recovery.waitUntil=os.clock()+.5
+            trainers.debug("Heal","pending","Slot "..opt.healSlot.." needs HP or attack PP")
+        elseif need==nil then
+            trainers.debug("Heal","unknown","Cannot read slot "..opt.healSlot.." • retrying",true)
+        end
     end)
     return true
 end
@@ -1067,11 +1070,25 @@ function trainers.valid(v)
 end
 function trainers.rematch(box)
     local npc=trainers.target
+    if not npc and trainers.on and not inBattle() then
+        local m=currentMap()
+        local r=rig()
+        if m and r and m.Name==trainers.zone then
+            for _,candidate in ipairs(trainers.list(m)) do
+                if (candidate.HumanoidRootPart.Position-r.Position).Magnitude<10 and table.find(opt.npcChoices[m.Name] or {},trainers.label(candidate)) then
+                    if npc then say("Multiple trainers nearby"); return end
+                    npc=candidate
+                end
+            end
+            trainers.target=npc
+        end
+    end
+    if os.clock()<(trainers.yesUntil or 0) then return end
     local yes=at(box,"YesButton")
     local function allowed()
         local q=at(box,"QuestionPanel","Question")
         local m=currentMap()
-        return trainers.on and npc and trainers.target==npc and not inBattle()
+        return trainers.on and npc and trainers.target==npc and not recovery.pending and not inBattle()
             and m and m.Name==trainers.zone and trainers.belongs(m,npc)
             and table.find(opt.npcChoices[m.Name] or {},trainers.label(npc))~=nil
             and visible(q) and q:IsA("TextLabel")
@@ -1084,7 +1101,7 @@ function trainers.rematch(box)
     say("Confirming rematch • "..npc.Name)
     if click(yes,allowed) then
         trainers.debug("NPC","yes","Rematch Yes sent • "..npc.Name)
-        trainers.target=nil
+        trainers.yesUntil=os.clock()+1.6
         trainers.nextAt=os.clock()+10
     end
 end
@@ -1746,6 +1763,11 @@ end
 
 local env=getgenv()
 local old=env.AquaAnimonClose
+local resumeTrainer=false
+if old and type(env.AquaAnimonStatus)=="function" then
+    local ok,last=pcall(env.AquaAnimonStatus)
+    resumeTrainer=ok and last and last.npc and not last.paused
+end
 if type(old)=="function" then pcall(old) end
 local damageLabels=setmetatable({}, {__mode="k"})
 local specialMoves={}
@@ -2416,7 +2438,7 @@ local function unload()
 end
 env.AquaAnimonClose=unload
 env.AquaAnimonStatus=function()
-    return {npc=trainers.on,healPending=recovery.pending,healing=recovery.locked,status=status,focus=trustedFocus(),inputReady=ready(),paused=paused,chosen=tostring(chosenCell),pending=pendingThrow~=nil,picker=visible(mainUI("AniCellSelect_Ui"))}
+    return {build="Heal4",battleEnabled=opt.battle,autoHeal=opt.autoHeal,slot=opt.healSlot,npc=trainers.on,healPending=recovery.pending,healing=recovery.locked,status=status,focus=trustedFocus(),inputReady=ready(),paused=paused,chosen=tostring(chosenCell),pending=pendingThrow~=nil,picker=visible(mainUI("AniCellSelect_Ui"))}
 end
 win:OnDestroy(stop)
 menuFrame=win.UIElements.Main
@@ -2736,6 +2758,12 @@ switches.npc.ui=npcPage:Toggle({Title="Auto NPC",Desc="Visit selected trainers a
     trainers.on,trainers.zone,trainers.seen,trainers.nextAt=true,m.Name,{},os.clock()+1
     notify("Auto NPC on • "..m.Name)
 end})
+if resumeTrainer then
+    local m=currentMap()
+    if m and not opt.fly and #(opt.npcChoices[m.Name] or {})>0 then
+        trainers.on,trainers.zone,trainers.nextAt=true,m.Name,os.clock()+2
+    end
+end
 toggle(npcPage,"Repeat NPC","repeatNPC","Repeat the route when rematches are available.")
 slider(npcPage,"Round Delay (seconds)","npcDelay",1,600)
 toggle(chat,"Auto Battle","battle","Prefer the highest estimated damage. Skip immune targets and empty moves.")
@@ -2772,6 +2800,10 @@ button(farm,"Set Farm Center","Lock Area uses the nearest encounter patch.",func
     if r and not inBattle() then anchor,bush,lockedArea,avoid=r.Position,nil,nil,nil; notify("Farm center saved") end
 end)
 slider(farm,"Search Radius (studs)","range",10,450)
+if env.AquaResumeHealOnce then
+    env.AquaResumeHealOnce=nil
+    opt.autoHeal=true
+end
 toggle(farm,"Auto Heal","autoHeal","Return after battle if this slot faints or runs out of attack PP. Works with Auto Battle, Auto Farm and Auto NPC.")
 slider(farm,"Party Slot","healSlot",1,5)
 local zones,folders={},{}
@@ -3120,8 +3152,8 @@ function recovery.run()
     local nurse=at(room,"Nurse","HumanoidRootPart")
     local detector=at(room,"Nurse","ClickDetector")
     local door=at(room,"AniDoor")
-    if not nurse or not detector or not door then
-        trainers.debug("Heal","missing","AniCenter nurse, detector or exit door is not loaded",true)
+    if not nurse or not detector then
+        trainers.debug("Heal","missing","AniCenter nurse or detector is not loaded",true)
         return
     end
     local r,h=rig()
@@ -3192,13 +3224,15 @@ function recovery.run()
         recovery.last=os.clock()
         return
     end
-    player.Character:PivotTo(door.CFrame+Vector3.new(0,3,0))
-    if not waitFor(function()
-        local r,h=rig()
-        return r and h and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InIndoorArea") and (r.Position-door.Position).Magnitude>150
-    end,45) then return end
-    local back=mapPath(home.zone)
-    if not back or not followMaps(back,home.zone,"Returning to farm",false) or not allowed() then return end
+    if player:GetAttribute("CurrentMap")~=home.zone then
+        if door and player:GetAttribute("InIndoorArea") then
+            player.Character:PivotTo(door.CFrame+Vector3.new(0,3,0))
+            if not waitFor(function() return not player:GetAttribute("InIndoorArea") end,30) then return end
+        end
+        local back=mapPath(home.zone)
+        if not back or not followMaps(back,home.zone,"Returning to farm",false,allowed) or not allowed() then return end
+    end
+    trainers.debug("Heal","back","Returning to "..home.zone)
     if home.zone=="Map1(Route1Cave)" and trainers.caveSelected() then
         local previous=trainers.caveState
         trainers.caveState=nil
@@ -3220,7 +3254,19 @@ function recovery.run()
         trainers.shoreClick=nil
         trainers.sailing=nil
     else
-        player.Character:PivotTo(home.cf)
+        local arrived=false
+        for attempt=1,3 do
+            if not allowed() then return end
+            player.Character:PivotTo(home.cf)
+            task.wait(.8)
+            local r=rig()
+            if r and (r.Position-home.cf.Position).Magnitude<15 then arrived=true; break end
+        end
+        if not arrived then
+            trainers.debug("Heal","returnFail","Farm position not confirmed",true)
+            recovery.failed=true
+            return
+        end
     end
     recovery.checkAt=nil
     recovery.home=nil
@@ -4379,7 +4425,7 @@ local function update()
         if recovery.pending then
             trainers.debug("Heal","pending","Target slot exhausted attack PP • returning to heal")
         else
-            say("Auto Heal • checking party")
+            say(recovery.checking and "Auto Heal • checking party" or "Auto Heal • party unavailable, retrying")
             return
         end
     end
@@ -4413,10 +4459,11 @@ local function update()
                     return
                 end
             end
-            if not recovery.home or recovery.home.zone~=m.Name then
+            if not recovery.home or (not recovery.home.inTransit and recovery.home.zone~=m.Name) then
                 recovery.home={cf=player.Character:GetPivot(),zone=m.Name}
             end
             if player.Character:GetAttribute("Surfing") then recovery.home.sea=true end
+            recovery.home.inTransit=true
             recovery.locked=true
             trainers.target=nil
             travelTask(function()
