@@ -132,6 +132,14 @@ function trainers.debug(group,key,msg,failed)
     local line="[Aqua]["..group.."] "..msg
     if failed then warn(line) else print(line) end
 end
+trainers.blockedPoints={}
+function trainers.pointBlocked(pos)
+    local now=os.clock()
+    for key,untilTime in pairs(trainers.blockedPoints) do
+        if untilTime<=now then trainers.blockedPoints[key]=nil end
+    end
+    return trainers.blockedPoints[math.floor(pos.X/8)..","..math.floor(pos.Y/8)]~=nil
+end
 function trainers.press(pos,hold,label,defer)
     if trainers.pressing or os.clock()<(trainers.releaseUntil or 0) or not ready() or not supported or not virtual then return false end
     local button=Enum.UserInputType.MouseButton1
@@ -145,9 +153,16 @@ function trainers.press(pos,hold,label,defer)
         if not ok then
             trainers.debug("Input",label..tostring(down),label.." • "..(down and "press" or "release").." • "..tostring(err),true)
         end
-        return ok
+        return ok,tostring(err)
     end
-    if not send(true) then
+    local pressed,err=send(true)
+    if not pressed then
+        if err:find("CoreGUI",1,true) then
+            trainers.blockedPoints[math.floor(pos.X/8)..","..math.floor(pos.Y/8)]=os.clock()+8
+        elseif err:find("duplicate button state",1,true) and not UIS:IsMouseButtonPressed(button) then
+            -- Only reconcile the virtual device after it reports a duplicate down.
+            send(false)
+        end
         trainers.releaseUntil=os.clock()+.3
         trainers.pressing=false
         return false
@@ -187,13 +202,14 @@ local function clickable(btn,x,y)
     center=center+Gui:GetGuiInset()
     local size=world.CurrentCamera.ViewportSize
     if center.X<0 or center.Y<0 or center.X>=size.X or center.Y>=size.Y then return nil end
+    if trainers.pointBlocked(center) then return nil end
     return center
 end
 local function click(btn,guard)
     if not btn or not ready() or os.clock()<busyUntil then return false end
     local pos=clickable(btn,.5,.5)
     if not pos and (btn.Name:match("^Move%d$") or btn.Name=="Fight" or btn.Name=="Hit" or btn.Name=="Swap" or btn.Name=="YesButton" or btn.Name=="NoButton" or btn.Name:lower():find("continue") or btn.Name=="MenuClickCatcher") then
-        for _,x in ipairs({.12,.88}) do
+        for _,x in ipairs({.25,.75,.12,.88,.5}) do
             pos=clickable(btn,x,.5) or clickable(btn,x,.15) or clickable(btn,x,.85)
             if pos then break end
         end
@@ -202,7 +218,9 @@ local function click(btn,guard)
     busyUntil=os.clock()+0.9
     if not supported or not virtual then say("Virtual input unavailable"); return false end
     if guard and not guard() then return false end
-    return trainers.press(pos,.06,btn.Name)
+    local sent=trainers.press(pos,.06,btn.Name)
+    if not sent then busyUntil=os.clock()+.32 end
+    return sent
 end
 local templates=at(game:GetService("ReplicatedStorage"),"Assets","Animons","AnimonBattleModels")
 local function signature(model)
@@ -662,10 +680,11 @@ function trainers.continueText(bubble)
     for _,x in ipairs({.12,.88,.22,.78,.5}) do
         for _,y in ipairs({.32,.48,.64}) do
             local pos=Vector2.new(math.floor(size.X*x),math.floor(size.Y*y))
-            if clear(pos) and visible(bubble) then
+            if not trainers.pointBlocked(pos) and clear(pos) and visible(bubble) and not visible(at(mainUI("ConfirmBox_Ui"),"Box")) then
                 busyUntil=os.clock()+.65
                 local ok=trainers.press(pos,.05,"Dialogue")
                 if ok then return true end
+                return false
             end
         end
     end
@@ -1103,6 +1122,8 @@ function trainers.rematch(box)
         trainers.debug("NPC","yes","Rematch Yes sent • "..npc.Name)
         trainers.yesUntil=os.clock()+1.6
         trainers.nextAt=os.clock()+10
+    elseif not trainers.pressing and os.clock()>=busyUntil then
+        trainers.debug("NPC","blockedYes","Rematch button blocked • waiting for a clear spot",true)
     end
 end
 function trainers.prompt(box)
@@ -3045,14 +3066,18 @@ local function followMaps(path,dest,zone,heal,keepGoing)
                 local box=at(mainUI("ConfirmBox_Ui"),"Box")
                 local question=box and box:FindFirstChild("Question",true)
                 local yes=at(box,"YesButton")
-                if visible(question) and question:IsA("TextLabel") and usable(yes) then
+                local bubble=at(pg,"World","DialogueBubble","Bubble")
+                if not visible(box) and visible(bubble) and (lastGate.path[#lastGate.path]=="Conductor" or lastGate.path[#lastGate.path]=="WaPieceGreeter") then
+                    trainers.continueText(bubble)
+                    retryAt=os.clock()+3
+                elseif visible(question) and question:IsA("TextLabel") and usable(yes) then
                     local line=question.Text:lower()
                     if trainers.travelPrompt(line,lastGate.to) then
                         local sent=click(yes,function()
                             return travelling and active and not paused and not inBattle() and currentMap()==map
                                 and visible(question) and question.Text:lower()==line and usable(yes)
                         end)
-                        if sent then say("Travel • Yes sent")
+                        if sent then say("Travel • waiting for map change"); trainers.debug("Travel","yes","Yes sent • "..lastGate.to)
                         elseif os.clock()>=busyUntil then say("Travel • waiting for Yes button to be clear") end
                     end
                     retryAt=os.clock()+5
