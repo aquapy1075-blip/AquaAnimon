@@ -791,9 +791,13 @@ local function battleStep()
         if kind=="horde" then return groupRarity(panel) end
         return identify(enemy,panel)
     end
+    local function confirmedForBattle(value)
+        return enemy~=nil and (verified==enemy or
+            (kind=="wild" and enemy.Name=="Pirate Hunter" and value=="unknown"))
+    end
     local rarity=readRarity()
     if kind=="horde" and rarity=="unknown" then say("Checking horde"); return end
-    local action=decision(kind,rarity,enemy~=nil and verified==enemy,opt)
+    local action=decision(kind,rarity,confirmedForBattle(rarity),opt)
     if enemy and enemy:GetAttribute("BattleCaught") then pendingThrow=nil; throwHistory[enemy]=nil; return end
     local wanted=kind=="wild" and selected(enemy)
     if wanted then action="catch" end
@@ -876,7 +880,8 @@ local function battleStep()
     local function safe()
         if (kind=="wild" and selected(enemy)) or (kind=="horde" and selectedInGroup()) then return false end
         if not stillHere() or not opt.battle or (kind~="raid" and kind~="horde" and not visible(panel)) then return false end
-        return decision(kind,readRarity(),enemy~=nil and verified==enemy,opt)=="fight"
+        local latest=readRarity()
+        return decision(kind,latest,confirmedForBattle(latest),opt)=="fight"
     end
     if visible(moves) and recovery.empty(moves) then recovery.requestSwap() end
     if recovery.pp or recovery.swap then
@@ -2959,7 +2964,7 @@ syncZone=function(area)
     if name and name~=opt.zone then zonePicker:Select(name) end
 end
 toggle(shiny,"Auto Catch Shinies","catch","Throw the selected Catch Ball once per shiny without attacking.")
-shiny:Paragraph({Title="Shiny Protection",Desc="Always on. If rarity is unclear, attacks pause. Press F7 only if the target is normal."})
+shiny:Paragraph({Title="Shiny Protection",Desc="Unverified wild Pirate Hunter can be attacked. Other unverified wild targets pause for F7."})
 side.densToggle=story:Toggle({Title="Auto Den Rewards",Desc="Visit Route 1, Shibuya and Route 2 once. Skip claimed rewards. Start outdoors.",Value=false,Callback=function(v)
     if side.setDens then return side.setDens(v) end
     if v then
