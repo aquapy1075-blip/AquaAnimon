@@ -76,7 +76,8 @@ local function trustedFocus()
 end
 local travelling=false
 local trainers={webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
-local opt={rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
+trainers.hunt={}
+local opt={huntGiant=false,huntDabura=false,huntHop=false,GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
@@ -619,7 +620,7 @@ local function autoSwap()
     say("Choosing a teammate")
     local hp=at(battleUI(),"PlayerPanel","HPNumbers")
     local fainted=hp and hp.Text:match("^%s*0%s*/")~=nil
-    if not (opt.swap or opt.battle or (not trainers.on and (recovery.swap or (opt.farm and fainted)))) then return true end
+    if not (opt.swap or trainers.hunt.session or opt.battle or (not trainers.on and (recovery.swap or (opt.farm and fainted)))) then return true end
     if chosenSwap and chosenSwap.Parent==view and chosenSwap:GetAttribute("Fainted")==false and os.clock()-swapAt<5 then
         if os.clock()-swapAt>1 and os.clock()-swapAt<5 and chosenSwap:GetAttribute("Fainted")==false then
             if click(at(view,"Swap")) then swapAt=os.clock()+1; if recovery.pp then recovery.pp.submitted=true end end
@@ -691,7 +692,7 @@ function trainers.continueText(bubble)
     say("Dialogue • no clear input area")
 end
 function trainers.advanceBattle()
-    if not (opt.ending or opt.sideQuest or trainers.on) or not ready() or os.clock()<busyUntil then return false end
+    if not (trainers.hunt.session or opt.ending or opt.sideQuest or trainers.on) or not ready() or os.clock()<busyUntil then return false end
     if visible(at(mainUI("ConfirmBox_Ui"),"Box")) or visible(mainUI("AniCellSelect_Ui"))
         or visible(at(pg,"Battle","SwapBattle","Main","Overview")) then return false end
     local level=at(pg,"Battle","LevelUp_Ui")
@@ -756,6 +757,8 @@ local function battleStep()
         return string.lower(tostring(player:GetAttribute("BattleKind")))
     end
     local kind=readKind()
+    local macro=kind=="raid" and trainers.hunt.session
+    local automatic=opt.battle or macro
     if kind~="double" and kind~="raid" and kind~="wild" and kind~="horde" and kind~="trainer" and kind~="story" and kind~="npc" then say("Manual battle"); return end
     local enemy=currentTarget()
     local dual=kind=="double"
@@ -767,7 +770,7 @@ local function battleStep()
         end
         return
     end
-    if not (opt.battle or opt.catch or #picks()>0) then say("Manual battle"); return end
+    if not (automatic or opt.catch or #picks()>0) then say("Manual battle"); return end
     local panel=at(b,"EnemyPanel")
     if dual and not visible(panel) then panel=at(b,"EnemyPanel2") end
     if (kind~="raid" and kind~="horde" and not visible(panel)) or os.clock()-seenAt<1.4 then say("Waiting for opponent"); return end
@@ -815,7 +818,7 @@ local function battleStep()
     if action=="protect" then say("Shiny • attacks paused"); return end
     if action=="catch" then
         say(wanted and "Catching "..enemy.Name or "Shiny • one catch attempt only")
-        local ball=opt.catchCell
+        local ball=rarity=="shiny" and opt.shinyCell or opt.catchCell
         local ballName=trainers.cellLabels and trainers.cellLabels[ball]
         if not ballName then say("Select a valid Catch Ball"); return end
         local previous=throwHistory[enemy]
@@ -874,12 +877,12 @@ local function battleStep()
         say(ballName.." thrown • awaiting confirmation")
         return
     end
-    if not opt.battle then say("Manual battle • watching for shinies"); return end
+    if not automatic then say("Manual battle • watching for shinies"); return end
     if action=="verify" then say("Unverified shiny • F7 confirms normal"); return end
     if action~="fight" or visible(mainUI("AniCellSelect_Ui")) then say("Waiting for your choice"); return end
     local function safe()
         if (kind=="wild" and selected(enemy)) or (kind=="horde" and selectedInGroup()) then return false end
-        if not stillHere() or not opt.battle or (kind~="raid" and kind~="horde" and not visible(panel)) then return false end
+        if not stillHere() or not automatic or (kind~="raid" and kind~="horde" and not visible(panel)) then return false end
         local latest=readRarity()
         return decision(kind,latest,confirmedForBattle(latest),opt)=="fight"
     end
@@ -918,10 +921,11 @@ local function battleStep()
         end
     end
     if #list>0 then
-        local move=bestMove(list)
+        local move,sent
+        if macro then move,sent=trainers.hunt.pick(moves,list) else move=bestMove(list) end
         if not move then say("No usable attack • check PP or immunity"); return end
         say("Using "..tostring(move:GetAttribute("MoveId")))
-        click(move,function() return safe() and (movePP(move) or 0)>0 end)
+        if click(move,function() return safe() and (movePP(move) or 0)>0 end) and sent then sent() end
     else
         say("Waiting for Fight")
         click(dualFight or at(b,"Buttons","Fight"),safe)
@@ -2926,7 +2930,11 @@ do
         end
     end
     trainers.cellLabels=labels
-    shiny:Dropdown({Title="Catch Ball",Desc="Used for selected species and shinies. No automatic substitution. Rare cells are consumed if selected.",Values=names,Value=labels[opt.catchCell],Multi=false,Callback=function(value)
+    shiny:Dropdown({Title="Shiny Catch Ball",Desc="Only for shiny encounters.",Values=names,Value=labels[opt.shinyCell],Multi=false,Callback=function(v)
+        local name=type(v)=="table" and v[1] or v
+        if ids[name] then opt.shinyCell=ids[name]; pcall(saveConfig) end
+    end})
+    shiny:Dropdown({Title="Catch Ball",Desc="Used for selected non-shiny species. No automatic substitution. Rare cells are consumed if selected.",Values=names,Value=labels[opt.catchCell],Multi=false,Callback=function(value)
         local name=type(value)=="table" and value[1] or value
         if ids[name] and opt.catchCell~=ids[name] then
             opt.catchCell=ids[name]
@@ -2963,7 +2971,7 @@ syncZone=function(area)
     local name=zoneFor(area)
     if name and name~=opt.zone then zonePicker:Select(name) end
 end
-toggle(shiny,"Auto Catch Shinies","catch","Throw the selected Catch Ball once per shiny without attacking.")
+toggle(shiny,"Auto Catch Shinies","catch","Throw the selected Shiny Catch Ball once per shiny without attacking.")
 shiny:Paragraph({Title="Shiny Protection",Desc="Unverified wild Pirate Hunter can be attacked. Other unverified wild targets pause for F7."})
 side.densToggle=story:Toggle({Title="Auto Den Rewards",Desc="Visit Route 1, Shibuya and Route 2 once. Skip claimed rewards. Start outdoors.",Value=false,Callback=function(v)
     if side.setDens then return side.setDens(v) end
@@ -3165,7 +3173,7 @@ local function travelTask(callback)
         if not ok then warn(tostring(err)); notify("Travel interrupted") end
     end)
 end
-button(travelPage,"Hop Server","Join a different public server. Run the loader again after joining.",function()
+function trainers.hop(auto)
     if travelling or inBattle() or player:GetAttribute("InRaid") then notify("Finish travel or battle first."); return end
     travelTask(function()
         halt()
@@ -3183,7 +3191,7 @@ button(travelPage,"Hop Server","Join a different public server. Run the loader a
             end
             for _,server in ipairs(data.data) do
                 local id=server.id
-                if type(id)=="string" and id~="" and id~=game.JobId and not seen[id] and tonumber(server.playing) and tonumber(server.maxPlayers) and tonumber(server.playing)<tonumber(server.maxPlayers) then
+                if type(id)=="string" and id~="" and id~=game.JobId and (not auto or (opt.huntVisited[id] or 0)<os.time()-1200) and not seen[id] and tonumber(server.playing) and tonumber(server.maxPlayers) and tonumber(server.playing)<tonumber(server.maxPlayers) then
                     seen[id]=true
                     table.insert(ids,id)
                 end
@@ -3193,8 +3201,26 @@ button(travelPage,"Hop Server","Join a different public server. Run the loader a
         end
         if #ids==0 then notify("No other open server found."); return end
         local service=game:GetService("TeleportService")
-        pcall(saveConfig)
+        local function valid()
+            return not auto or (opt.huntHop and not paused and trainers.hunt.signature()==auto)
+        end
+        if not valid() then return end
+        if auto then
+            for id,t in pairs(opt.huntVisited) do if t<os.time()-1200 then opt.huntVisited[id]=nil end end
+            opt.huntVisited[game.JobId]=os.time()
+            if not pcall(saveConfig) then notify("Cannot save hunt settings"); return end
+            if not trainers.hunt.queued then
+                local q=queue_on_teleport or queue_on_tp
+                local ok,result=pcall(q,[[repeat task.wait(1) until game:IsLoaded() and game.Players.LocalPlayer
+if game.GameId==9936837729 and not getgenv().AquaAnimonStatus then
+    loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaAnimon/main/AquaAnimon.luau"))()
+end]])
+                if not ok or result==false then notify("Teleport queue unavailable"); return end
+                trainers.hunt.queued=true
+            end
+        else pcall(saveConfig) end
         for attempt=1,math.min(3,#ids) do
+            if not valid() then return end
             if not active or inBattle() or player:GetAttribute("InRaid") then return end
             local id=table.remove(ids,math.random(#ids))
             local failed=false
@@ -3216,7 +3242,8 @@ button(travelPage,"Hop Server","Join a different public server. Run the loader a
         end
         notify("Could not join another server.")
     end)
-end)
+end
+button(travelPage,"Hop Server","Join a different public server. Run the loader again after joining.",function() trainers.hop(false) end)
 function trainers.bossTravel(giant)
     if paused or opt.fly or inBattle() or player:GetAttribute("InRaid") then notify("Resume, turn off Fly and finish battle first."); return end
     local zone=giant and "Map3(DawnIsland)" or "Map1(SecretLair)"
@@ -3259,12 +3286,12 @@ end
 button(travelPage,"Teleport to Ancient Giant","Dawn Island • Stops farming, quests and collection.",function() trainers.bossTravel(true) end)
 button(travelPage,"Teleport to Dabura","Meteor Crash • Secret Lair via Sukuna Cave. Stops farming, quests and collection.",function() trainers.bossTravel(false) end)
 
-function recovery.run()
+function recovery.run(huntValid,huntCheck)
     local origin=currentMap()
     local root=rig()
     local home=recovery.home
     local function allowed()
-        return active and not paused and recovery.enabled() and not inBattle() and not player:GetAttribute("InRaid")
+        return active and not paused and ((huntValid and huntValid()) or (not huntValid and recovery.enabled())) and not inBattle() and not player:GetAttribute("InRaid")
     end
     local function waitFor(check,seconds)
         local deadline=os.clock()+seconds
@@ -3334,10 +3361,11 @@ function recovery.run()
             return false
         end,sent and 35 or 1)
         if not allowed() then return end
-        if recovery.checkParty()==false then trainers.debug("Heal","ok","Party recovery confirmed"); healed=true; break end
+        if (huntCheck and huntCheck()) or (not huntCheck and recovery.checkParty()==false) then trainers.debug("Heal","ok","Party recovery confirmed"); healed=true; break end
         trainers.debug("Heal","retry"..attempt,started and "Party recovery not confirmed" or "No nurse dialogue",true)
         task.wait(3)
     end
+    if huntCheck then return healed end
     if not healed then
         recovery.failed=true
         say("Auto Heal • nurse failed, farming paused")
@@ -3402,6 +3430,349 @@ function recovery.run()
     recovery.pending,recovery.locked=false,false
     recovery.last=os.clock()
 end
+function trainers.hunt.setup()
+    local H=trainers.hunt
+    local page=win:Tab({Title="Boss Hunt",Icon="swords"})
+    local rs=game:GetService("ReplicatedStorage").Remotes
+    local defs={
+        Giant={map="Map3(DawnIsland)",spot="Ancient Giant",walk="AncientGiantRaidWalkTo",flag="huntGiant"},
+        Dabura={map="Map1(SecretLair)",spot="Corrupted Tyrant RAID SPOT",walk="DaburaRaidWalkTo",flag="huntDabura"}
+    }
+    local function log(msg,bad)
+        H.message=msg
+        trainers.debug("Hunt",msg,msg,bad)
+    end
+    local function waitUntil(test,seconds,valid)
+        local deadline=os.clock()+seconds
+        repeat
+            if not active or (valid and not valid()) then return end
+            local result=test()
+            if result then return result end
+            task.wait(.25)
+        until os.clock()>deadline
+    end
+    local function call(remote,...)
+        local args=table.pack(...)
+        local result,done
+        task.spawn(function()
+            local ok,data=pcall(function() return remote:InvokeServer(table.unpack(args,1,args.n)) end)
+            if ok then result=data end
+            done=true
+        end)
+        if waitUntil(function() return done end,8) then return result end
+    end
+    local function ids()
+        local data
+        local pc=rs.PCRemotes
+        local conn=pc.PC_Data.OnClientEvent:Connect(function(d)
+            if type(d)=="table" and type(d.party)=="table" then data=d.party end
+        end)
+        local sent=pcall(function() pc.PC_Request:FireServer() end)
+        if sent then waitUntil(function() return data end,6) end
+        conn:Disconnect()
+        if not data then return end
+        local result={}
+        for i=1,5 do
+            if data[i] then
+                if not data[i].pid or i~=#result+1 then return end
+                result[i]=data[i].pid
+            end
+        end
+        if #result>0 then return result end
+    end
+    local function same(a,b)
+        if not a or not b or #a~=#b then return false end
+        for i,v in ipairs(a) do if tostring(v)~=tostring(b[i]) then return false end end
+        return true
+    end
+    local function teamIndex(list,want)
+        for i,t in ipairs(list and list.teams or {}) do if same(t.mons,want) then return i end end
+    end
+    local function party() return call(rs.AniCenterRemotes.AniCenter_GetParty) end
+    local function matches(profile,units,full)
+        if not units or #units~=#profile.ids then return false end
+        for i,u in ipairs(units) do
+            local saved=profile.units[i]
+            if not saved or saved.name~=u.name or not u.moves then return false end
+            if full and (not u.maxHp or u.hp~=u.maxHp) then return false end
+            for j,m in ipairs(u.moves) do
+                if saved.moves[j]~=m.id or (full and (not m.maxPp or m.pp~=m.maxPp)) then return false end
+            end
+            if #saved.moves~=#u.moves then return false end
+        end
+        return true
+    end
+    local function key(b) return b.."/"..opt[b.."Loader"] end
+    local timer=page:Paragraph({Title="Ancient Giant",Desc="Waiting for Dawn Island"})
+    local info=page:Paragraph({Title="Hunt status",Desc="Idle"})
+    local function describe(ui,msg) pcall(function() ui:SetDesc(msg) end) end
+    for _,boss in ipairs({"Giant","Dabura"}) do
+        local b=boss
+        local d=defs[b]
+        toggle(page,"Auto Hunt "..b,d.flag,"Equip saved PC team, heal and join this raid.")
+        choice(page,b.." Loader",b.."Loader",{"1","2","3"})
+        local summary=page:Paragraph({Title=b.." party and moves",Desc="No party saved"})
+        local function render()
+            local profile=opt.raidProfiles[key(b)]
+            local lines={}
+            for i,u in ipairs(profile and profile.units or {}) do
+                table.insert(lines,i..". "..u.name.." • "..table.concat(u.moves," / ").." → "..(u.order or "Auto"))
+            end
+            describe(summary,#lines>0 and table.concat(lines,"\n") or "No party saved")
+        end
+        H[b.."Render"]=render
+        button(page,"Save "..b.." Party","Capture current party in this loader. Uses a PC team slot if needed.",function()
+            if travelling or H.busy or inBattle() or player:GetAttribute("InRaid") then notify("Finish the current action first."); return end
+            local k=key(b)
+            travelTask(function()
+                local p=ids()
+                local units=party()
+                if not p or not units or #p~=#units then notify("Party unavailable. Open PC and retry."); return end
+                local old=opt.raidProfiles[k]
+                local profile={ids=p,units={}}
+                for i,u in ipairs(units) do
+                    local entry={name=u.name,moves={}}
+                    for j,m in ipairs(u.moves) do entry.moves[j]=m.id end
+                    if old and old.ids[i]==p[i] and same(entry.moves,old.units[i].moves) then entry.order=old.units[i].order end
+                    profile.units[i]=entry
+                end
+                local teams=rs.PCRemotes.PC_Teams
+                local list=call(teams,"list")
+                if not list or not list.teams or not same(ids(),p) then notify("Cannot verify PC teams."); return end
+                if not teamIndex(list,p) then
+                    local saved=call(teams,"save",p)
+                    if not teamIndex(saved,p) and not teamIndex(call(teams,"list"),p) then notify("PC save failed. Check team slots."); return end
+                end
+                opt.raidProfiles[k]=profile
+                render()
+                notify(pcall(saveConfig) and ("Saved "..k) or "Saved in memory only")
+            end)
+        end)
+        page:Input({Title=b.." move sequence",Placeholder="Slot: moves, e.g. 2: 1 3 2 4",Callback=function(value)
+            local profile=opt.raidProfiles[key(b)]
+            local slot,seq=tostring(value):match("^%s*([1-5])%s*:%s*(.-)%s*$")
+            local unit=profile and profile.units[tonumber(slot)]
+            if not unit then notify("Save party first. Enter slot: moves."); return end
+            seq=seq:gsub("[%s,%-]","")
+            if seq=="auto" then unit.order=nil
+            elseif #seq==0 or #seq>100 or seq:find("[^1-4]") then notify("Use 1-4 or auto"); return
+            else
+                for n in seq:gmatch(".") do if not unit.moves[tonumber(n)] then notify("Move unavailable"); return end end
+                unit.order=seq
+            end
+            render()
+            if not pcall(saveConfig) then notify("Could not save macro to disk") end
+        end})
+    end
+    toggle(page,"Auto Hop Server","huntHop","Only after all enabled bosses are confirmed unavailable. Requires teleport queue.")
+    local function clockText(m)
+        local spot=m:FindFirstChild("AncientGiantRaidTimer",true)
+        if not spot then return end
+        for _,label in ipairs(spot:GetDescendants()) do
+            if label:IsA("TextLabel") and label.Visible and not (label:FindFirstAncestorWhichIsA("BillboardGui") and not label:FindFirstAncestorWhichIsA("BillboardGui").Enabled) then
+                local mins,secs=label.Text:match("(%d+):(%d%d)")
+                if mins and tonumber(secs)<60 and tonumber(mins)<=30 then return tonumber(mins)*60+tonumber(secs) end
+            end
+        end
+    end
+    local function scan(b)
+        local d=defs[b]
+        local m=currentMap()
+        if not m or m.Name~=d.map then return end
+        if b=="Giant" then
+            local seconds=clockText(m)
+            if seconds and seconds>0 then H.due=os.time()+seconds; return false end
+        end
+        local walk=m:FindFirstChild(d.walk,true)
+        local target=m:FindFirstChild(d.spot,true)
+        local trigger=b=="Dabura" and m:FindFirstChild("DaburaRaidTrigger",true)
+        if b=="Dabura" and not trigger and not walk and m:FindFirstChild("AreaTrigger(Secret Lair)",true) then return false end
+        if walk and walk:IsA("PVInstance") and (target or trigger) then
+            local detector=(target and target:FindFirstChildWhichIsA("ClickDetector",true)) or (trigger and trigger:FindFirstChildWhichIsA("ClickDetector",true))
+            if detector or trigger then
+                if b=="Giant" then H.due=nil end
+                return {walk=walk,detector=detector,trigger=trigger}
+            end
+        end
+    end
+    local function prepare(b,profile,valid)
+        log(b.." • checking team")
+        local pc=rs.PCRemotes.PC_Teams
+        local current=ids()
+        if not current then return "PC unavailable" end
+        if not same(current,profile.ids) then
+            local index=teamIndex(call(pc,"list"),profile.ids)
+            if not index or not valid() then return "Saved PC team missing" end
+            local response=call(pc,"use",index)
+            if not response or not response.ok then return "PC team switch failed" end
+            task.wait(1)
+        end
+        if not same(ids(),profile.ids) or not matches(profile,party()) or not valid() then return "Party or moves changed. Save again." end
+        local home=player.Character:GetPivot()
+        log(b.." • healing party")
+        local ok=recovery.run(function() return valid() end,function() return matches(profile,party(),true) end)
+        if active and not inBattle() and currentMap() and currentMap().Name==defs[b].map and player.Character then player.Character:PivotTo(home) end
+        if not ok or not valid() or not same(ids(),profile.ids) then return "Heal or team not confirmed" end
+        local spot=scan(b)
+        if not spot or not valid() then return "Boss unavailable after heal" end
+        log(b.." • entering raid")
+        player.Character:PivotTo(spot.walk:GetPivot()+Vector3.new(0,3,0))
+        task.wait(1)
+        if not valid() then return "Stopped" end
+        if spot.detector then fireclickdetector(spot.detector)
+        elseif spot.trigger and spot.trigger:IsA("BasePart") then player.Character:PivotTo(spot.trigger.CFrame+Vector3.new(0,2,0)) end
+        local panel=waitUntil(function()
+            local slots=pg:FindFirstChild("PartySlots",true)
+            if slots and visible(slots) and at(slots.Parent,"Ready") then return slots.Parent end
+            for _,x in ipairs(pg:GetChildren()) do
+                if x.Name:lower():find("raid") then
+                    local btn=x:FindFirstChild("Ready",true)
+                    if visible(btn) and at(btn.Parent,"PartySlots") then return btn.Parent end
+                end
+            end
+        end,15,valid)
+        if not panel then return "Raid lobby not detected" end
+        local lobby=call(rs.RaidRemotes.Raid_Lobby)
+        local refs={}
+        for _,v in ipairs(lobby and lobby.roster or {}) do if v.partyIndex then refs[v.partyIndex]=v.ref end end
+        for i=1,#profile.ids do if not refs[i] then return "Raid party incomplete" end end
+        if not valid() or not visible(panel) then return "Lobby closed" end
+        H.session={boss=b,profile=profile,steps={},start=os.clock()}
+        rs.RaidRemotes.Raid_Lineup:FireServer(refs,true)
+        log(b.." • lineup submitted")
+    end
+    function H.pick(panel,list)
+        local s=H.session
+        local index
+        if not panel then return end
+        for i,u in ipairs(s.profile.units) do
+            local match=true
+            for j=1,4 do
+                local btn=at(panel,"Move"..j)
+                local id=btn and btn:GetAttribute("MoveId")
+                if id=="" then id=nil end
+                if id~=u.moves[j] then match=false; break end
+            end
+            if match then
+                if index then log("Duplicate movesets • cannot identify slot"); return end
+                index=i
+            end
+        end
+        if not index then log("Waiting for matching moveset"); return end
+        local u=s.profile.units[index]
+        if not u.order then return bestMove(list) end
+        local step=s.steps[index] or {pos=1}
+        s.steps[index]=step
+        if step.last then
+            local pp=movePP(at(panel,"Move"..step.last))
+            if not pp then return end
+            if pp<step.pp then step.pos=step.pos%#u.order+1; step.last=nil end
+        end
+        for offset=0,#u.order-1 do
+            local pos=(step.pos+offset-1)%#u.order+1
+            local n=u.order:sub(pos,pos)
+            local btn=at(panel,"Move"..n)
+            local pp=btn and movePP(btn)
+            if not pp then return end
+            if pp>0 then
+                if usable(btn) then
+                    return btn,function() step.pos=pos; step.last=n; step.pp=pp end
+                end
+                return
+            end
+        end
+        log(u.name.." • macro out of PP")
+    end
+    local function signature()
+        return (opt.huntGiant and key("Giant") or "-").."|"..(opt.huntDabura and key("Dabura") or "-")
+    end
+    local function cycle(sig)
+        local function valid()
+            return active and not paused and not opt.fly and not inBattle() and signature()==sig
+        end
+        local unknown=false
+        local order={"Giant","Dabura"}
+        for _,b in ipairs(order) do
+            local d=defs[b]
+            if opt[d.flag] and not (b=="Giant" and H.due and H.due>os.time()) then
+                if not valid() or player:GetAttribute("InRaid") then return end
+                local profile=opt.raidProfiles[key(b)]
+                do
+                    log("Checking "..b)
+                    local path=mapPath(d.map)
+                    local found
+                    if path and (#path==0 or followMaps(path,d.map,b,false,valid)) then
+                        task.wait(3)
+                        local result=waitUntil(function()
+                            local v=scan(b)
+                            if v~=nil then return {v} end
+                        end,15,valid)
+                        if result then found=result[1] end
+                    end
+                    if not valid() then return end
+                    if found then
+                        if not profile then log("Save "..key(b).." party first"); return end
+                        local err=prepare(b,profile,valid)
+                        if err then log(b.." • "..err,true) end
+                        return
+                    elseif found==nil then unknown=true; log(b.." • map or raid status unknown",true) end
+                end
+            end
+        end
+        if valid() and not unknown then
+            if opt.huntGiant and H.due and H.due<=os.time()+10 then return end
+            log("No enabled boss available")
+            if opt.huntHop then H.wantHop=sig end
+        end
+    end
+    function H.tick()
+        local now=os.clock()
+        local sig=signature()
+        if not H.refresh or now>=H.refresh then
+            H.refresh=now+1
+            local m=currentMap()
+            local seconds=m and m.Name==defs.Giant.map and clockText(m)
+            if seconds==0 then H.due=nil end
+            if seconds and seconds>0 then H.due=os.time()+seconds end
+            local left=H.due and H.due-os.time()
+            describe(timer,left and left>0 and string.format("%02d:%02d • %s",math.floor(left/60),left%60,seconds and "Dawn Island" or "Estimated") or "Check Dawn Island • 30 min cycle")
+            describe(info,H.message or "Idle")
+            if H.keys~=key("Giant")..key("Dabura") then
+                H.keys=key("Giant")..key("Dabura")
+                H.GiantRender(); H.DaburaRender()
+            end
+        end
+        if H.lastSig~=sig then H.lastSig=sig; H.next=0; H.wantHop=nil; H.message=nil end
+        if H.session then
+            local s=H.session
+            if inBattle() then s.seen=true; s.exit=nil; return false end
+            if player:GetAttribute("InRaid") then return true end
+            s.exit=s.exit or now
+            if (s.seen and now-s.exit>4) or now-s.start>90 then
+                H.session=nil; H.next=now+8; log("Checking raid status again")
+            else return true end
+        end
+        if sig=="-|-" or paused or not active or inBattle() or player:GetAttribute("InRaid") then return false end
+        if travelling or H.busy or opt.fly or not rig() or not currentMap() or player:GetAttribute("InCutscene") then return true end
+        if H.wantHop then
+            local wanted=H.wantHop
+            H.wantHop=nil
+            if opt.huntHop and wanted==sig then H.next=now+60; log("Searching for another server"); trainers.hop(sig) end
+        elseif now>=(H.next or 0) then
+            H.busy=true
+            travelTask(function()
+                local ok,err=pcall(cycle,sig)
+                H.busy=nil
+                H.next=os.clock()+math.min(30,math.max(1,(H.due or os.time()+30)-os.time()))
+                if not ok then log(tostring(err),true) end
+            end)
+        end
+        return true
+    end
+    H.signature=signature
+end
+trainers.hunt.setup()
+
 local function travelHeal()
     local zone=opt.healZone
     local dest=healMaps[zone]
@@ -4495,6 +4866,7 @@ function trainers.skipHorde()
 end
 local function update()
     switches.sync()
+    if trainers.hunt.tick() then halt(); return end
     if trainers.rollStep() then halt(); return end
     drops.scan(rig())
     if not opt.eventAuto or paused or inBattle() or travelling then drops.pending=nil end
@@ -4538,7 +4910,7 @@ local function update()
     if not inBattle() and trainers.refresh then trainers.refresh(false) end
     if learn.step() then halt(); return end
     if not paused and openStats() then return end
-    if not (opt.eventAuto or trainers.on or opt.farm or opt.battle or opt.sideQuest or opt.catch or opt.talk or opt.swap or opt.ending or opt.collect or #picks()>0) and not paused then
+    if not (trainers.hunt.session or opt.eventAuto or trainers.on or opt.farm or opt.battle or opt.sideQuest or opt.catch or opt.talk or opt.swap or opt.ending or opt.collect or #picks()>0) and not paused then
         halt()
         say("Ready")
         return
@@ -4675,5 +5047,5 @@ connect(Run.Heartbeat,function()
     task.wait(moving and 0.1 or 0.32)
     running=false
 end)
-print("[Aqua] 11 tabs ready",opt.zone,table.concat(species(opt.zone),", "),table.concat(picks(),", "))
+print("[Aqua] 13 tabs ready • Boss Hunt",opt.zone,table.concat(species(opt.zone),", "),table.concat(picks(),", "))
 
