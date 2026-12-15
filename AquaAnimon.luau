@@ -147,6 +147,13 @@ function trainers.press(pos,hold,label,defer)
         end
         return ok
     end
+    -- Reset a stale VirtualInput mouse state before starting a fresh click.
+    local released=send(false)
+    if not released then
+        trainers.pressing=false
+        trainers.releaseUntil=os.clock()+.25
+        return false
+    end
     if not send(true) then
         trainers.releaseUntil=os.clock()+.3
         trainers.pressing=false
@@ -3108,7 +3115,7 @@ function recovery.run()
         until os.clock()>deadline
         return false
     end
-    if not origin or not root or not home or not allowed() then return end
+    if not origin or not root or not allowed() then return end
     local room=at(world,"SharedRooms","Room(AniCenter)")
     local nurse=at(room,"Nurse","HumanoidRootPart")
     local detector=at(room,"Nurse","ClickDetector")
@@ -3178,6 +3185,13 @@ function recovery.run()
         return
     end
     if not allowed() then return end
+    if not home then
+        trainers.debug("Heal","no-return","Heal complete • no farm return point saved")
+        recovery.checkAt=nil
+        recovery.pending,recovery.locked=false,false
+        recovery.last=os.clock()
+        return
+    end
     player.Character:PivotTo(door.CFrame+Vector3.new(0,3,0))
     if not waitFor(function()
         local r,h=rig()
@@ -4394,8 +4408,8 @@ local function update()
             if not m then return end
             if player:GetAttribute("InIndoorArea") then
                 local nurse=at(world,"SharedRooms","Room(AniCenter)","Nurse","HumanoidRootPart")
-                if not nurse or not recovery.home then
-                    trainers.debug("Heal","indoor-wait","Waiting for AniCenter nurse or saved return point",true)
+                if not nurse then
+                    trainers.debug("Heal","indoor-wait","Waiting for AniCenter nurse",true)
                     return
                 end
             end
