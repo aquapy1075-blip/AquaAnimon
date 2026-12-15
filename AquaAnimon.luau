@@ -665,7 +665,7 @@ function trainers.continueText(bubble)
             if clear(pos) and visible(bubble) then
                 busyUntil=os.clock()+.65
                 local ok=trainers.press(pos,.05,"Dialogue")
-                return ok
+                if ok then return true end
             end
         end
     end
