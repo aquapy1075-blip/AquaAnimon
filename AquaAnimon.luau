@@ -2939,12 +2939,15 @@ syncZone=function(area)
 end
 toggle(shiny,"Auto Catch Shinies","catch","Throw the selected Catch Ball once per shiny without attacking.")
 shiny:Paragraph({Title="Shiny Protection",Desc="Always on. If rarity is unclear, attacks pause. Press F7 only if the target is normal."})
-side.densToggle=story:Toggle({Title="Auto Den Rewards",Desc="Visit Route 1, Shibuya, Route 2 and Marine Outpost once. Skip claimed rewards. Start outdoors.",Value=false,Callback=function(v)
+side.densToggle=story:Toggle({Title="Auto Den Rewards",Desc="Visit Route 1, Shibuya and Route 2 once. Skip claimed rewards. Start outdoors.",Value=false,Callback=function(v)
     if side.setDens then return side.setDens(v) end
     if v then
         notify("Den travel is still loading. Try again shortly.")
         if side.densToggle then side.densToggle:Set(false) end
     end
+end})
+story:Toggle({Title="Include Marine Outpost Den",Desc="Enable only after unlocking Map 4. Applies to the next run.",Value=false,Callback=function(v)
+    side.includeMarine=v==true
 end})
 side.setup(story)
 toggle(story,"Auto Dialogue","talk","Advance text without choosing purchases or move changes.")
@@ -3953,6 +3956,7 @@ function side.exit(room)
     return nil
 end
 function side.denRun()
+    local includeMarine=side.includeMarine==true
     local function running()
         return active and side.densOn and not paused and not opt.fly and not inBattle() and not player:GetAttribute("InRaid")
     end
@@ -4013,7 +4017,9 @@ function side.denRun()
         return
     end
     local claimed,skipped,failed=0,0,0
-    for _,id in ipairs({"den_route1","den_shibuya","den_route2","den_marine_outpost"}) do
+    local route={"den_route1","den_shibuya","den_route2"}
+    if includeMarine then table.insert(route,"den_marine_outpost") end
+    for _,id in ipairs(route) do
         if not running() then return end
         local def=side.defs[id]
         local name=def and def.name or id
