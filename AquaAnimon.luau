@@ -2966,7 +2966,8 @@ local function mapPath(destination)
         ["Map2(DevilsSewer)"]={ ["Map2(ShibuyaStation)"]={"ToShibuyaStation"} },
         ["Map3(DawnIsland)"]={ ["Map2(ShibuyaStation)"]={"MapBuilds","Npcs","WaPieceGreeter"}, ["Map4(MarineOutpost)"]={"Surf","ToMarineFord"} },
         ["Map4(MarineOutpost)"]={ ["Map3(DawnIsland)"]={"ToDawnIsland"} },
-        ["Map1(Route1Cave)"]={ ["Map1(TimberTown)"]={"Section(Route1Cave)","CaveExit"} },
+        ["Map1(Route1Cave)"]={ ["Map1(TimberTown)"]={"Section(Route1Cave)","CaveExit"}, ["Map1(SecretLair)"]={"ToSecretLair"} },
+        ["Map1(SecretLair)"]={ ["Map1(Route1Cave)"]={"ToRoute1Cave"} },
     }
     local start=player:GetAttribute("CurrentMap")
     if not start then return nil end
@@ -3026,7 +3027,7 @@ local function followMaps(path,dest,zone,heal,keepGoing)
         local outbound=gate=="Conductor"
         local train=outbound or gate=="WaPieceGreeter"
         local ticket=outbound and "Wa Piece Train -> Route 2" or "Wa Piece Train -> Shibuya Station"
-        local confirmTransition=train or gate=="TunnelEnter" or (gate=="ToShibuya" and expected=="Map2(Tunnel)")
+        local confirmTransition=train or gate=="ToSecretLair" or gate=="ToRoute1Cave" or gate=="TunnelEnter" or (gate=="ToShibuya" and expected=="Map2(Tunnel)")
         local attempts,retryAt=0,0
         local untilTime=os.clock()+120
         local stable,previous,previousRoot,previousMap
@@ -3134,6 +3135,100 @@ local function travelTask(callback)
         if not ok then warn(tostring(err)); notify("Travel interrupted") end
     end)
 end
+button(travelPage,"Hop Server","Join a different public server. Run the loader again after joining.",function()
+    if travelling or inBattle() or player:GetAttribute("InRaid") then notify("Finish travel or battle first."); return end
+    travelTask(function()
+        halt()
+        local cursor=nil
+        local ids={}
+        local seen={}
+        for page=1,5 do
+            local url=("https://games.roblox.com/v1/games/%s/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100"):format(tostring(game.PlaceId))
+            if cursor then url=url.."&cursor="..http:UrlEncode(cursor) end
+            local ok,data=pcall(function() return http:JSONDecode(game:HttpGet(url)) end)
+            if not active then return end
+            if not ok or type(data)~="table" or type(data.data)~="table" then
+                trainers.debug("Travel","servers","Server list unavailable • "..tostring(data),true)
+                notify("Server list unavailable. Try again later."); return
+            end
+            for _,server in ipairs(data.data) do
+                local id=server.id
+                if type(id)=="string" and id~="" and id~=game.JobId and not seen[id] and tonumber(server.playing) and tonumber(server.maxPlayers) and tonumber(server.playing)<tonumber(server.maxPlayers) then
+                    seen[id]=true
+                    table.insert(ids,id)
+                end
+            end
+            cursor=data.nextPageCursor
+            if #ids>0 or not cursor or cursor=="" then break end
+        end
+        if #ids==0 then notify("No other open server found."); return end
+        local service=game:GetService("TeleportService")
+        pcall(saveConfig)
+        for attempt=1,math.min(3,#ids) do
+            if not active or inBattle() or player:GetAttribute("InRaid") then return end
+            local id=table.remove(ids,math.random(#ids))
+            local failed=false
+            local conn=service.TeleportInitFailed:Connect(function(who,result,msg,place,options)
+                if who==player and place==game.PlaceId and (not options or options.ServerInstanceId=="" or options.ServerInstanceId==id) then
+                    failed=true
+                    trainers.debug("Travel","hop"..attempt,tostring(result).." • "..tostring(msg),true)
+                end
+            end)
+            say("Joining another server • attempt "..attempt)
+            local ok,err=pcall(function() service:TeleportToPlaceInstance(game.PlaceId,id,player) end)
+            local deadline=os.clock()+15
+            while active and ok and not failed and os.clock()<deadline do task.wait(.25) end
+            conn:Disconnect()
+            if not active then return end
+            if ok and not failed then notify("Server change requested. If still here, retry Hop Server."); return end
+            if not ok then trainers.debug("Travel","hop"..attempt,tostring(err),true) end
+            task.wait(1)
+        end
+        notify("Could not join another server.")
+    end)
+end)
+function trainers.bossTravel(giant)
+    if paused or opt.fly or inBattle() or player:GetAttribute("InRaid") then notify("Resume, turn off Fly and finish battle first."); return end
+    local zone=giant and "Map3(DawnIsland)" or "Map1(SecretLair)"
+    local title=giant and "Ancient Giant" or "Dabura"
+    local marker=giant and "AncientGiantRaidWalkTo" or "DaburaRaidWalkTo"
+    local function allowed()
+        return active and not paused and not inBattle() and not player:GetAttribute("InRaid")
+    end
+    travelTask(function()
+        halt()
+        if trainers.on then trainers.stop() end
+        opt.farm,opt.sideQuest,opt.collect,opt.eventAuto=false,false,false,false
+        local route=mapPath(zone)
+        if not route then notify("No route to "..title.." from here."); return end
+        if #route>0 and not followMaps(route,zone,title.." area",false,allowed) then return end
+        local deadline=os.clock()+20
+        repeat
+            if not allowed() then return end
+            local m=currentMap()
+            local r,h=rig()
+            if m and m.Name==zone and r and h and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") then
+                local spot=m:FindFirstChild(marker,true)
+                if spot and spot:IsA("PVInstance") and not spot:FindFirstAncestor("BattleScenes") then
+                    local pos=spot:GetPivot().Position+Vector3.new(0,3,0)
+                    player.Character:PivotTo(CFrame.new(pos))
+                    task.wait(1)
+                    local after=rig()
+                    if after and currentMap()==m and (after.Position-pos).Magnitude<12 then
+                        notify("At "..title.." raid entrance."); return
+                    end
+                    notify(title.." position not confirmed."); return
+                end
+            end
+            say("Waiting for "..title.." raid marker")
+            task.wait(.5)
+        until os.clock()>deadline
+        notify(giant and "Ancient Giant marker not loaded." or "Dabura marker missing. Check Meteor Crash.")
+    end)
+end
+button(travelPage,"Teleport to Ancient Giant","Dawn Island • Stops farming, quests and collection.",function() trainers.bossTravel(true) end)
+button(travelPage,"Teleport to Dabura","Meteor Crash • Secret Lair via Sukuna Cave. Stops farming, quests and collection.",function() trainers.bossTravel(false) end)
+
 function recovery.run()
     local origin=currentMap()
     local root=rig()
