@@ -3205,7 +3205,7 @@ function trainers.hop(auto)
         if #ids==0 then notify("No other open server found."); return end
         local service=game:GetService("TeleportService")
         local function valid()
-            return not auto or (opt.huntHop and not paused and trainers.hunt.signature()==auto and (not opt.huntDabura or trainers.hunt.hopMeteor==(workspace:GetAttribute("MeteorCrashMap")~=nil)))
+            return not auto or (opt.huntHop and not paused and not (opt.farm and opt.huntDabura and not opt.huntGiant and workspace:GetAttribute("MeteorCrashMap")==nil) and trainers.hunt.signature()==auto and (not opt.huntDabura or trainers.hunt.hopMeteor==(workspace:GetAttribute("MeteorCrashMap")~=nil)))
         end
         if not valid() then return end
         if auto then
@@ -3906,6 +3906,13 @@ function trainers.hunt.setup()
             else return true end
         end
         if sig=="-|-" or paused or not active or inBattle() or player:GetAttribute("InRaid") then return false end
+        -- An event watcher must not claim the movement loop between spawns.
+        if opt.huntDabura and not meteor and not opt.huntGiant and (opt.farm or not opt.huntHop) and not H.busy then
+            H.wantHop=nil
+            H.next=0
+            H.message="Waiting for Meteor Crash"
+            return false
+        end
         if travelling or H.busy or opt.fly or not rig() or not currentMap() or player:GetAttribute("InCutscene") then return true end
         if H.wantHop then
             local wanted=H.wantHop
