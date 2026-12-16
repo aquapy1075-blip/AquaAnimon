@@ -145,13 +145,14 @@ function trainers.debug(group,key,msg,failed)
 end
 function trainers.signalClick(btn,guard)
     if type(getconnections)~="function" or not usable(btn) then return false end
-    local fired=false
+    local fired,seen=false,{}
     for _,signal in ipairs({btn.Activated,btn.MouseButton1Click}) do
         local ok,list=pcall(getconnections,signal)
         if ok and type(list)=="table" then
             for _,c in ipairs(list) do
                 local fn=c.Function
-                if type(fn)=="function" then
+                if type(fn)=="function" and not seen[fn] then
+                    seen[fn]=true
                     if guard and not guard() then return fired end
                     fired=true
                     local good,err=pcall(fn)
@@ -159,7 +160,6 @@ function trainers.signalClick(btn,guard)
                 end
             end
         end
-        if fired then break end
     end
     return fired
 end
