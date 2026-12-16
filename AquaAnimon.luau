@@ -75,9 +75,9 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.1.5",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.0",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
-local opt={catchGiant=true,catchDabura=true,huntGiant=false,huntDabura=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
+local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,huntGiant=false,huntDabura=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
@@ -653,7 +653,7 @@ local function autoSwap()
     say("Choosing a teammate")
     local hp=at(battleUI(),"PlayerPanel","HPNumbers")
     local fainted=hp and hp.Text:match("^%s*0%s*/")~=nil
-    if not (opt.swap or trainers.hunt.session or opt.battle or (not trainers.on and (recovery.swap or (opt.farm and fainted)))) then return true end
+    if not (trainers.eventFight or opt.swap or trainers.hunt.session or opt.battle or (not trainers.on and (recovery.swap or (opt.farm and fainted)))) then return true end
     if chosenSwap and chosenSwap.Parent==view and chosenSwap:GetAttribute("Fainted")==false and os.clock()-swapAt<5 then
         if os.clock()-swapAt>1 and os.clock()-swapAt<5 and chosenSwap:GetAttribute("Fainted")==false then
             if click(at(view,"Swap")) then swapAt=os.clock()+1; if recovery.pp then recovery.pp.submitted=true end end
@@ -728,7 +728,7 @@ function trainers.continueText(bubble)
     say("Dialogue • no clear input area")
 end
 function trainers.advanceBattle()
-    if not (trainers.raidDrop or trainers.hunt.session or opt.ending or opt.sideQuest or trainers.on) or not ready() or os.clock()<busyUntil then return false end
+    if not (trainers.eventFight or trainers.raidDrop or trainers.hunt.session or opt.ending or opt.sideQuest or trainers.on) or not ready() or os.clock()<busyUntil then return false end
     if visible(at(mainUI("ConfirmBox_Ui"),"Box")) or visible(mainUI("AniCellSelect_Ui"))
         or visible(at(pg,"Battle","SwapBattle","Main","Overview")) then return false end
     local level=at(pg,"Battle","LevelUp_Ui")
@@ -795,8 +795,8 @@ local function battleStep()
     local kind=readKind()
     local drop=trainers.raidDrop
     local macro=kind=="raid" and trainers.hunt.session and not drop
-    local automatic=opt.battle or macro or drop~=nil
-    if not drop and kind~="double" and kind~="raid" and kind~="wild" and kind~="horde" and kind~="trainer" and kind~="story" and kind~="npc" then say("Manual battle"); return end
+    local automatic=opt.battle or macro or drop~=nil or trainers.eventFight
+    if not trainers.eventFight and not drop and kind~="double" and kind~="raid" and kind~="wild" and kind~="horde" and kind~="trainer" and kind~="story" and kind~="npc" then say("Manual battle"); return end
     local enemy=currentTarget()
     local dual=kind=="double"
     if kind=="horde" and selectedInGroup() then say("Selected target in horde • catch manually"); return end
@@ -851,6 +851,7 @@ local function battleStep()
     local rarity=readRarity()
     if kind=="horde" and rarity=="unknown" then say("Checking horde"); return end
     local action=decision(kind,rarity,confirmedForBattle(rarity),opt)
+    if trainers.eventFight and action=="manual" and rarity=="normal" then action="fight" end
     if enemy and enemy:GetAttribute("BattleCaught") then
         if drop and not drop.reported then drop.reported=true; trainers.dropAlert(drop) end
         pendingThrow=nil; throwHistory[enemy]=nil; return
@@ -951,6 +952,7 @@ local function battleStep()
         if (kind=="wild" and selected(enemy)) or (kind=="horde" and selectedInGroup()) then return false end
         if not stillHere() or not automatic or (kind~="raid" and kind~="horde" and not visible(panel)) then return false end
         local latest=readRarity()
+        if trainers.eventFight and latest=="normal" then return true end
         return decision(kind,latest,confirmedForBattle(latest),opt)=="fight"
     end
     if visible(moves) and recovery.empty(moves) then recovery.requestSwap() end
@@ -3469,7 +3471,7 @@ function drops.lair(map)
     if part then return {part=part,title=title,guide=true,auto=false} end
 end
 function drops.scan(root)
-    if not opt.eventESP and not opt.eventAuto then
+    if not opt.eventESP and not opt.eventAuto and not drops.priority then
         if drops.listening then
             drops.listening:Disconnect()
             drops.removing:Disconnect()
@@ -3526,13 +3528,13 @@ function drops.scan(root)
             gui.Caption.TextColor3=d.auto and Color3.fromRGB(255,219,98) or Color3.fromRGB(177,210,255)
             gui.Caption.Text=((d.auto or d.guide) and "" or "? ")..d.title.." • "..math.floor(d.dist).." studs"
         end
-        if d.auto and now>=(drops.retry[part] or 0) and (not drops.best or d.dist<drops.best.dist) then drops.best=d end
+        if d.auto and (not drops.priority or d.title:sub(1,#drops.priority)==drops.priority) and now>=(drops.retry[part] or 0) and (not drops.best or d.dist<drops.best.dist) then drops.best=d end
     end
 end
 function drops.step(root,h)
     local now=os.clock()
-    if not opt.eventAuto or opt.fly or h.WalkSpeed<=0 or root.Anchored or player:GetAttribute("InIndoorArea")
-        or player:GetAttribute("InRaid") or player:GetAttribute("InCutscene") or trainers.target or recovery.pending then
+    if (not opt.eventAuto and not drops.priority) or opt.fly or h.WalkSpeed<=0 or root.Anchored or player:GetAttribute("InIndoorArea")
+        or player:GetAttribute("InRaid") or player:GetAttribute("InCutscene") or (not drops.priority and (trainers.target or recovery.pending)) then
         drops.pending=nil
         return false
     end
@@ -3577,6 +3579,12 @@ function drops.step(root,h)
         end)
     else
         pcall(fireclickdetector,d.input)
+    end
+    if drops.priority then
+        trainers.eventUntil=os.clock()+18
+        trainers.eventName=d.title
+        drops.emptyAt=nil
+        drops.lastInput=d.input
     end
     say("Pickup requested • "..d.title)
     return true
@@ -3767,6 +3775,8 @@ do
             notify("Enter Sukuna Cave from Route 1 and look for Secret Lair. Wait for the entrance marker to load.")
         end
     end)
+    toggle(events,"Auto Death Note","huntNote","Travel to Shibuya, collect the book and fight. Highest priority.")
+    toggle(events,"Auto Comet Shower","huntStar","Travel to Route 1 and collect comets. Takes priority over Meteor Crash and Giant.")
     toggle(events,"Auto Collect Events","eventAuto","Teleport to nearby event drops and interact. Waits during battles, dialogue and travel.")
 end
 local arcade=win:Tab({Title="Arcade",Icon="gamepad-2"})
@@ -4454,7 +4464,7 @@ function trainers.hop(auto)
         if #ids==0 then notify("No other open server found."); return end
         local service=game:GetService("TeleportService")
         local function valid()
-            return not auto or (opt.huntHop and not paused and not (opt.farm and opt.huntDabura and not opt.huntGiant and workspace:GetAttribute("MeteorCrashMap")==nil) and trainers.hunt.signature()==auto and (not opt.huntDabura or trainers.hunt.hopMeteor==(workspace:GetAttribute("MeteorCrashMap")~=nil)))
+            return not auto or (opt.huntHop and not drops.watch() and not paused and not (opt.farm and opt.huntDabura and not opt.huntGiant and workspace:GetAttribute("MeteorCrashMap")==nil) and trainers.hunt.signature()==auto and (not opt.huntDabura or trainers.hunt.hopMeteor==(workspace:GetAttribute("MeteorCrashMap")~=nil)))
         end
         if not valid() then return end
         for id,t in pairs(opt.huntVisited) do if t<os.time()-1200 then opt.huntVisited[id]=nil end end
@@ -4707,6 +4717,97 @@ function recovery.run(huntValid,huntCheck)
     recovery.pending,recovery.locked=false,false
     recovery.last=os.clock()
 end
+function drops.watch()
+    local now=os.clock()
+    local raw=tostring(world:GetAttribute("ActiveEvent") or "")
+    local id=raw:lower():gsub("%W","")
+    if raw~=drops.lastEvent then
+        drops.lastEvent=raw
+        drops.done={}
+        if id~="" and id~="none" and id~="false" then
+            trainers.eventAlert("Event active • "..tostring(world:GetAttribute("ActiveEventAnnounce") or raw))
+        end
+    end
+    local note=id=="deathnote" or world:FindFirstChild("DeathNoteEventFX")
+    local star=id=="starstudent" or id=="cometshower" or id=="cometstar" or world:FindFirstChild("StarEventFX")
+    if opt.huntNote and note and now>=(drops.done.Note or 0) then return "Note","Death Note",healMaps.Shibuya,"Shibuya" end
+    if opt.huntStar and star and now>=(drops.done.Star or 0) then return "Star","Comet",healMaps["Route 1"],"Route 1" end
+end
+function drops.runPriority()
+    local now=os.clock()
+    local id,title,dest,zone=drops.watch()
+    if trainers.eventUntil and not inBattle() and now>trainers.eventUntil then trainers.eventUntil=nil end
+    local raid=trainers.hunt.session or trainers.raidDrop or player:GetAttribute("InRaid")
+    if drops.lastInput and now>(trainers.eventUntil or 0) then drops.lastInput=nil end
+    if drops.lastInput and not drops.lastInput:IsDescendantOf(world) then
+        trainers.eventAlert("Pickup disappeared after interaction • "..trainers.eventName)
+        drops.lastInput=nil
+    end
+    if inBattle() then
+        if not raid and trainers.eventUntil and now<trainers.eventUntil and not trainers.eventFight then
+            trainers.eventFight=true
+            trainers.eventUntil=nil
+            trainers.eventAlert("Battle started • "..trainers.eventName)
+        end
+        return false
+    end
+    if trainers.eventFight then
+        trainers.eventFight=nil
+        trainers.eventUntil=now+5
+        trainers.eventAlert("Battle ended • "..trainers.eventName)
+    end
+    if raid or paused then return false end
+    if drops.priority~=title then
+        drops.priority=title
+        drops.pending=nil
+        drops.best=nil
+        drops.nextScan=0
+        drops.emptyAt=nil
+        drops.attempts={}
+        trainers.hunt.wantHop=nil
+        trainers.hunt.next=0
+    end
+    if travelling or trainers.hunt.busy or opt.fly then return false end
+    if trainers.eventUntil and now<trainers.eventUntil then
+        if visible(at(pg,"World","DialogueBubble","Bubble")) then
+            trainers.continueText(at(pg,"World","DialogueBubble","Bubble"))
+            return true
+        end
+        if advance(at(pg,"BattleNotify")) or advance(at(pg,"Battle","LevelUp_Ui")) then return true end
+        if not id then return true end
+    end
+    if not id then return false end
+    if visible(at(pg,"World","DialogueBubble","Bubble")) then trainers.continueText(at(pg,"World","DialogueBubble","Bubble")); return true end
+    local m=currentMap()
+    local root,h=rig()
+    if not m or not root or not h or player:GetAttribute("InCutscene") then return true end
+    if m.Name~=dest then
+        local path=mapPath(dest)
+        if not path then drops.done[id]=now+15; say("No route to "..zone); return true end
+        travelTask(function()
+            local function valid() return active and not paused and not inBattle() and drops.watch()==id end
+            if not followMaps(path,dest,zone,false,valid) and valid() then drops.done[id]=os.clock()+15 end
+        end)
+        return true
+    end
+    drops.scan(root)
+    local d=drops.pending or drops.best
+    if d and (drops.attempts[d.part] or 0)<3 then
+        local before=drops.retry[d.part]
+        drops.step(root,h)
+        if drops.retry[d.part]~=before then drops.attempts[d.part]=(drops.attempts[d.part] or 0)+1 end
+    elseif d then
+        drops.retry[d.part]=now+60
+        drops.best=nil
+        drops.pending=nil
+    end
+    drops.emptyAt=drops.emptyAt or now
+    if now-drops.emptyAt>14 and not drops.pending and not drops.held then
+        drops.done[id]=now+60
+        trainers.debug("Events",id,title.." - no more reachable pickups; recheck in 60s")
+    end
+    return true
+end
 function trainers.hunt.setup()
     local H=trainers.hunt
     local page=win:Tab({Title="Boss Hunt",Icon="swords"})
@@ -4933,11 +5034,12 @@ function trainers.hunt.setup()
             opt.dropTargets=clean
             pcall(saveConfig)
         end})
-        page:Input({Title="Discord Webhook • Boss Drops",Desc="Sends caught boss drops here. Selected targets ping @everyone.",Value=opt.dropWebhook or "",Placeholder="https://discord.com/api/webhooks/...",Callback=function(value)
+        page:Input({Title="Discord Webhook • All Events",Desc="Event starts, pickups, raid results and catches. Selected catches ping @everyone.",Value=opt.dropWebhook or "",Placeholder="https://discord.com/api/webhooks/...",Callback=function(value)
             local url=tostring(value or ""):match("^%s*(.-)%s*$")
             opt.dropWebhook=url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") or ""
             pcall(saveConfig)
         end})
+        button(page,"Test Event Webhook","Send a test without mentions.",function() trainers.eventAlert("Webhook test",false,true) end)
     end
     local function clockText(m)
         local spot=m:FindFirstChild("AncientGiantRaidTimer",true)
@@ -5199,7 +5301,7 @@ function trainers.hunt.setup()
         local miss=H.miss
         if not miss then miss={}; H.miss=miss end
         local function valid()
-            if not entering and not checkedMeteor and opt.huntDabura and meteorActive() then
+            if not entering and (drops.watch() or (not checkedMeteor and opt.huntDabura and meteorActive())) then
                 H.recheck=true
                 return false
             end
@@ -5263,6 +5365,7 @@ function trainers.hunt.setup()
                     if found then
                         miss[b]=nil
                         if not profile then log("Save "..key(b).." party first"); return end
+                        if not H.alertedBoss or H.alertedBoss~=b then trainers.eventAlert("Boss available • "..b); H.alertedBoss=b end
                         entering=true
                         local err=prepare(b,profile,valid)
                         if err then log(b.." • "..err,true) end
@@ -6387,20 +6490,39 @@ function trainers.hordeAlert(msg)
         end
     end)
 end
-function trainers.dropAlert(drop)
+function trainers.eventAlert(message,ping,test)
     local url=tostring(opt.dropWebhook or "")
-    if not url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") then return end
-    local name=tostring(drop.name or "Unknown")
-    local target=table.find(type(opt.dropTargets)=="table" and opt.dropTargets or {},name)~=nil
-    local shiny=drop.shiny and "Shiny " or ""
-    local content=(target and "@everyone " or "").."Boss drop caught • "..shiny..name.." | Map: "..tostring(player:GetAttribute("CurrentMap")).." | Job: "..game.JobId
-    local body=http:JSONEncode({content=content,allowed_mentions={parse=target and {"everyone"} or {}}})
+    if not url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") then
+        if test then notify("Enter a valid Discord webhook URL first.") end
+        return
+    end
+    local content=(ping and "@everyone " or "")..message.." | Map: "..tostring(player:GetAttribute("CurrentMap")).." | Job: "..game.JobId
+    local body=http:JSONEncode({content=content,allowed_mentions={parse=ping and {"everyone"} or {}}})
     task.spawn(function()
-        local ok,r=pcall(request,{Url=url,Method="POST",Headers={["Content-Type"]="application/json"},Body=body})
-        if active and not (ok and r and tonumber(r.StatusCode) and r.StatusCode>=200 and r.StatusCode<300) then
-            notify("Discord drop alert failed. Check the webhook URL.")
+        for n=1,2 do
+            local ok,r=pcall(request or http_request,{Url=url,Method="POST",Headers={["Content-Type"]="application/json"},Body=body})
+            local code=ok and type(r)=="table" and tonumber(r.StatusCode or r.Status)
+            if code and code>=200 and code<300 then
+                if test then notify("Discord test delivered") end
+                print("[Aqua][Webhook] Delivered",code)
+                return
+            end
+            if code==429 and n==1 then
+                local parsed,data=pcall(function() return http:JSONDecode(r.Body) end)
+                task.wait(math.clamp(tonumber(parsed and type(data)=="table" and data.retry_after or 3) or 3,1,30))
+            else
+                local reason=code and ("HTTP "..code) or "Request failed"
+                warn("[Aqua][Webhook] "..reason)
+                if active then notify("Discord: "..reason) end
+                return
+            end
         end
     end)
+end
+function trainers.dropAlert(drop)
+    local name=tostring(drop.name or "Unknown")
+    local ping=table.find(opt.dropTargets or {},name)~=nil
+    trainers.eventAlert("Boss drop caught • "..(drop.shiny and "Shiny " or "")..name,ping)
 end
 function trainers.skipHorde()
     if not inBattle() or player:GetAttribute("InRaid") or tostring(player:GetAttribute("BattleKind")):lower()~="horde" then
@@ -6473,6 +6595,10 @@ local function raidCeremony()
     local now=os.clock()
     local canLeave=usable(leave)
     local canCatch=usable(battle)
+    if canCatch and not session.offerReported then
+        session.offerReported=true
+        trainers.eventAlert(boss.." • catch encounter available")
+    end
     if not canLeave and not canCatch then
         trainers.raidWaitAt=trainers.raidWaitAt or now
         if now-trainers.raidWaitAt>30 then return false end
@@ -6496,6 +6622,7 @@ local function raidCeremony()
     if canCatch or (trainers.raidDrop and not trainers.raidDrop.seen) then return true end
     if now-started<10 then return true end
     if not canLeave then return true end
+    if not session.offerReported then session.offerReported=true; trainers.eventAlert(boss.." • no catch offer detected") end
     if now<(trainers.raidExitAt or 0) then return true end
     trainers.raidExitAt=now+2
     local sent=click(leave,function() return usable(leave) end)
@@ -6547,6 +6674,10 @@ local function update()
     end
     switches.sync()
     local raid=trainers.hunt.session
+    if raid and raid.seen and not inBattle() and not raid.endReported then
+        raid.endReported=true
+        trainers.eventAlert(raid.boss.." • raid battle ended")
+    end
     if not paused and (trainers.raidDrop or (raid and raid.seen)) then
         if not inBattle() and visible(at(pg,"World","DialogueBubble","Bubble")) and not visible(at(mainUI("ConfirmBox_Ui"),"Box")) then
             if ready() and os.clock()>=busyUntil then trainers.continueText(at(pg,"World","DialogueBubble","Bubble")) end
@@ -6559,6 +6690,13 @@ local function update()
                 if screen:IsA("ScreenGui") and screen.Enabled then
                     local name=screen.Name:lower()
                     if name:find("raid") or name:find("battlereward") or name:find("battleresult") then
+                        if raid and not raid.rewardReported and (name:find("reward") or name:find("result")) then
+                            local lines={}
+                            for _,v in ipairs(screen:GetDescendants()) do
+                                if v:IsA("TextLabel") and visible(v) and v.Text~="" and #lines<12 then table.insert(lines,v.Text:sub(1,70)) end
+                            end
+                            if #lines>0 then raid.rewardReported=true; trainers.eventAlert(raid.boss.." • reward screen • "..table.concat(lines," | ")) end
+                        end
                         if advance(screen) then return end
                         if name:find("reward") or name:find("result") then
                             for _,key in ipairs({"Claim","ClaimButton","Collect","CollectButton","OK","OkButton"}) do
@@ -6579,6 +6717,7 @@ local function update()
         return
     end
     if trainers.rollStep() then halt(); return end
+    if drops.runPriority() then halt(); return end
     if trainers.hunt.tick() then halt(); return end
     drops.scan(rig())
     if not opt.eventAuto or paused or inBattle() or travelling then drops.pending=nil end
@@ -6589,7 +6728,7 @@ local function update()
     performance(false)
     showPlayers(root)
     if not inBattle() or not opt.weaken then soften.state=nil end
-    if not inBattle() or not (opt.battle or trainers.hunt.session) then recovery.pp=nil; recovery.spent=nil end
+    if not inBattle() or not (opt.battle or trainers.eventFight or trainers.hunt.session) then recovery.pp=nil; recovery.spent=nil end
     if not inBattle() and (target or lastBattle) then resetBattle() end
     if trainers.prompt(at(mainUI("ConfirmBox_Ui"),"Box")) then return end
     if trainers.advanceBattle() then return end
@@ -6622,7 +6761,7 @@ local function update()
     if not inBattle() and trainers.refresh then trainers.refresh(false) end
     if learn.step() then halt(); return end
     if not paused and openStats() then return end
-    if not (trainers.raidDrop or trainers.hunt.session or opt.eventAuto or trainers.on or opt.farm or opt.battle or opt.sideQuest or opt.catch or opt.talk or opt.swap or opt.ending or opt.collect or #picks()>0) and not paused then
+    if not (trainers.eventFight or trainers.raidDrop or trainers.hunt.session or opt.eventAuto or trainers.on or opt.farm or opt.battle or opt.sideQuest or opt.catch or opt.talk or opt.swap or opt.ending or opt.collect or #picks()>0) and not paused then
         halt()
         say("Ready")
         return
