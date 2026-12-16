@@ -75,7 +75,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.1.0",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.1.1",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 local opt={huntGiant=false,huntDabura=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
@@ -4834,6 +4834,15 @@ function trainers.hunt.setup()
         local b=boss
         local d=defs[b]
         toggle(page,"Auto Hunt "..b,d.flag,"Equip saved party, heal and join this raid.")
+        if b=="Dabura" then
+            local function eventText()
+                return workspace:GetAttribute("MeteorCrashMap")~=nil and "ACTIVE" or "INACTIVE"
+            end
+            local eventInfo=page:Paragraph({Title="Meteor Crash",Desc=eventText()})
+            connect(workspace:GetAttributeChangedSignal("MeteorCrashMap"),function()
+                describe(eventInfo,eventText())
+            end)
+        end
         choice(page,b.." Loader",b.."Loader",{"1","2","3"})
         local summary=page:Paragraph({Title=b.." party and moves",Desc="No party saved"})
         local function render()
