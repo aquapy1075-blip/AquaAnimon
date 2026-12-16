@@ -77,7 +77,7 @@ end
 local travelling=false
 local trainers={webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
-local opt={huntGiant=false,huntDabura=false,huntHop=false,GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
+local opt={huntGiant=false,huntDabura=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
@@ -142,6 +142,26 @@ function trainers.debug(group,key,msg,failed)
     trainers.logTimes[tag]=now
     local line="[Aqua]["..group.."] "..msg
     if failed then warn(line) else print(line) end
+end
+function trainers.signalClick(btn,guard)
+    if type(getconnections)~="function" or not usable(btn) then return false end
+    local fired=false
+    for _,signal in ipairs({btn.Activated,btn.MouseButton1Click}) do
+        local ok,list=pcall(getconnections,signal)
+        if ok and type(list)=="table" then
+            for _,c in ipairs(list) do
+                local fn=c.Function
+                if type(fn)=="function" then
+                    if guard and not guard() then return fired end
+                    fired=true
+                    local good,err=pcall(fn)
+                    if not good then trainers.debug("Input","click",btn.Name.." handler error: "..tostring(err),true) end
+                end
+            end
+        end
+        if fired then break end
+    end
+    return fired
 end
 trainers.blockedPoints={}
 function trainers.pointBlocked(pos)
@@ -228,8 +248,28 @@ local clickPoints={{.5,.5}}
 local wideClickPoints={{.5,.5},{.25,.5},{.75,.5},{.12,.5},{.88,.5},{.5,.25},{.5,.75},{.25,.75},{.75,.75},{.35,.35},{.65,.35}}
 local function click(btn,guard)
     if not btn or not ready() or os.clock()<busyUntil then return false end
+    if not usable(btn) then return false end
     local wide=btn.Name:match("^Move%d$") or btn.Name=="Fight" or btn.Name=="Hit" or btn.Name=="Swap" or btn.Name=="YesButton" or btn.Name=="NoButton" or btn.Name=="PlayButton" or btn.Name=="PlayHit" or btn.Name=="Exit" or btn.Name:lower():find("continue") or btn.Name=="MenuClickCatcher"
-    if not supported or not virtual then say("Virtual input unavailable"); return false end
+    local function fallback()
+        if trainers.signalClick(btn,guard) then
+            busyUntil=os.clock()+.9
+            return true
+        end
+        return false
+    end
+    if not focused() then
+        if fallback() then return true end
+        if os.clock()>=(trainers.focusAt or 0) then
+            trainers.focusAt=os.clock()+30
+            trainers.debug("Input","focus","Focus the Roblox window to continue",true)
+            say("Focus the Roblox window")
+        end
+        return false
+    end
+    if not supported or not virtual then
+        if fallback() then return true end
+        say("Virtual input unavailable"); return false
+    end
     for _,fraction in ipairs(wide and wideClickPoints or clickPoints) do
         local pos=clickable(btn,fraction[1],fraction[2])
         if pos then
@@ -240,6 +280,7 @@ local function click(btn,guard)
         end
     end
     busyUntil=os.clock()+.32
+    if fallback() then return true end
     return false
 end
 local templates=at(game:GetService("ReplicatedStorage"),"Assets","Animons","AnimonBattleModels")
@@ -797,6 +838,18 @@ local function battleStep()
     local panel=at(b,"EnemyPanel")
     if dual and not visible(panel) then panel=at(b,"EnemyPanel2") end
     if (kind~="raid" and kind~="horde" and not visible(panel)) or os.clock()-seenAt<1.4 then say("Waiting for opponent"); return end
+    if drop and enemy and drop.watched~=enemy then
+        drop.watched=enemy
+        drop.name=enemy.Name:gsub("%s*%(Shiny%)$","")
+        drop.shiny=enemy:GetAttribute("Shiny")==true or enemy:GetAttribute("IsShiny")==true or identify(enemy,panel)=="shiny"
+        if drop.conn then pcall(function() drop.conn:Disconnect() end) end
+        drop.conn=enemy:GetAttributeChangedSignal("BattleCaught"):Connect(function()
+            if enemy:GetAttribute("BattleCaught") and not drop.reported then
+                drop.reported=true
+                trainers.dropAlert(drop)
+            end
+        end)
+    end
     local function readRarity()
         if dual then
             for _,key in ipairs({"EnemyPanel","EnemyPanel2"}) do
@@ -824,7 +877,10 @@ local function battleStep()
     local rarity=readRarity()
     if kind=="horde" and rarity=="unknown" then say("Checking horde"); return end
     local action=decision(kind,rarity,confirmedForBattle(rarity),opt)
-    if enemy and enemy:GetAttribute("BattleCaught") then pendingThrow=nil; throwHistory[enemy]=nil; return end
+    if enemy and enemy:GetAttribute("BattleCaught") then
+        if drop and not drop.reported then drop.reported=true; trainers.dropAlert(drop) end
+        pendingThrow=nil; throwHistory[enemy]=nil; return
+    end
     local wanted=selected(enemy) and kind=="wild"
     if drop and enemy then wanted=true end
     if wanted then action="catch" end
@@ -2282,7 +2338,1068 @@ local function updateDamageLabels()
         end
     end
 end
-local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+-- Kamio Mint v2 | adapter for the existing controller
+local WindUI=(function()
+local Kamio={}
+function Kamio:CreateWindow(config)
+ local callbacks={destroy={},open={},close={}}
+ local function emit(kind)
+  for _,fn in ipairs(callbacks[kind]) do pcall(fn) end
+ end
+local players=game:GetService("Players")
+local runService=game:GetService("RunService")
+local player=players.LocalPlayer
+if not player and runService:IsClient() then
+ players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+ player=players.LocalPlayer
+end
+if not player then
+ warn("[Kamio] Use a LocalScript and start Play (F5). A server Script cannot show this menu.")
+ return
+end
+local pg=player:WaitForChild("PlayerGui")
+local input=game:GetService("UserInputService")
+local tween=game:GetService("TweenService")
+local gui=Instance.new("ScreenGui")
+gui.Name="KamioMintLoading"
+gui.ResetOnSpawn=false
+gui.IgnoreGuiInset=true
+gui.DisplayOrder=2147483647
+gui.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
+gui.Enabled=true
+
+local stopped=false
+-- Screens the game creates for battle and cutscenes sit in PlayerGui at the
+-- same top display order, so keep the menu in the executor's hidden UI layer.
+local container=pg
+local hidden=select(2,pcall(function() return gethui() end))
+if typeof(hidden)=="Instance" then
+ container=hidden
+else
+ local core=select(2,pcall(function() return game:GetService("CoreGui") end))
+ if typeof(core)=="Instance" then
+  local ok=pcall(function() gui.Parent=core end)
+  if ok and gui.Parent==core then container=core end
+ end
+end
+local attached=pcall(function() gui.Parent=container end)
+if not attached or gui.Parent~=container then
+ container=pg
+ gui.Parent=pg
+end
+
+local function bringForward()
+ if stopped then return end
+ if gui.Parent~=container then
+  local ok=pcall(function() gui.Parent=container end)
+  if not ok or gui.Parent~=container then container=pg; gui.Parent=pg end
+ end
+ gui.Enabled=true
+ if container~=pg then
+  gui.DisplayOrder=2147483647
+  return
+ end
+ local order=10000
+ for _,other in ipairs(pg:GetChildren()) do
+  if other~=gui and other:IsA("ScreenGui") and other.Enabled then
+   order=math.max(order,other.DisplayOrder+1)
+  end
+ end
+ gui.DisplayOrder=math.min(order,2147483647)
+ local seen=false
+ for _,other in ipairs(pg:GetChildren()) do
+  if other==gui then
+   seen=true
+  elseif seen and other:IsA("ScreenGui") and other.Enabled and other.DisplayOrder>=gui.DisplayOrder then
+   gui.Parent=nil
+   gui.Parent=pg
+   return
+  end
+ end
+end
+local rgb,xy=Color3.fromRGB,UDim2.fromOffset
+local mint,white,muted=rgb(65,246,180),rgb(241,244,247),rgb(194,199,208)
+local base,side,dark=rgb(12,13,16),rgb(17,18,22),rgb(22,23,28)
+local line,field=rgb(39,41,48),rgb(33,35,41)
+local selected,dim=rgb(20,51,43),rgb(168,175,188)
+local regularFont,boldFont=Enum.Font.SourceSans,Enum.Font.SourceSansBold
+pcall(function()
+ regularFont,boldFont=Enum.Font.BuilderSansMedium,Enum.Font.BuilderSansBold
+end)
+local function new(kind,parent,props)
+ local o=Instance.new(kind)
+ for k,v in pairs(props) do o[k]=v end
+ o.Parent=parent
+ return o
+end
+local function round(o,r)
+ new("UICorner",o,{CornerRadius=UDim.new(0,r)})
+end
+local function box(p,x,y,w,h,c,r,kind)
+ local o=new(kind or "Frame",p,{Position=xy(x,y),Size=xy(w,h),BorderSizePixel=0,BackgroundColor3=c or dark,BackgroundTransparency=c and 0 or 1})
+ if r then round(o,r) end
+ return o
+end
+local function label(p,s,x,y,w,h,size,c,bold,kind)
+ local o=box(p,x,y,w,h,nil,nil,kind or "TextLabel")
+ o.Text=s
+ o.TextSize=math.max(12,size<=13 and size+1 or size)
+ o.TextColor3=c or white
+ o.Font=bold and boldFont or regularFont
+ o.TextXAlignment=Enum.TextXAlignment.Left
+ o.TextTruncate=Enum.TextTruncate.AtEnd
+ return o
+end
+local function button(p,s,x,y,w,h,fn,c)
+ local o=label(p,s,x,y,w,h,15,c,true,"TextButton")
+ o.TextXAlignment=Enum.TextXAlignment.Center
+ o.AutoButtonColor=false
+ o.Activated:Connect(fn)
+ round(o,7)
+ o.MouseEnter:Connect(function() o.TextColor3=c==side and side or mint end)
+ o.MouseLeave:Connect(function() o.TextColor3=c or white end)
+ return o
+end
+local function solid(o,c)
+ o.BackgroundColor3=c
+ o.BackgroundTransparency=0
+ return o
+end
+local function stroke(o)
+ new("UIStroke",o,{Color=line,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
+end
+local function tint(object,properties)
+ tween:Create(object,TweenInfo.new(.15,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),properties):Play()
+end
+-- Icons use native UI shapes, independent of font coverage and asset loading.
+local function icon(parent,key,x,y,color)
+ local holder=box(parent,x,y,20,20)
+ holder.Name="Icon"
+ local function bar(cx,cy,w,h,angle)
+  local part=box(holder,cx,cy,w,h,color,20)
+  part.AnchorPoint=Vector2.new(.5,.5)
+  part.Rotation=angle or 0
+  return part
+ end
+ local function lineTo(ax,ay,bx,by)
+  local dx,dy=bx-ax,by-ay
+  bar((ax+bx)/2,(ay+by)/2,math.sqrt(dx*dx+dy*dy)+1,2,math.deg(math.atan2(dy,dx)))
+ end
+ if key=="home" then
+  lineTo(2,9,10,2) lineTo(10,2,18,9)
+  bar(4,13,2,10) bar(16,13,2,10)
+  bar(10,17,14,2) bar(10,15,2,5)
+ elseif key=="person" then
+  bar(10,6,8,8) bar(10,15,15,7)
+ elseif key=="leaf" then
+  lineTo(2,18,13,7)
+  lineTo(5,14,4,10) lineTo(4,10,7,6) lineTo(7,6,17,3)
+  lineTo(17,3,15,13) lineTo(15,13,11,16) lineTo(11,16,6,15)
+ elseif key=="compass" then
+  lineTo(3,17,8,6) lineTo(8,6,17,3)
+  lineTo(17,3,13,13) lineTo(13,13,3,17)
+  bar(10,10,4,4)
+ elseif key=="pulse" then
+  lineTo(1,11,5,11) lineTo(5,11,8,3) lineTo(8,3,12,17)
+  lineTo(12,17,15,9) lineTo(15,9,19,9)
+ elseif key=="keys" then
+  bar(10,4,18,2) bar(10,16,18,2) bar(1,10,2,13) bar(19,10,2,13)
+  for i=0,2 do bar(6+i*4,8,2,2) end
+  bar(10,12,8,2)
+ elseif key=="search" then
+  for i=0,11 do
+   local a,b=i*math.pi/6,(i+1)*math.pi/6
+   lineTo(8+6*math.cos(a),8+6*math.sin(a),8+6*math.cos(b),8+6*math.sin(b))
+  end
+  lineTo(13,13,18,18)
+ elseif key=="spark" then
+  bar(10,10,2,18)
+  bar(10,10,16,2)
+  bar(10,10,5,11)
+  bar(10,10,10,5)
+  bar(10,10,7,7)
+ elseif key=="up" then
+  lineTo(10,3,10,18)
+  lineTo(5,8,10,3)
+  lineTo(15,8,10,3)
+ elseif key=="eye" then
+  for i=0,11 do
+   local a,b=i*math.pi/6,(i+1)*math.pi/6
+   lineTo(10+9*math.cos(a),10+6*math.sin(a),10+9*math.cos(b),10+6*math.sin(b))
+  end
+  bar(10,10,5,5)
+ elseif key=="crossed" then
+  for _,sign in ipairs({-1,1}) do
+   lineTo(10-7*sign,17,10+7*sign,3)
+   lineTo(10-7*sign,12,10-2*sign,17)
+   lineTo(10+4*sign,4,10+7*sign,3)
+  end
+ elseif key=="bars" then
+  for i=0,2 do bar(10-2*i,5+5*i,16-4*i,2) end
+ elseif key=="gear" then
+  for i=0,7 do
+   local a=i*math.pi/4
+   bar(10+7*math.cos(a),10+7*math.sin(a),4,3,i*45)
+   bar(10+5*math.cos(a),10+5*math.sin(a),3,5,i*45)
+  end
+ elseif key=="down" then
+  lineTo(5,8,10,13)
+  lineTo(10,13,15,8)
+ elseif key=="close" then
+  bar(10,10,15,2,45)
+  bar(10,10,15,2,-45)
+ elseif key=="minus" then
+  bar(10,10,13,2)
+
+ end
+ return holder
+end
+local function recolor(holder,color)
+ for _,piece in ipairs(holder:GetChildren()) do piece.BackgroundColor3=color end
+end
+local function actionIcon(btn,key)
+ local holder=icon(btn,key,7,7,white)
+ btn.MouseEnter:Connect(function() recolor(holder,mint) end)
+ btn.MouseLeave:Connect(function() recolor(holder,white) end)
+end
+local function centerText(parent,s,x,y,w,h,n,c)
+ local t=label(parent,s,x,y,w,h,n,c,true)
+ t.TextXAlignment=Enum.TextXAlignment.Center
+ return t
+end
+local guiInset=36
+pcall(function() guiInset=game:GetService("GuiService"):GetGuiInset().Y end)
+guiInset=math.max(guiInset,36)
+local root=box(gui,0,0,0,0)
+root.Name="Surface"
+root.Size=UDim2.fromScale(1,1)
+local win=box(root,0,0,836,550,base,13)
+win.Name="Window"
+win.Visible=true
+win.AnchorPoint=Vector2.new(.5,.5)
+win.Position=UDim2.fromScale(.5,.5)
+stroke(win)
+win.UIStroke.Color=rgb(57,59,65)
+local scale=new("UIScale",win,{})
+local nav=box(win,0,0,180,550,side,13)
+box(nav,153,0,27,550,side)
+box(nav,179,0,1,550,line)
+local brand=box(win,16,15,33,33)
+local function slash(x,y,w,h,r)
+ local part=box(brand,x,y,w,h,mint,2)
+ part.AnchorPoint=Vector2.new(.5,.5)
+ part.Rotation=r
+end
+slash(7,16,6,24,12)
+slash(20,11,22,6,-41)
+slash(20,23,17,6,46)
+label(win,"Kamio",56,14,77,34,21,white,true)
+local version=solid(centerText(win,"v2",132,22,27,18,10,mint),selected)
+round(version,5)
+box(nav,15,62,150,1,line)
+box(nav,15,482,150,1,line)
+local status=box(nav,14,494,157,42)
+local avatar=box(status,0,3,36,36,selected,20)
+centerText(avatar,string.upper(player.Name:sub(1,1)),0,0,36,36,16,mint)
+local edge=box(status,25,26,14,14,side,8)
+local dot=box(edge,3,3,8,8,muted,6)
+label(status,player.DisplayName,47,0,108,22,13,white,true)
+local state=label(status,"Idle",47,22,54,18,11,muted)
+local meter=label(status,"",98,22,54,18,11,muted)
+meter.TextXAlignment=Enum.TextXAlignment.Right
+local function watch(key,initial,fn)
+ gui:SetAttribute(key,initial)
+ local function sync() fn(gui:GetAttribute(key)) end
+ gui:GetAttributeChangedSignal(key):Connect(sync)
+ sync()
+end
+watch("Status","Idle",function(v) state.Text=tostring(v) dot.BackgroundColor3=v=="Idle" and muted or mint end)
+local title=label(win,"Farming",199,4,270,33,21,white,true)
+local author=label(win,"",199,35,270,21,12,muted)
+local function statusText(value)
+ author.Text=tostring(value or "")
+ gui:SetAttribute("Status",author.Text:match("^([^•]+)") or "Idle")
+end
+statusText(config.Author)
+local searchShell=box(win,479,15,210,34,side,8)
+stroke(searchShell)
+icon(searchShell,"search",10,7,dim)
+local search=label(searchShell,"",38,0,162,34,13,white,false,"TextBox")
+search.Focused:Connect(function() tint(searchShell.UIStroke,{Color=mint}) end)
+search.FocusLost:Connect(function() tint(searchShell.UIStroke,{Color=line}) end)
+search.PlaceholderText="Search controls"
+search.PlaceholderColor3=dim
+search.ClearTextOnFocus=false
+local body=box(win,196,65,632,472,nil,nil,"ScrollingFrame")
+body.Name="Controls"
+body.CanvasSize=xy(0,0)
+body.ScrollBarThickness=3
+body.ScrollBarImageColor3=rgb(76,79,87)
+body.ScrollingDirection=Enum.ScrollingDirection.Y
+local panelScale,dialogScale,panel
+local confirming=false
+local drag,start,origin,slide
+local connections={}
+local function listen(event,fn)
+ table.insert(connections,event:Connect(fn))
+end
+local function cleanup()
+ if stopped then return end
+ stopped=true
+ drag,slide=nil,nil
+ for _,connection in ipairs(connections) do connection:Disconnect() end
+ table.clear(connections)
+ emit("destroy")
+end
+gui.Destroying:Connect(cleanup)
+
+-- Keep the main window's drag limits independent of the floating shortcuts.
+local function fit(pos)
+ local size=root.AbsoluteSize
+ if size.X<1 or size.Y<1 then return end
+ local factor=math.clamp(math.min((size.X-12)/836,(size.Y-12)/550),.01,1)
+ scale.Scale=factor
+ if panelScale then panelScale.Scale=math.clamp(math.min((size.X-16)/262,(size.Y-16)/202),.1,1) end
+ if dialogScale then dialogScale.Scale=math.clamp(math.min((size.X-16)/360,(size.Y-16)/176),.1,1) end
+ local x,y=418*factor,275*factor
+ local px=math.round(pos and pos.X or size.X/2)
+ local py=math.round(pos and pos.Y or size.Y/2)
+ win.Position=xy(math.clamp(px,x,math.max(x,size.X-x)),math.clamp(py,y,math.max(y,size.Y-y)))
+end
+local function center() fit(nil) end
+root:GetPropertyChangedSignal("AbsoluteSize"):Connect(center)
+center()
+win.ZIndex=6
+local function setWindow(show)
+ if stopped or confirming then return end
+ drag,slide=nil,nil
+ body.ScrollingEnabled=true
+ if show then bringForward() end
+ if win.Visible~=show then
+  win.Visible=show
+  emit(show and "open" or "close")
+ end
+end
+local minimize=solid(button(win,"",741,15,34,34,function() setWindow(false) end),side)
+minimize.Name="Minimize"
+actionIcon(minimize,"minus")
+local open=solid(button(root,"K",12,guiInset+8,44,44,function() setWindow(true) end,mint),side)
+open.TextSize=21
+open.Name="Restore"
+open.Visible=false
+open.ZIndex=7
+win:GetPropertyChangedSignal("Visible"):Connect(function() open.Visible=not win.Visible end)
+
+local shade=box(root,0,0,0,0,rgb(0,0,0),nil,"TextButton")
+shade.Name="ExitConfirmation"
+shade.Size=UDim2.fromScale(1,1)
+shade.BackgroundTransparency=.38
+shade.Text=""
+shade.AutoButtonColor=false
+shade.Active=true
+shade.Visible=false
+shade.ZIndex=10
+local dialog=box(shade,0,0,360,176,dark,13)
+dialog.AnchorPoint=Vector2.new(.5,.5)
+dialog.Position=UDim2.fromScale(.5,.5)
+dialogScale=new("UIScale",dialog,{Scale=1})
+stroke(dialog)
+label(dialog,"Exit Kamio?",22,15,314,32,20,white,true)
+label(dialog,"This will close the menu and stop the script.",22,54,320,21,13,white)
+label(dialog,"Run the script again to reopen Kamio.",22,77,320,21,13,muted)
+local function confirmation(on)
+ if stopped then return end
+ confirming=on
+ drag,slide=nil,nil
+ body.ScrollingEnabled=true
+ win.Interactable=not on
+ panel.Interactable=not on
+ shade.Visible=on
+end
+local cancel=solid(button(dialog,"Cancel",20,118,154,38,function() confirmation(false) end),field)
+cancel.Name="Cancel"
+local exit=solid(button(dialog,"Exit Kamio",186,118,154,38,function()
+ if not confirming or stopped then return end
+ cleanup()
+ gui:Destroy()
+end,side),rgb(255,124,129))
+exit.Name="ConfirmExit"
+local close=solid(button(win,"",783,15,34,34,function() confirmation(true) end),side)
+close.Name="Exit"
+actionIcon(close,"close")
+
+local function recover()
+ if stopped then return end
+ if confirming then confirmation(false) end
+ root.Visible=true
+ setWindow(true)
+ center()
+end
+local service=game:GetService("GuiService")
+listen(service.MenuClosed,function()
+ if stopped then return end
+ bringForward()
+ root.Visible=true
+ if win.Visible then
+  fit(Vector2.new(win.Position.X.Offset,win.Position.Y.Offset))
+ else
+  open.Visible=true
+ end
+end)
+listen(service.MenuOpened,function()
+ if stopped then return end
+ bringForward()
+ root.Visible=true
+ if not win.Visible then open.Visible=true end
+end)
+listen(pg.ChildAdded,function(other)
+ if stopped or other==gui or not other:IsA("ScreenGui") then return end
+ bringForward()
+end)
+pcall(function()
+ listen(player:GetAttributeChangedSignal("InBattle"),bringForward)
+end)
+if container~=pg then
+ pcall(function()
+  listen(container.ChildAdded,function(other)
+   if stopped or other==gui then return end
+   bringForward()
+  end)
+ end)
+end
+local function pressed(i)
+ return not confirming and not stopped and (i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch)
+end
+local grip=box(win,12,1,451,61)
+grip.Active=true
+grip.InputBegan:Connect(function(i)
+ if pressed(i) then
+  drag=i start=i.Position origin=Vector2.new(win.Position.X.Offset,win.Position.Y.Offset)
+ end
+end)
+
+listen(input.InputChanged,function(i)
+ local active=drag or slide and slide.input
+ if not active or not (i==active or (active.UserInputType==Enum.UserInputType.MouseButton1 and i.UserInputType==Enum.UserInputType.MouseMovement)) then return end
+ if drag then fit(origin+Vector2.new(i.Position.X-start.X,i.Position.Y-start.Y))
+ else slide.update(i.Position.X) end
+end)
+listen(input.InputEnded,function(i)
+ if drag==i then drag=nil end
+ if slide and slide.input==i then slide=nil body.ScrollingEnabled=true end
+end)
+listen(input.InputBegan,function(i,used)
+ if used or input:GetFocusedTextBox() then return end
+ if i.KeyCode==Enum.KeyCode.Home then recover()
+ elseif i.KeyCode==Enum.KeyCode.RightShift then setWindow(not win.Visible) end
+end)
+local pages,links={},{}
+local current="Farming"
+local render
+local sectionIcons={Encounters="crossed",Movement="up",Profile="person",Players="person",Monitor="pulse",Interface="gear",Session="bars",Location="compass",Display="eye",Shortcuts="keys",Welcome="home",Speeds="pulse",Methods="gear"}
+local function section(p,heading,column)
+ local frame=box(body,2,2,304,42,dark,10)
+ frame.Visible=false
+ stroke(frame)
+ icon(frame,sectionIcons[heading] or "spark",15,11,mint)
+ label(frame,heading,44,0,212,42,15,white,true)
+ box(frame,14,41,276,1,line)
+ local group={frame=frame,rows={},key=string.lower(heading),column=column or 1}
+ local arrow=icon(frame,"down",271,11,dim)
+ group.arrow=arrow
+ local headingButton=button(frame,"",0,0,304,42,function()
+  group.closed=not group.closed
+  render()
+ end)
+ headingButton.Name="Disclosure"
+ headingButton.MouseEnter:Connect(function() recolor(arrow,mint) end)
+ headingButton.MouseLeave:Connect(function() recolor(arrow,dim) end)
+ table.insert(p.sections,group)
+ return group
+end
+local empty=label(body,"No matching controls",12,10,500,40,14,muted)
+render=function()
+ local q=string.lower(search.Text)
+ local y={2,2}
+ title.Text=current
+ for name,p in pairs(pages) do
+  local active=name==current
+  for _,group in ipairs(p.sections) do
+   local offset=42
+   local matched=false
+   local collapsed=group.closed and q==""
+   local last
+   for _,r in ipairs(group.rows) do
+    local show=active and (string.find(group.key,q,1,true)~=nil or string.find(r.key,q,1,true)~=nil)
+    matched=matched or show
+    r.frame.Visible=show and not collapsed
+    if r.frame.Visible then
+     r.frame.Position=xy(3,offset)
+     offset+=r.frame.Size.Y.Offset
+     r.rule.Visible=true
+     last=r
+    end
+   end
+   if last then last.rule.Visible=false end
+   group.frame.Visible=matched
+   if matched then
+    local col=group.column
+    tint(group.arrow,{Rotation=collapsed and -90 or 0})
+    group.frame.Position=xy(2+(col-1)*316,y[col])
+    group.frame.Size=xy(304,offset+(collapsed and 0 or 5))
+    y[col]+=group.frame.Size.Y.Offset+12
+   end
+  end
+ end
+ local bottom=math.max(y[1],y[2])
+ empty.Visible=bottom==2
+ body.CanvasSize=xy(0,math.max(0,bottom-9))
+ for name,b in pairs(links) do
+  tint(b,{BackgroundTransparency=name==current and 0 or 1})
+  b.Caption.TextColor3=name==current and white or muted
+  b.Mark.Visible=name==current
+  recolor(b.Icon,name==current and mint or muted)
+ end
+end
+local function row(p,s,h,extra)
+ local group=p.target
+ local height=h or 43
+ local f=box(group.frame,3,0,298,height,dark,6)
+ local rule=box(f,11,0,276,1,line)
+ rule.Position=UDim2.new(0,11,1,-1)
+ label(f,s,12,0,274,height,13,white,false).Name="Caption"
+ f.MouseEnter:Connect(function() tint(f,{BackgroundColor3=rgb(28,30,35)}) end)
+ f.MouseLeave:Connect(function() tint(f,{BackgroundColor3=dark}) end)
+ table.insert(group.rows,{key=string.lower(s.." "..(extra or "")),frame=f,rule=rule})
+ return f,group.rows[#group.rows]
+end
+
+-- Keep the reference shortcut panel in sync with the original switches.
+gui:SetAttribute("ShowKeybinds",false)
+local quick={}
+listen(input.InputBegan,function(i,used)
+ if used or stopped or confirming or input:GetFocusedTextBox() then return end
+ if i.KeyCode==Enum.KeyCode.F4 then
+  gui:SetAttribute("ShowKeybinds",not gui:GetAttribute("ShowKeybinds"))
+ elseif quick[i.KeyCode] then quick[i.KeyCode]() end
+end)
+local elapsed,frames=0,0
+listen(runService.RenderStepped,function(dt)
+ elapsed+=dt frames+=1
+ if elapsed>=.5 then
+  meter.Text=math.round(frames/elapsed).." FPS"
+  frames,elapsed=0,0
+ end
+end)
+-- Floating shortcut panel. All controls share the existing client attributes.
+panel=box(root,0,0,262,202,side,15)
+panel.Name="Keybinds"
+panel.Visible=false
+panel.ZIndex=5
+stroke(panel)
+panelScale=new("UIScale",panel,{Scale=1})
+local handle=box(panel,0,0,220,43)
+handle.Active=false
+icon(handle,"keys",13,12,mint)
+label(handle,"Keybinds",42,0,170,44,15,white,true)
+local hidePanel=button(panel,"",222,5,34,34,function()
+ gui:SetAttribute("ShowKeybinds",false)
+end)
+actionIcon(hidePanel,"close")
+local function bindRow(index,name,keyText,attribute)
+ local y=44+(index-1)*38
+ local item=button(panel,"",8,y,246,36,function()
+  if attribute then
+   local action=quick[Enum.KeyCode[keyText]]
+   if action then action() end
+  else
+   setWindow(not win.Visible)
+  end
+ end)
+ item.Name=name
+ item.BackgroundColor3=field
+ item.MouseEnter:Connect(function() tint(item,{BackgroundTransparency=.4}) end)
+ item.MouseLeave:Connect(function() tint(item,{BackgroundTransparency=1}) end)
+ local light=box(item,8,15,6,6,muted,6)
+ light.Name="Indicator"
+ local caption=label(item,name,25,0,122,36,13,white)
+ local badge=solid(label(item,keyText,159,5,82,26,12,white),field)
+ badge.TextXAlignment=Enum.TextXAlignment.Center
+ badge.Font=boldFont
+ round(badge,5)
+ local function refresh()
+  local enabled=win.Visible
+  if attribute then enabled=gui:GetAttribute(attribute) end
+  light.BackgroundColor3=enabled and mint or rgb(84,90,96)
+  caption.TextColor3=enabled and white or muted
+ end
+ if attribute then
+  gui:GetAttributeChangedSignal(attribute):Connect(refresh)
+ else
+  win:GetPropertyChangedSignal("Visible"):Connect(refresh)
+ end
+ refresh()
+end
+bindRow(1,"Menu","RShift")
+bindRow(2,"Fly","F1","Fly")
+bindRow(3,"WalkSpeed","F2","WalkSpeedEnabled")
+bindRow(4,"NoClip","F3","NoClip")
+panel.AnchorPoint=Vector2.new(1,0)
+panel.Position=UDim2.new(1,-8,0,guiInset+8)
+local function showPanel()
+ panel.Visible=gui:GetAttribute("ShowKeybinds")
+ if panel.Visible then
+  local rightLimit=root.AbsoluteSize.X-280
+  local half=418*scale.Scale
+  if rightLimit>=half*2 and win.Position.X.Offset+half>rightLimit then
+   fit(Vector2.new(rightLimit-half,win.Position.Y.Offset))
+  end
+ end
+end
+gui:GetAttributeChangedSignal("ShowKeybinds"):Connect(showPanel)
+showPanel()
+local quickKeys=solid(button(win,"",699,15,34,34,function()
+ gui:SetAttribute("ShowKeybinds",not gui:GetAttribute("ShowKeybinds"))
+end),side)
+local keysIcon=icon(quickKeys,"keys",7,7,muted)
+local function keyColor()
+ local on=gui:GetAttribute("ShowKeybinds")
+ recolor(keysIcon,on and mint or muted)
+ tint(quickKeys,{BackgroundColor3=on and selected or side})
+end
+gui:GetAttributeChangedSignal("ShowKeybinds"):Connect(keyColor)
+quickKeys.MouseEnter:Connect(function() recolor(keysIcon,mint) end)
+quickKeys.MouseLeave:Connect(function() keyColor() end)
+keyColor()
+
+local rail=box(nav,0,64,180,416,nil,nil,"ScrollingFrame")
+rail.ScrollBarThickness=3
+rail.ScrollBarImageColor3=line
+rail.ScrollingDirection=Enum.ScrollingDirection.Y
+local groups={
+ {"Player",{"Movement","Player ESP"}},
+ {"Anímon",{"Farming","Trainers","Battle","Catching","Quests & Items","Travel","Events","Arcade","Auto Roll","Boss Hunt"}},
+ {"Preferences",{"Settings"}},
+}
+local icons={"person","eye","leaf","person","crossed","spark","bars","compass","spark","keys","pulse","crossed","gear"}
+local function arrange()
+ local y=6
+ for _,g in ipairs(groups) do
+  if g.header then
+   g.header.Position=xy(19,y)
+   g.header.Text=string.upper(g[1])
+   g.arrow.Rotation=g.closed and -90 or 0
+   y+=30
+  end
+  for _,name in ipairs(g[2]) do
+   local b=links[name]
+   b.Visible=not g.closed
+   b.Position=xy(10,y)
+   if b.Visible then y+=39 end
+  end
+  y+=8
+ end
+ rail.CanvasSize=xy(0,y)
+end
+local idx=0
+for _,g in ipairs(groups) do
+ if g[1]~="" then
+  g.header=button(rail,g[1],0,0,145,30,function() g.closed=not g.closed arrange() end,dim)
+  g.header.TextXAlignment=Enum.TextXAlignment.Left
+  g.header.TextSize=12
+  g.arrow=icon(g.header,"down",123,5,dim)
+ end
+ for _,name in ipairs(g[2]) do
+  idx+=1
+  local b=solid(button(rail,"",0,0,160,36,function()
+   current=name search.Text="" body.CanvasPosition=Vector2.zero render()
+   body.Position=xy(196,71) tint(body,{Position=xy(196,65)})
+  end,muted),selected)
+  b.TextXAlignment=Enum.TextXAlignment.Left
+  b.TextSize=13
+  b.MouseEnter:Connect(function() if current~=name then tint(b,{BackgroundTransparency=.58}) end end)
+  b.MouseLeave:Connect(function() tint(b,{BackgroundTransparency=current==name and 0 or 1}) end)
+  box(b,0,8,3,20,mint,4).Name="Mark"
+  icon(b,icons[idx],12,8,muted)
+  label(b,name,42,0,115,36,13,muted,false).Name="Caption"
+  b.MouseEnter:Connect(function() b.Caption.TextColor3=mint end)
+  b.MouseLeave:Connect(function() b.Caption.TextColor3=current==name and white or muted end)
+  links[name]=b
+ end
+end
+search:GetPropertyChangedSignal("Text"):Connect(function() body.CanvasPosition=Vector2.zero render() end)
+arrange()
+
+local sections={
+ Farming={{"Encounters",1},{"Location",2,"Encounter Area"},{"Recovery",1,"Auto Heal"}},
+ Trainers={{"Trainers",1},{"Session",2,"Auto NPC"}},
+ Battle={{"Battle",1},{"Alerts",2,"Discord Webhook"},{"Display",2,"Show Damage"},{"Automation",1,"Auto Swap"}},
+ Catching={{"Catch settings",1},{"Targets",2,"Catch Area"},{"Shinies",2,"Auto Catch Shinies"}},
+ ["Quests & Items"]={{"Rewards",1},{"Items",1,"Auto Collect"},{"Side quests",2,"Side Quest"}},
+ Travel={{"Location",1},{"Destinations",2,"Teleport to Pawn"},{"Routes",2,"Destination"}},
+ Movement={{"Movement",1},{"Walk speed",2,"Custom Walk Speed"}},
+ Events={{"Display",1},{"Collection",2,"Auto Collect"}},
+ Arcade={{"AniDance",1},{"Karoo Run",2,"Teleport to Karoo"}},
+ ["Player ESP"]={{"Players",1},{"Display",2,"Color"}},
+ Settings={{"Performance",1},{"Session",2,"Save Now"}},
+ ["Auto Roll"]={{"Session",1},{"Stats",2,"Stat"}},
+ ["Boss Hunt"]={{"Monitor",1},{"Giant",1,"Auto Hunt Giant"},{"Dabura",2,"Auto Hunt Dabura"},{"Travel",2,"Auto Hop"}},
+}
+local function route(p,s)
+ for _,entry in ipairs(sections[p.name]) do
+  if not entry[3] or s:sub(1,#entry[3])==entry[3] then
+   if not entry[3] and p.target then continue end
+   if not p.groups[entry] then p.groups[entry]=section(p,entry[1],entry[2]) end
+   p.target=p.groups[entry]
+   break
+  end
+ end
+end
+local function invoke(opt,...)
+ if stopped or not opt.Callback then return end
+ local ok,err=pcall(opt.Callback,...)
+ if not ok then warn("[Kamio] "..opt.Title.." - "..tostring(err)) end
+end
+local measure=game:GetService("TextService")
+local function wrap(t,w)
+ t.TextWrapped=true
+ t.TextTruncate=Enum.TextTruncate.None
+ local bounds=measure:GetTextSize(t.Text,t.TextSize,t.Font,Vector2.new(w-6,100000))
+ local h=math.max(18,bounds.Y+4)
+ t.Size=xy(w,h)
+ return h
+end
+local function control(p,opt,width,space)
+ route(p,opt.Title)
+ local f,record=row(p,opt.Title,43,opt.Desc)
+ local cap=f.Caption
+ local desc=label(f,opt.Desc or "",12,0,274,18,12,muted)
+ local function resize()
+  local top=math.max(34,wrap(cap,width)+12)
+  cap.Position=xy(12,(top-cap.Size.Y.Offset)/2)
+  desc.Visible=desc.Text~=""
+  desc.Position=xy(12,top-2)
+  local h=top+(desc.Visible and wrap(desc,274)+5 or 0)
+  h=math.max(43,h+(space or 4))
+  f.Size=xy(298,h)
+  record.key=(cap.Text.." "..desc.Text):lower()
+  return h
+ end
+ return f,resize(),resize,desc
+end
+local hotkeys={Fly={"Fly","F1"},["Custom Walk Speed"]={"WalkSpeedEnabled","F2"},Noclip={"NoClip","F3"}}
+local methods={}
+function methods:Toggle(opt)
+ local key=self.name=="Movement" and hotkeys[opt.Title]
+ local f,h=control(self,opt,key and 171 or 230)
+ local y=opt.Desc and 9 or 12
+ local on=opt.Value==true
+ if key then
+  round(solid(centerText(f,key[2],195,y-2,38,23,12,muted),field),5)
+ end
+ local track=box(f,248,y,37,20,field,20)
+ local knob=box(track,3,3,14,14,muted,20)
+ local function paint()
+  if key then gui:SetAttribute(key[1],on) end
+  tint(track,{BackgroundColor3=on and mint or rgb(63,66,76)})
+  tint(knob,{BackgroundColor3=on and side or rgb(214,218,224),Position=xy(on and 20 or 3,3)})
+ end
+ local function flip()
+  on=not on
+  paint()
+  invoke(opt,on)
+ end
+ if key then quick[Enum.KeyCode[key[2]]]=flip end
+ button(f,"",0,0,298,h-1,flip).Name="Switch"
+ paint()
+ return {Set=function(_,v) if on~=(v==true) then on=v==true paint() end end}
+end
+function methods:Button(opt)
+ local f,h=control(self,opt,242)
+ centerText(f,"›",258,0,28,35,20,mint)
+ button(f,"",0,0,298,h-1,function() invoke(opt) end)
+ return {}
+end
+function methods:Paragraph(opt)
+ local f,_,resize,desc=control(self,opt,274)
+ f.Caption.Font=boldFont
+ resize()
+ local function change(t,v)
+  v=tostring(v or "")
+  if t.Text==v then return end
+  t.Text=v
+  resize()
+  if current==self.name then render() end
+ end
+ return {SetDesc=function(_,v) change(desc,v) end,SetTitle=function(_,v) change(f.Caption,v) end}
+end
+function methods:Input(opt)
+ local f,h=control(self,opt,274,42)
+ local shell=box(f,12,h-39,274,30,field,7)
+ local t=label(shell,tostring(opt.Value or ""),9,0,256,30,13,white,false,"TextBox")
+ t.PlaceholderText=opt.Placeholder or ""
+ t.PlaceholderColor3=dim
+ t.ClearTextOnFocus=false
+ t.FocusLost:Connect(function() invoke(opt,t.Text) end)
+ return {Set=function(_,v) t.Text=tostring(v or "") end}
+end
+function methods:Slider(opt)
+ local spec=opt.Value
+ local lo,hi=spec.Min,spec.Max
+ local value=math.clamp(tonumber(spec.Default) or lo,lo,hi)
+ route(self,opt.Title)
+ local f=row(self,opt.Title,57)
+ f.Caption.Size=xy(213,32)
+ local val=label(f,"",228,0,57,32,12,mint,true)
+ val.TextXAlignment=Enum.TextXAlignment.Right
+ local track=box(f,18,38,261,4,rgb(60,64,72),4)
+ local fill=box(track,0,0,0,4,mint,4)
+ local knob=box(track,0,-4,12,12,white,8)
+
+ local function paint(n)
+  value=math.clamp(tonumber(n) or value,lo,hi)
+  local a=(value-lo)/math.max(1,hi-lo)
+  fill.Size=UDim2.fromScale(a,1)
+  knob.Position=UDim2.new(a,-6,0,-4)
+
+  val.Text=tostring(math.round(value))
+ end
+ paint(value)
+ local hit=box(f,6,24,285,33)
+ hit.Active=true
+ hit.InputBegan:Connect(function(i)
+  if not pressed(i) then return end
+  local function update(x)
+
+   local a=math.clamp((x-track.AbsolutePosition.X)/math.max(1,track.AbsoluteSize.X),0,1)
+   local n=math.round(lo+a*(hi-lo))
+   if value~=n then paint(n) invoke(opt,n) end
+  end
+  body.ScrollingEnabled=false
+  slide={input=i,update=update}
+  update(i.Position.X)
+ end)
+
+ return {Set=function(_,v) paint(v) end}
+end
+local function sameList(a,b)
+   if #a~=#b then return false end
+   for i=1,#a do
+    if a[i]~=b[i] then return false end
+   end
+   return true
+  end
+
+
+function methods:Dropdown(opt)
+ local multi=opt.Multi==true
+ local values=table.clone(opt.Values or {})
+ local inline=not opt.Desc and measure:GetTextSize(opt.Title,14,regularFont,Vector2.new(1000,100)).X<=100
+ local frame,baseHeight=control(self,opt,inline and 104 or 274,inline and 4 or 42)
+ local bx,bw=inline and 117 or 12,inline and 168 or 274
+ if inline then frame.Caption.Position=xy(12,0) frame.Caption.Size=xy(104,43) end
+ local menu=box(frame,12,baseHeight,274,0,side,7,"ScrollingFrame")
+ menu.Visible=false
+ menu.ScrollBarThickness=3
+ menu.ScrollBarImageColor3=muted
+ menu.ScrollingDirection=Enum.ScrollingDirection.Y
+ local function layout()
+  local h=math.min(198,math.max(33,#values*33))
+  menu.Size=xy(274,h)
+  frame.Size=xy(298,baseHeight+(menu.Visible and h+8 or 0))
+  render()
+ end
+ local b=solid(button(frame,"",bx,inline and 7 or baseHeight-39,bw,30,function()
+  menu.Visible=not menu.Visible
+  layout()
+ end),field)
+ local caption=label(b,"",10,0,bw-47,30,13,white)
+ local arrow=icon(b,"down",bw-28,5,muted)
+ menu:GetPropertyChangedSignal("Visible"):Connect(function() tint(arrow,{Rotation=menu.Visible and 180 or 0}) end)
+local chosen=""
+   local selections={}
+   if multi then
+    if type(opt.Value)=="table" then
+     for _,v in ipairs(opt.Value) do
+      if type(v)=="string" then table.insert(selections,v) end
+     end
+    end
+   elseif opt.Value~=nil then
+    chosen=(type(opt.Value)=="table" and tostring(opt.Value[1] or "")) or tostring(opt.Value)
+   end
+
+   local function captionText()
+    if multi then
+     if #selections==0 then
+      caption.Text="Select"
+     elseif #selections==1 then
+      caption.Text=tostring(selections[1])
+     else
+      caption.Text=#selections.." selected"
+     end
+    else
+     caption.Text=chosen~="" and chosen or "Select"
+    end
+   end
+
+
+ local items={}
+ local function rebuild()
+  for _,item in ipairs(items) do item:Destroy() end
+  table.clear(items)
+  menu.CanvasSize=xy(0,#values*33)
+  if #values==0 then table.insert(items,centerText(menu,"No options",0,0,270,33,13,dim)) end
+  for i,v in ipairs(values) do
+   local item=button(menu,tostring(v),2,(i-1)*33,266,33,function()
+    if multi then
+     local idx=table.find(selections,v)
+     if idx then table.remove(selections,idx) else table.insert(selections,v) end
+     rebuild()
+     captionText()
+     invoke(opt,table.clone(selections))
+    else
+     local changed=chosen~=v
+     chosen=v
+     menu.Visible=false
+     layout()
+     if changed then rebuild() captionText() invoke(opt,v) end
+    end
+   end)
+   item.TextSize=13
+   item.BackgroundColor3=selected
+   item.BackgroundTransparency=((multi and table.find(selections,v)) or chosen==v) and 0 or 1
+   table.insert(items,item)
+  end
+ end
+ rebuild()
+ captionText()
+local handle={}
+   function handle:Refresh(list)
+    values=table.clone(list or {})
+    if multi then
+     local kept={}
+     for _,v in ipairs(selections) do
+      if table.find(values,v) then table.insert(kept,v) end
+     end
+     selections=kept
+    elseif chosen~="" and not table.find(values,chosen) then
+     chosen=""
+    end
+    rebuild()
+    captionText()
+
+  layout()
+ end
+function handle:Select(value)
+    if multi then
+     local nextList={}
+     if type(value)=="table" then
+      for _,v in ipairs(value) do
+       if type(v)=="string" and not table.find(nextList,v) then table.insert(nextList,v) end
+      end
+     elseif type(value)=="string" and value~="" then
+      nextList={value}
+     end
+     if not sameList(nextList,selections) then
+      selections=nextList
+      rebuild()
+      captionText()
+      invoke(opt,table.clone(selections))
+     end
+    else
+     local v=type(value)=="table" and value[1] or value
+     if type(v)=="string" and v~=chosen then
+      chosen=v
+      rebuild()
+      captionText()
+      invoke(opt,v)
+     end
+    end
+   end
+   function handle:Set(value)
+    handle:Select(value)
+   end
+   return handle
+  end
+
+
+local order={}
+local api={UIElements={Main=win},ToggleKeys=true}
+function api:Tab(info)
+ local p=setmetatable({name=info.Title,groups={},sections={}},{__index=methods})
+ pages[p.name]=p
+ table.insert(order,p.name)
+ if p.name=="Settings" then
+  local settings=section(p,"Interface",2)
+  local view={target=settings}
+  local f=row(view,"Show Keybinds")
+  f.Caption.Size=xy(171,43)
+  round(solid(centerText(f,"F4",195,10,38,23,12,muted),field),5)
+  local track=box(f,248,12,37,20,field,20)
+  local knob=box(track,3,3,14,14,muted,20)
+  local function sync()
+   local on=gui:GetAttribute("ShowKeybinds")
+   tint(track,{BackgroundColor3=on and mint or rgb(63,66,76)})
+   tint(knob,{BackgroundColor3=on and side or rgb(214,218,224),Position=xy(on and 20 or 3,3)})
+  end
+  gui:GetAttributeChangedSignal("ShowKeybinds"):Connect(sync)
+  sync()
+  button(f,"",0,0,298,42,function() gui:SetAttribute("ShowKeybinds",not panel.Visible) end)
+  local position=row(view,"Window position")
+  position.Caption.Size=xy(175,43)
+  solid(button(position,"Center",196,7,89,29,center,mint),field)
+ end
+ return p
+end
+function api:SelectTab(index)
+ current=order[index] or current
+ search.Text=""
+ body.CanvasPosition=Vector2.zero
+ render()
+end
+function api:OnDestroy(fn) table.insert(callbacks.destroy,fn) end
+function api:OnOpen(fn) table.insert(callbacks.open,fn) end
+function api:OnClose(fn) table.insert(callbacks.close,fn) end
+function api:SetAuthor(v) if not stopped then statusText(v) end end
+function api:Destroy()
+ if stopped then return end
+ cleanup()
+ gui:Destroy()
+end
+local holder=box(root,0,0,330,460)
+holder.AnchorPoint=Vector2.new(1,0)
+holder.Position=UDim2.new(1,-12,0,guiInset+12)
+holder.ZIndex=8
+new("UIListLayout",holder,{Padding=UDim.new(0,8),SortOrder=Enum.SortOrder.LayoutOrder})
+local count=0
+function Kamio:Notify(data)
+ if stopped then return end
+ count+=1
+ local toast=box(holder,0,0,330,64,side,10)
+ toast.LayoutOrder=-count
+ stroke(toast)
+ label(toast,data.Title or "Kamio",22,8,290,18,13,white,true)
+ local msg=label(toast,data.Content or "",22,27,294,30,12,muted)
+ local h=wrap(msg,294)+38
+ toast.Size=xy(330,h)
+ box(toast,10,10,4,h-20,mint,2)
+ task.delay(data.Duration or 4,function() if toast.Parent then toast:Destroy() end end)
+end
+gui:SetAttribute("KamioMint",true)
+gui.Name="Kamio"
+recover()
+-- Battle and cutscene screens are added to PlayerGui while the menu is open.
+-- Re-check the layer so the window never ends up disabled or covered.
+task.spawn(function()
+ while not stopped do
+  pcall(bringForward)
+  task.wait(0.5)
+ end
+end)
+return api
+end
+return Kamio
+end)()
 local win=WindUI:CreateWindow({
     Folder="AquaAnimon",Title="Aqua  /  Anímon",Author="Den v2 • Right Shift • Menu    F8 • Pause",
     Size=UDim2.fromOffset(630,476),SideBarWidth=166,Theme="Dark",ToggleKey=Enum.KeyCode.RightShift,
@@ -3786,6 +4903,38 @@ function trainers.hunt.setup()
         end})
     end
     toggle(page,"Auto Hop Server","huntHop","Only after all enabled bosses are confirmed unavailable. Requires teleport queue.")
+    do
+        local names,seen={},{}
+        local ok,data=pcall(function() return require(game:GetService("ReplicatedStorage").Data.AnimonData) end)
+        if ok and type(data)=="table" and type(data.Anidex)=="table" then
+            for _,v in pairs(data.Anidex) do
+                local name=type(v)=="table" and v.name or nil
+                if type(name)=="string" and name~="" and not seen[name] then
+                    seen[name]=true
+                    table.insert(names,name)
+                end
+            end
+        end
+        table.sort(names)
+        local list={}
+        for _,v in ipairs(type(opt.dropTargets)=="table" and opt.dropTargets or {}) do
+            if seen[v] then table.insert(list,v) end
+        end
+        opt.dropTargets=list
+        page:Dropdown({Title="Ping Drop Targets",Desc="Boss drop Animon that ping @everyone in the drop webhook.",Values=names,Value=list,Multi=true,AllowNone=true,Callback=function(v)
+            local clean={}
+            for _,name in ipairs(v or {}) do
+                if seen[name] then table.insert(clean,name) end
+            end
+            opt.dropTargets=clean
+            pcall(saveConfig)
+        end})
+        page:Input({Title="Discord Webhook • Boss Drops",Desc="Sends caught boss drops here. Selected targets ping @everyone.",Value=opt.dropWebhook or "",Placeholder="https://discord.com/api/webhooks/...",Callback=function(value)
+            local url=tostring(value or ""):match("^%s*(.-)%s*$")
+            opt.dropWebhook=url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") or ""
+            pcall(saveConfig)
+        end})
+    end
     local function clockText(m)
         local spot=m:FindFirstChild("AncientGiantRaidTimer",true)
         if not spot then return end
@@ -3938,6 +5087,15 @@ function trainers.hunt.setup()
                     if not desired[k] and not used[k] and pickRow(k) then return k end
                 end
             end
+            local view=at(panel.Parent,"PCView")
+            if view then
+                for _,c in ipairs(view:GetDescendants()) do
+                    if c.Name=="Circle" and usable(c) then
+                        local k=c:GetAttribute("RaidMonKey")
+                        if type(k)=="string" and k~="" and not desired[k] and not used[k] and pickRow(k) then return k end
+                    end
+                end
+            end
         end
         local function slotWithKey(k)
             for i=1,5 do
@@ -3960,7 +5118,7 @@ function trainers.hunt.setup()
             return waitUntil(function() return c:GetAttribute("RaidMonKey")==key end,3,open)
         end
         task.wait(.6)
-        for step=1,14 do
+        for step=1,20 do
             if not open() then return "Lobby closed" end
             local matched,i=check()
             if matched then break end
@@ -3969,9 +5127,15 @@ function trainers.hunt.setup()
             local holder=slotWithKey(target)
             if holder and holder~=i then
                 local spare=nextSpare()
-                if not spare or not assign(holder,spare) then break end
+                if spare and assign(holder,spare) and not slotWithKey(target) then
+                    assign(i,target)
+                else
+                    -- Selecting the target row while it already sits in another party slot swaps the two slots.
+                    assign(i,target)
+                end
+            else
+                assign(i,target)
             end
-            if not assign(i,target) then break end
         end
         if not open() or not check() then return "Raid slots mismatch - Ready withheld" end
         rs.RaidRemotes.Raid_Lineup:FireServer(refs,nil)
@@ -5197,6 +6361,21 @@ function trainers.hordeAlert(msg)
         end
     end)
 end
+function trainers.dropAlert(drop)
+    local url=tostring(opt.dropWebhook or "")
+    if not url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") then return end
+    local name=tostring(drop.name or "Unknown")
+    local target=table.find(type(opt.dropTargets)=="table" and opt.dropTargets or {},name)~=nil
+    local shiny=drop.shiny and "Shiny " or ""
+    local content=(target and "@everyone " or "").."Boss drop caught • "..shiny..name.." | Map: "..tostring(player:GetAttribute("CurrentMap")).." | Job: "..game.JobId
+    local body=http:JSONEncode({content=content,allowed_mentions={parse=target and {"everyone"} or {}}})
+    task.spawn(function()
+        local ok,r=pcall(request,{Url=url,Method="POST",Headers={["Content-Type"]="application/json"},Body=body})
+        if active and not (ok and r and tonumber(r.StatusCode) and r.StatusCode>=200 and r.StatusCode<300) then
+            notify("Discord drop alert failed. Check the webhook URL.")
+        end
+    end)
+end
 function trainers.skipHorde()
     if not inBattle() or player:GetAttribute("InRaid") or tostring(player:GetAttribute("BattleKind")):lower()~="horde" then
         trainers.alerted,trainers.sent,trainers.held,trainers.stable,trainers.seenCount=false,false,nil,0,""
@@ -5324,6 +6503,7 @@ local function update()
         if inBattle() then
             drop.seen=true
         elseif drop.seen or os.clock()-drop.at>60 then
+            if drop.conn then pcall(function() drop.conn:Disconnect() end) end
             trainers.raidDrop=nil
         end
     end
