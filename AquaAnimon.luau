@@ -638,7 +638,10 @@ local function autoSwap()
     for i=2,5 do
         local card=at(view,"Card"..i)
         if visible(card) and card:GetAttribute("Fainted")==false and recovery.available(card) and usable(at(card,"Hit")) then
-            if click(at(card,"Hit")) then chosenSwap,swapAt=card,os.clock() end
+            if click(at(card,"Hit")) then
+                chosenSwap,swapAt=card,os.clock()
+                trainers.debug("Swap","pick","Selecting card "..i.." slot "..tostring(card:GetAttribute("SwapIndex")))
+            else trainers.debug("Swap","blocked","Card "..i.." blocked",true) end
             return true
         end
     end
@@ -3209,16 +3212,18 @@ function trainers.hop(auto)
             for id,t in pairs(opt.huntVisited) do if t<os.time()-1200 then opt.huntVisited[id]=nil end end
             opt.huntVisited[game.JobId]=os.time()
             if not pcall(saveConfig) then notify("Cannot save hunt settings"); return end
+        else pcall(saveConfig) end
+        if auto or queue_on_teleport or queue_on_tp then
             if not trainers.hunt.queued then
                 local q=queue_on_teleport or queue_on_tp
                 local ok,result=pcall(q,[[repeat task.wait(1) until game:IsLoaded() and game.Players.LocalPlayer
 if game.GameId==9936837729 and not getgenv().AquaAnimonStatus then
     loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaAnimon/main/AquaAnimon.luau"))()
 end]])
-                if not ok or result==false then notify("Teleport queue unavailable"); return end
-                trainers.hunt.queued=true
+                if not ok or result==false then notify("Teleport queue unavailable"); if auto then return end
+                else trainers.hunt.queued=true end
             end
-        else pcall(saveConfig) end
+        end
         for attempt=1,math.min(3,#ids) do
             if not valid() then return end
             if not active or inBattle() or player:GetAttribute("InRaid") then return end
@@ -5013,7 +5018,21 @@ function trainers.skipHorde()
     return true
 end
 local function update()
+    local play=at(pg,"LoadScreenUi","PlayButton")
+    if usable(play) and not paused then
+        if os.clock()>=(trainers.playAt or 0) then
+            trainers.playAt=os.clock()+1.5
+            local sent=click(play,function() return usable(play) end)
+            trainers.debug("Travel","start",sent and "Start Game sent" or "Start Game blocked",not sent)
+        end
+        return
+    end
     switches.sync()
+    if not paused and visible(at(pg,"Battle","SwapBattle","Main","Overview")) and
+        (trainers.hunt.session or (player:GetAttribute("InRaid") and (opt.swap or opt.battle))) then
+        autoSwap()
+        return
+    end
     if trainers.hunt.tick() then halt(); return end
     if trainers.rollStep() then halt(); return end
     drops.scan(rig())
@@ -5025,7 +5044,7 @@ local function update()
     performance(false)
     showPlayers(root)
     if not inBattle() or not opt.weaken then soften.state=nil end
-    if not inBattle() or not opt.battle then recovery.pp=nil; recovery.spent=nil end
+    if not inBattle() or not (opt.battle or trainers.hunt.session) then recovery.pp=nil; recovery.spent=nil end
     if not inBattle() and (target or lastBattle) then resetBattle() end
     if trainers.prompt(at(mainUI("ConfirmBox_Ui"),"Box")) then return end
     if trainers.advanceBattle() then return end
