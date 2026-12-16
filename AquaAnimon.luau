@@ -4040,6 +4040,7 @@ function trainers.hunt.setup()
                     if not valid() then return end
                     if b=="Dabura" and not meteorActive() then found=false end
                     if found then
+                        H.miss[b]=nil
                         if not profile then log("Save "..key(b).." party first"); return end
                         local err=prepare(b,profile,valid)
                         if err then log(b.." • "..err,true) end
@@ -4052,13 +4053,20 @@ function trainers.hunt.setup()
                             local again=scan(b)
                             if again~=nil then
                                 found=again
+                                H.miss[b]=nil
                             else
                                 found=false
                                 log(b.." • raid marker missing, treating as unavailable",true)
                             end
                         else
-                            unknown=true
-                            log(b.." • map or raid status unknown",true)
+                            H.miss[b]=(H.miss[b] or 0)+1
+                            if H.miss[b]<3 then
+                                H.fast=true
+                                log(b.." • "..d.map.." not loaded yet, retrying")
+                            else
+                                unknown=true
+                                log(b.." • could not reach "..d.map..", allowing hop",true)
+                            end
                         end
                     end
                 end
@@ -4118,6 +4126,7 @@ function trainers.hunt.setup()
                 local ok,err=pcall(cycle,sig)
                 H.busy=nil
                 H.next=os.clock()+math.min(30,math.max(1,(H.due or os.time()+30)-os.time()))
+                if H.fast then H.fast=nil; H.next=os.clock()+5 end
                 if not ok then log(tostring(err),true) end
             end)
         end
