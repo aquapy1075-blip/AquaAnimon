@@ -75,7 +75,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.1.2",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.1.3",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 local opt={huntGiant=false,huntDabura=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
@@ -5060,32 +5060,6 @@ function trainers.hunt.setup()
                 if c.Name=="Circle" and usable(c) and c:GetAttribute("RaidMonKey")==key then return c end
             end
         end
-        local function rowButton(i) return pickRow(keys[i]) end
-        local desired={}
-        for i=1,#profile.ids do desired[keys[i]]=true end
-        local function nextSpare()
-            local used={}
-            for i=1,5 do
-                local c=circle(i)
-                local k=c and c:GetAttribute("RaidMonKey")
-                if k then used[k]=true end
-            end
-            for _,v in ipairs(lobby and lobby.roster or {}) do
-                if v.partyIndex==nil and v.ref then
-                    local k=table.concat({tostring(v.ref),tostring(v.speciesId),tostring(v.shiny),tostring(v.skin)},"|")
-                    if not desired[k] and not used[k] and pickRow(k) then return k end
-                end
-            end
-            local view=at(panel.Parent,"PCView")
-            if view then
-                for _,c in ipairs(view:GetDescendants()) do
-                    if c.Name=="Circle" and usable(c) then
-                        local k=c:GetAttribute("RaidMonKey")
-                        if type(k)=="string" and k~="" and not desired[k] and not used[k] and pickRow(k) then return k end
-                    end
-                end
-            end
-        end
         local function slotWithKey(k)
             for i=1,5 do
                 local c=circle(i)
@@ -5106,25 +5080,47 @@ function trainers.hunt.setup()
             end,3,open) then return false end
             return waitUntil(function() return c:GetAttribute("RaidMonKey")==key end,3,open)
         end
+        local function swapSlots(src,dst)
+            local a,z=circle(src),circle(dst)
+            local from,to=clickable(a),clickable(z)
+            if not from or not to or not ready() or not open() then return false end
+            local previous=z:GetAttribute("RaidMonKey")
+            local function touch(state,pos)
+                game:GetService("VirtualInputManager"):SendTouchEvent(37,state,pos.X,pos.Y)
+            end
+            local ok,err=pcall(function()
+                touch(0,from)
+                task.wait(.08)
+                for n=1,4 do
+                    if not open() then error("Lobby closed") end
+                    touch(1,from:Lerp(to,n/4))
+                    task.wait(.05)
+                end
+            end)
+            local released=pcall(touch,2,ok and to or from)
+            if not ok then log(b.." - touch drag failed: "..tostring(err),true) end
+            return released and waitUntil(function()
+                return circle(dst):GetAttribute("RaidMonKey")==keys[dst] and circle(src):GetAttribute("RaidMonKey")==previous
+            end,2,open)
+        end
         task.wait(.6)
-        for step=1,20 do
+        local failures=0
+        for step=1,15 do
             if not open() then return "Lobby closed" end
             local matched,i=check()
-            if matched then break end
-            if not i then break end
-            local target=keys[i]
-            local holder=slotWithKey(target)
+            if matched or not i then break end
+            local holder=slotWithKey(keys[i])
             if holder and holder~=i then
-                local spare=nextSpare()
-                if spare and assign(holder,spare) and not slotWithKey(target) then
-                    assign(i,target)
-                else
-                    -- Selecting the target row while it already sits in another party slot swaps the two slots.
-                    assign(i,target)
-                end
-            else
-                assign(i,target)
+                log(b.." - swapping slots "..holder.." and "..i)
+                swapSlots(holder,i)
+            elseif not holder then
+                assign(i,keys[i])
             end
+            local done,nextSlot=check()
+            if done then break end
+            failures=nextSlot==i and failures+1 or 0
+            if failures>=3 then return "Slot "..i.." unchanged - Ready withheld" end
+            task.wait(.25)
         end
         if not open() or not check() then return "Raid slots mismatch - Ready withheld" end
         rs.RaidRemotes.Raid_Lineup:FireServer(refs,nil)
@@ -5151,7 +5147,7 @@ function trainers.hunt.setup()
                 index=i
             end
         end
-        if not index then log("Waiting for matching moveset"); return end
+        if not index then log("Waiting for matching moveset"); if s.recovered then return bestMove(list) end; return end
         local u=s.profile.units[index]
         if not u.order then return bestMove(list) end
         local step=s.steps[index] or {pos=1}
@@ -5286,6 +5282,17 @@ function trainers.hunt.setup()
             end
         end
         if H.lastSig~=sig then H.lastSig=sig; H.next=0; H.wantHop=nil; H.message=nil end
+        if not H.session and not paused and active and player:GetAttribute("InRaid") and inBattle() and not trainers.raidDrop then
+            local map=player:GetAttribute("CurrentMap")
+            for b,d in pairs(defs) do
+                local profile=opt.raidProfiles[key(b)]
+                if opt[d.flag] and map==d.map and profile then
+                    H.session={boss=b,profile=profile,steps={},start=now,recovered=true}
+                    log(b.." - resumed active raid")
+                    break
+                end
+            end
+        end
         if H.session then
             local s=H.session
             if inBattle() then s.seen=true; s.exit=nil; return false end
