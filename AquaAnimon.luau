@@ -75,7 +75,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.1.4",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.1.5",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 local opt={catchGiant=true,catchDabura=true,huntGiant=false,huntDabura=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
@@ -728,7 +728,7 @@ function trainers.continueText(bubble)
     say("Dialogue • no clear input area")
 end
 function trainers.advanceBattle()
-    if not (trainers.hunt.session or opt.ending or opt.sideQuest or trainers.on) or not ready() or os.clock()<busyUntil then return false end
+    if not (trainers.raidDrop or trainers.hunt.session or opt.ending or opt.sideQuest or trainers.on) or not ready() or os.clock()<busyUntil then return false end
     if visible(at(mainUI("ConfirmBox_Ui"),"Box")) or visible(mainUI("AniCellSelect_Ui"))
         or visible(at(pg,"Battle","SwapBattle","Main","Overview")) then return false end
     local level=at(pg,"Battle","LevelUp_Ui")
@@ -858,13 +858,12 @@ local function battleStep()
     local wanted=selected(enemy) and kind=="wild"
     if drop and enemy then
         if rarity=="shiny" or (panel and panel:GetAttribute("IsShiny")==true) then drop.shiny=true end
-        if drop.shiny then
-            rarity="shiny"
-        elseif not opt["catch"..drop.boss] then
-            say(drop.boss.." - manual catch, watching for shiny")
-            return
+        if drop.shiny then rarity="shiny" end
+        wanted=drop.shiny or opt["catch"..drop.boss]
+        if not wanted then
+            if rarity~="normal" then say("Checking raid shiny status"); return end
+            action="fight"
         end
-        wanted=true
     end
     if wanted then action="catch" end
     local function stillHere()
@@ -944,6 +943,11 @@ local function battleStep()
     if action=="verify" then say("Unverified shiny • F7 confirms normal"); return end
     if action~="fight" or visible(mainUI("AniCellSelect_Ui")) then say("Waiting for your choice"); return end
     local function safe()
+        if drop then
+            return trainers.raidDrop==drop and not drop.shiny and not opt["catch"..drop.boss]
+                and stillHere() and visible(panel) and panel:GetAttribute("IsShiny")~=true
+                and readRarity()=="normal" and not enemy:GetAttribute("BattleCaught")
+        end
         if (kind=="wild" and selected(enemy)) or (kind=="horde" and selectedInGroup()) then return false end
         if not stillHere() or not automatic or (kind~="raid" and kind~="horde" and not visible(panel)) then return false end
         local latest=readRarity()
@@ -4853,7 +4857,7 @@ function trainers.hunt.setup()
                 describe(eventInfo,eventText())
             end)
         end
-        toggle(page,"Auto Catch After Fight - "..b,"catch"..b,"Normal drops use Auto Catch settings. Always enter Catch to check for shinies.")
+        toggle(page,"Auto Catch After Fight - "..b,"catch"..b,"On: catch normal drops. Off: defeat them. Always catch shinies.")
         choice(page,b.." Loader",b.."Loader",{"1","2","3"})
         local summary=page:Paragraph({Title=b.." party and moves",Desc="No party saved"})
         local function render()
@@ -6532,6 +6536,8 @@ local function update()
     if drop then
         if inBattle() then
             drop.seen=true; drop.exit=nil
+        elseif visible(at(pg,"World","DialogueBubble","Bubble")) or visible(at(pg,"BattleNotify")) then
+            drop.exit=nil
         elseif drop.seen and not drop.exit then
             drop.exit=os.clock()
         elseif (drop.seen and os.clock()-drop.exit>4) or (not drop.seen and os.clock()-drop.at>60) then
@@ -6540,6 +6546,32 @@ local function update()
         end
     end
     switches.sync()
+    local raid=trainers.hunt.session
+    if not paused and (trainers.raidDrop or (raid and raid.seen)) then
+        if not inBattle() and visible(at(pg,"World","DialogueBubble","Bubble")) and not visible(at(mainUI("ConfirmBox_Ui"),"Box")) then
+            if ready() and os.clock()>=busyUntil then trainers.continueText(at(pg,"World","DialogueBubble","Bubble")) end
+            halt()
+            return
+        end
+        if not inBattle() and ready() and os.clock()>=busyUntil and os.clock()>=(trainers.rewardScanAt or 0) then
+            trainers.rewardScanAt=os.clock()+.35
+            for _,screen in ipairs(pg:GetDescendants()) do
+                if screen:IsA("ScreenGui") and screen.Enabled then
+                    local name=screen.Name:lower()
+                    if name:find("raid") or name:find("battlereward") or name:find("battleresult") then
+                        if advance(screen) then return end
+                        if name:find("reward") or name:find("result") then
+                            for _,key in ipairs({"Claim","ClaimButton","Collect","CollectButton","OK","OkButton"}) do
+                                local btn=screen:FindFirstChild(key,true)
+                                if usable(btn) and click(btn) then return end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if not inBattle() and trainers.advanceBattle() then return end
+    end
     if raidCeremony() then halt(); return end
     if not paused and visible(at(pg,"Battle","SwapBattle","Main","Overview")) and
         (trainers.hunt.session or (player:GetAttribute("InRaid") and (opt.swap or opt.battle))) then
