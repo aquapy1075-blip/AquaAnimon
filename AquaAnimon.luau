@@ -122,16 +122,6 @@ local panelShown=true
 local function ready()
     return active and not paused and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
-local focusPing=(function()
-    local ok,fn=pcall(function() return isrbxactive end)
-    if ok and type(fn)=="function" then return fn end
-    return nil
-end)()
-local function focused()
-    if not focusPing then return true end
-    local ok,on=pcall(focusPing)
-    return (not ok) or on==true
-end
 local supported,virtual=pcall(function() return UIS:CreateVirtualInput() end)
 local busyUntil=0
 trainers.logTimes={}
@@ -173,14 +163,6 @@ function trainers.pointBlocked(pos)
 end
 function trainers.press(pos,hold,label,defer)
     if trainers.pressing or os.clock()<(trainers.releaseUntil or 0) or not ready() or not supported or not virtual then return false end
-    if not focused() then
-        if os.clock()>=(trainers.focusAt or 0) then
-            trainers.focusAt=os.clock()+30
-            trainers.debug("Input","focus","Focus the Roblox window to continue",true)
-            say("Focus the Roblox window")
-        end
-        return false
-    end
     local button=Enum.UserInputType.MouseButton1
     if UIS:IsMouseButtonPressed(button) then
         trainers.debug("Input","held","Waiting for mouse release • "..label,true)
@@ -254,15 +236,6 @@ local function click(btn,guard)
         if trainers.signalClick(btn,guard) then
             busyUntil=os.clock()+.9
             return true
-        end
-        return false
-    end
-    if not focused() then
-        if fallback() then return true end
-        if os.clock()>=(trainers.focusAt or 0) then
-            trainers.focusAt=os.clock()+30
-            trainers.debug("Input","focus","Focus the Roblox window to continue",true)
-            say("Focus the Roblox window")
         end
         return false
     end
