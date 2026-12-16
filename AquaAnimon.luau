@@ -206,22 +206,23 @@ local function clickable(btn,x,y)
     if trainers.pointBlocked(center) then return nil end
     return center
 end
+local clickPoints={{.5,.5}}
+local wideClickPoints={{.5,.5},{.25,.5},{.75,.5},{.12,.5},{.88,.5},{.5,.25},{.5,.75},{.25,.75},{.75,.75},{.35,.35},{.65,.35}}
 local function click(btn,guard)
     if not btn or not ready() or os.clock()<busyUntil then return false end
-    local pos=clickable(btn,.5,.5)
-    if not pos and (btn.Name:match("^Move%d$") or btn.Name=="Fight" or btn.Name=="Hit" or btn.Name=="Swap" or btn.Name=="YesButton" or btn.Name=="NoButton" or btn.Name:lower():find("continue") or btn.Name=="MenuClickCatcher") then
-        for _,x in ipairs({.25,.75,.12,.88,.5}) do
-            pos=clickable(btn,x,.5) or clickable(btn,x,.15) or clickable(btn,x,.85)
-            if pos then break end
+    local wide=btn.Name:match("^Move%d$") or btn.Name=="Fight" or btn.Name=="Hit" or btn.Name=="Swap" or btn.Name=="YesButton" or btn.Name=="NoButton" or btn.Name=="PlayButton" or btn.Name=="PlayHit" or btn.Name:lower():find("continue") or btn.Name=="MenuClickCatcher"
+    if not supported or not virtual then say("Virtual input unavailable"); return false end
+    for _,fraction in ipairs(wide and wideClickPoints or clickPoints) do
+        local pos=clickable(btn,fraction[1],fraction[2])
+        if pos then
+            busyUntil=os.clock()+0.9
+            if guard and not guard() then return false end
+            if trainers.press(pos,.06,btn.Name) then return true end
+            busyUntil=os.clock()+.1
         end
     end
-    if not pos then return false end
-    busyUntil=os.clock()+0.9
-    if not supported or not virtual then say("Virtual input unavailable"); return false end
-    if guard and not guard() then return false end
-    local sent=trainers.press(pos,.06,btn.Name)
-    if not sent then busyUntil=os.clock()+.32 end
-    return sent
+    busyUntil=os.clock()+.32
+    return false
 end
 local templates=at(game:GetService("ReplicatedStorage"),"Assets","Animons","AnimonBattleModels")
 local function signature(model)
@@ -3311,7 +3312,7 @@ function trainers.hop(auto)
             end
             for _,server in ipairs(data.data) do
                 local id=server.id
-                if type(id)=="string" and id~="" and id~=game.JobId and (not auto or (opt.huntVisited[id] or 0)<os.time()-1200) and not seen[id] and tonumber(server.playing) and tonumber(server.maxPlayers) and tonumber(server.playing)<tonumber(server.maxPlayers) then
+                if type(id)=="string" and id~="" and id~=game.JobId and (opt.huntVisited[id] or 0)<os.time()-1200 and not seen[id] and tonumber(server.playing) and tonumber(server.maxPlayers) and tonumber(server.playing)<tonumber(server.maxPlayers) then
                     seen[id]=true
                     table.insert(ids,id)
                 end
@@ -3325,11 +3326,9 @@ function trainers.hop(auto)
             return not auto or (opt.huntHop and not paused and not (opt.farm and opt.huntDabura and not opt.huntGiant and workspace:GetAttribute("MeteorCrashMap")==nil) and trainers.hunt.signature()==auto and (not opt.huntDabura or trainers.hunt.hopMeteor==(workspace:GetAttribute("MeteorCrashMap")~=nil)))
         end
         if not valid() then return end
-        if auto then
-            for id,t in pairs(opt.huntVisited) do if t<os.time()-1200 then opt.huntVisited[id]=nil end end
-            opt.huntVisited[game.JobId]=os.time()
-            if not pcall(saveConfig) then notify("Cannot save hunt settings"); return end
-        else pcall(saveConfig) end
+        for id,t in pairs(opt.huntVisited) do if t<os.time()-1200 then opt.huntVisited[id]=nil end end
+        opt.huntVisited[game.JobId]=os.time()
+        if not pcall(saveConfig) then notify("Cannot save hunt settings"); if auto then return end end
         if auto or queue_on_teleport or queue_on_tp then
             if not trainers.hunt.queued then
                 local q=queue_on_teleport or queue_on_tp
@@ -3341,10 +3340,11 @@ end]])
                 else trainers.hunt.queued=true end
             end
         end
-        for attempt=1,math.min(3,#ids) do
+        for attempt=1,math.min(6,#ids) do
             if not valid() then return end
             if not active or inBattle() or player:GetAttribute("InRaid") then return end
             local id=table.remove(ids,math.random(#ids))
+            trainers.debug("Travel","pick"..attempt,"Server "..string.sub(id,1,8).." • attempt "..attempt)
             local failed=false
             local conn=service.TeleportInitFailed:Connect(function(who,result,msg,place,options)
                 if who==player and place==game.PlaceId and (not options or options.ServerInstanceId=="" or options.ServerInstanceId==id) then
@@ -3891,35 +3891,67 @@ function trainers.hunt.setup()
             end
             if not next(wrong) then return true end
             for i=1,#refs do
-                if wrong[i] and not used[keys[i]] then return false,i end
+                if wrong[i] then return false,i end
             end
             return false
         end
-        local function rowButton(i)
+        local function pickRow(key)
             local view=at(panel.Parent,"PCView")
-            if view then
-                for _,c in ipairs(view:GetDescendants()) do
-                    if c.Name=="Circle" and usable(c) and c:GetAttribute("RaidMonKey")==keys[i] then return c end
+            if not view then return end
+            for _,c in ipairs(view:GetDescendants()) do
+                if c.Name=="Circle" and usable(c) and c:GetAttribute("RaidMonKey")==key then return c end
+            end
+        end
+        local function rowButton(i) return pickRow(keys[i]) end
+        local desired={}
+        for i=1,#profile.ids do desired[keys[i]]=true end
+        local function nextSpare()
+            local used={}
+            for i=1,5 do
+                local c=circle(i)
+                local k=c and c:GetAttribute("RaidMonKey")
+                if k then used[k]=true end
+            end
+            for _,v in ipairs(lobby and lobby.roster or {}) do
+                if v.partyIndex==nil and v.ref then
+                    local k=table.concat({tostring(v.ref),tostring(v.speciesId),tostring(v.shiny),tostring(v.skin)},"|")
+                    if not desired[k] and not used[k] and pickRow(k) then return k end
                 end
             end
         end
-        task.wait(.6)
-        for step=1,5 do
-            if not open() then return "Lobby closed" end
-            local matched,i=check()
-            if matched or not i then break end
-            local c=circle(i)
-            if not usable(c) then break end
-            log(b.." • selecting saved slot "..i)
+        local function slotWithKey(k)
+            for i=1,5 do
+                local c=circle(i)
+                if c and c:GetAttribute("RaidMonKey")==k then return i end
+            end
+        end
+        local function assign(step,key)
+            local c=circle(step)
+            if not usable(c) then return false end
+            log(b.." • selecting saved slot "..step)
             if not waitUntil(function()
                 if c:FindFirstChild("SelectGlow") then return true end
                 click(c,open)
-            end,3,open) then break end
+            end,3,open) then return false end
             if not waitUntil(function()
-                local btn=rowButton(i)
+                local btn=pickRow(key)
                 if btn and c:FindFirstChild("SelectGlow") then return click(btn,open) end
-            end,3,open) then break end
-            if not waitUntil(function() return c:GetAttribute("RaidMonKey")==keys[i] end,3,open) then break end
+            end,3,open) then return false end
+            return waitUntil(function() return c:GetAttribute("RaidMonKey")==key end,3,open)
+        end
+        task.wait(.6)
+        for step=1,14 do
+            if not open() then return "Lobby closed" end
+            local matched,i=check()
+            if matched then break end
+            if not i then break end
+            local target=keys[i]
+            local holder=slotWithKey(target)
+            if holder and holder~=i then
+                local spare=nextSpare()
+                if not spare or not assign(holder,spare) then break end
+            end
+            if not assign(i,target) then break end
         end
         if not open() or not check() then return "Raid slots mismatch - Ready withheld" end
         rs.RaidRemotes.Raid_Lineup:FireServer(refs,nil)
@@ -4012,7 +4044,23 @@ function trainers.hunt.setup()
                         local err=prepare(b,profile,valid)
                         if err then log(b.." • "..err,true) end
                         return
-                    elseif found==nil then unknown=true; log(b.." • map or raid status unknown",true) end
+                    elseif found==nil then
+                        local m=currentMap()
+                        if m and m.Name==d.map then
+                            task.wait(5)
+                            if not valid() then return end
+                            local again=scan(b)
+                            if again~=nil then
+                                found=again
+                            else
+                                found=false
+                                log(b.." • raid marker missing, treating as unavailable",true)
+                            end
+                        else
+                            unknown=true
+                            log(b.." • map or raid status unknown",true)
+                        end
+                    end
                 end
             end
         end
@@ -5171,6 +5219,16 @@ function trainers.skipHorde()
     return true
 end
 local function update()
+    local loadScreen=at(pg,"LoadScreenUi")
+    local titleHit=loadScreen and loadScreen:FindFirstChild("PlayHit",true)
+    if usable(titleHit) and not paused then
+        if os.clock()>=(trainers.playAt or 0) then
+            trainers.playAt=os.clock()+1.5
+            local sent=click(titleHit,function() return usable(titleHit) end)
+            trainers.debug("Travel","title",sent and "Title Play sent" or "Title Play blocked",not sent)
+        end
+        return
+    end
     local play=at(pg,"LoadScreenUi","PlayButton")
     if usable(play) and not paused then
         if os.clock()>=(trainers.playAt or 0) then
