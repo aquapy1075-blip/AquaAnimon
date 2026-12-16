@@ -2728,11 +2728,18 @@ local close=solid(button(win,"",783,15,34,34,function() confirmation(true) end),
 close.Name="Exit"
 actionIcon(close,"close")
 
+local booted=false
 local function recover()
  if stopped then return end
  if confirming then confirmation(false) end
  root.Visible=true
- setWindow(true)
+ if config.StartHidden and not booted then
+  setWindow(false)
+  open.Visible=true
+ else
+  setWindow(true)
+ end
+ booted=true
  center()
 end
 local service=game:GetService("GuiService")
@@ -3403,7 +3410,7 @@ end)()
 local win=WindUI:CreateWindow({
     Folder="AquaAnimon",Title="Aqua  /  Anímon",Author="Den v2 • Right Shift • Menu    F8 • Pause",
     Size=UDim2.fromOffset(630,476),SideBarWidth=166,Theme="Dark",ToggleKey=Enum.KeyCode.RightShift,
-    Transparent=false,Resizable=true,ScrollBarEnabled=true,User={Enabled=false}
+    Transparent=false,Resizable=true,ScrollBarEnabled=true,User={Enabled=false},StartHidden=true
 })
 local drops={held=nil,listening=nil,removing=nil,pending=nil,best=nil,sources={},marks={},retry=setmetatable({},{__mode="k"}),nextScan=0}
 function drops.add(x)
