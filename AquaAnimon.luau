@@ -77,7 +77,7 @@ end
 local travelling=false
 local trainers={webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={}
-local opt={huntGiant=false,huntDabura=false,huntHop=false,GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
+local opt={huntGiant=false,huntDabura=false,huntHop=false,GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
@@ -2664,20 +2664,30 @@ do
         if message then notify(message) end
     end
     local faces={HP="123882291419656",Attack="85127042305994",Defense="108300326341025",SpAttack="87488731512881",SpDefense="134600248143402",Speed="140341439096871"}
-    local function shopStat(view,stat)
+    local function shopRead(view,kind,stat)
         local card=at(view,"FocusCard")
-        local grade=at(view,"StatsPanel","Details","Rows",stat,"Grade")
-        local face=at(card,"StatFace","Grade")
         local row=at(view,"PartyRow")
-        local start=at(view,"AutoRollDrop","Start")
-        if not card or not faces[stat] or card.Image~="rbxassetid://"..faces[stat] or not grade or not face or not row then return end
-        if not start or start.Image~="rbxassetid://119807523425156" then return end
-        if not visible(face) or grade.Image=="" or face.Image~=grade.Image then return end
+        local ability=kind=="Ability"
+        local start=at(view,ability and "AbilityRollDrop" or "AutoRollDrop","Start")
+        if not row or not card or not start or start.Image~="rbxassetid://119807523425156" then return end
         local value,unit
-        for k in pairs(rank) do
-            if view:GetAttribute("Art_grade_"..k)==grade.Image then
-                if value then return end
-                value=k
+        if ability then
+            local label=at(card,"AbilityFace","Value")
+            local detail=at(view,"StatsPanel","Details","Ability","Name")
+            if card.Image~="rbxassetid://102987580949388" or not visible(label) or not detail then return end
+            local name=label:GetAttribute("BitmapText")
+            if type(name)~="string" or name=="" or name~=detail:GetAttribute("BitmapText") then return end
+            value=name:upper()
+        else
+            local grade=at(view,"StatsPanel","Details","Rows",stat,"Grade")
+            local face=at(card,"StatFace","Grade")
+            if not faces[stat] or card.Image~="rbxassetid://"..faces[stat] or not grade or not face then return end
+            if not visible(face) or grade.Image=="" or face.Image~=grade.Image then return end
+            for k in pairs(rank) do
+                if view:GetAttribute("Art_grade_"..k)==grade.Image then
+                    if value then return end
+                    value=k
+                end
             end
         end
         for _,slot in ipairs(row:GetChildren()) do
@@ -2692,8 +2702,7 @@ do
     local function read(kind,stat)
         local view=at(pg,"Menus","RShop","Main","StatsView")
         if visible(view) then
-            if kind=="Stat" then return shopStat(view,stat) end
-            return
+            return shopRead(view,kind,stat)
         end
         local summary=at(mainUI("PartyV2_Ui"),"Main","Summary")
         local selected=at(summary,"Selected")
@@ -2709,17 +2718,20 @@ do
         return tostring(id).." / "..species,value:upper(),btn
     end
     local function reached(kind,value,target)
-        if kind=="Ability" then return value==target:upper() end
+        if kind=="Ability" then
+            for _,name in ipairs(target) do if value==name:upper() then return true end end
+            return false
+        end
         return rank[value] and rank[target] and rank[value]>=rank[target]
     end
-    page:Paragraph({Title="RShop Stats / Party Details",Desc="RShop: stop native Auto Roll, select a party unit and the same stat here and in game. Uses Jewels. Keep Roll uncovered. Ability uses Party Details."})
+    page:Paragraph({Title="RShop / Party Details",Desc="RShop: stop native Auto Roll, select a party unit and Ability or a matching stat. Uses Jewels. Keep Roll uncovered. Stops on any selected ability."})
     slider(page,"Max attempts per run","rollLimit",1,100)
     local function add(kind)
         local ui
         ui=page:Toggle({Title="Auto Roll "..kind,Value=false,Desc="Stops at target, attempt limit, party change or F8.",Callback=function(on)
             if not on then if job and job.kind==kind then job=nil end; return end
             local id,value,btn,shop=read(kind,opt.rollStat)
-            local target=kind=="Ability" and opt.rollAbility or opt.rollGrade
+            local target=kind=="Ability" and table.clone(opt.rollAbilities) or opt.rollGrade
             local function reject(msg)
                 notify(msg)
                 task.defer(function() if ui then ui:Set(false) end end)
@@ -2729,16 +2741,24 @@ do
                 reject("Stop farming, travel and collection before rolling."); return
             end
             if not id or not usable(btn) then reject("Check party unit, selected stat and grade. Stop native Auto Roll first."); return end
-            if not target or target=="" or (kind=="Ability" and not seen[target]) then reject("Select a target first."); return end
+            if not target or target=="" or (kind=="Ability" and #target==0) then reject("Select a target first."); return end
             if reached(kind,value,target) then reject("Target already reached."); return end
             local stage=shop and world:FindFirstChild("_StatsStage",true)
             if shop and (not stage or stage:FindFirstChild("StatsRollSilhouette")) then reject("Wait for the RShop animation to finish."); return end
             job={stage=stage,shop=shop,kind=kind,stat=opt.rollStat,target=target,id=id,ui=ui,left=math.clamp(math.floor(opt.rollLimit),1,100),nextAt=os.clock()+(shop and .35 or 1),button=btn}
-            notify((shop and "RShop" or id).." • "..kind.." → "..target.." • up to "..job.left.." attempts")
+            notify((shop and "RShop" or id).." • "..kind.." → "..(kind=="Ability" and table.concat(target,", ") or target).." • up to "..job.left.." attempts")
         end})
     end
-    page:Dropdown({Title="Target Ability",Values=names,Value=seen[opt.rollAbility] and opt.rollAbility or nil,Multi=false,Callback=function(v)
-        opt.rollAbility=(type(v)=="table" and v[1] or v) or ""
+    if #opt.rollAbilities==0 and seen[opt.rollAbility] then opt.rollAbilities={opt.rollAbility} end
+    opt.rollAbility=""
+    page:Dropdown({Title="Target Abilities",Values=names,Value=opt.rollAbilities,Multi=true,AllowNone=true,Callback=function(v)
+        if type(v)~="table" then return end
+        local targets={}
+        for _,name in ipairs(v) do if seen[name] then table.insert(targets,name) end end
+        if job and job.kind=="Ability" and table.concat(targets,"|")~=table.concat(job.target,"|") then
+            finish("Targets changed. Restart Auto Roll Ability.")
+        end
+        opt.rollAbilities=targets
     end})
     add("Ability")
     choice(page,"Stat","rollStat",{"HP","Attack","Defense","SpAttack","SpDefense","Speed"})
@@ -2755,12 +2775,13 @@ do
         local id,value,btn,shop=read(j.kind,j.stat)
         local balance=tonumber(player:GetAttribute("Jewels"))
         if j.shop then
-            if not visible(j.shop) or not j.id.Parent or opt.rollStat~=j.stat or opt.rollGrade~=j.target then
+            if not visible(j.shop) or not j.id.Parent or (j.kind=="Stat" and (opt.rollStat~=j.stat or opt.rollGrade~=j.target)) then
                 finish("RShop selection changed"); return true
             end
             if not j.stage.Parent then finish("RShop stage closed"); return true end
             local fx=j.stage:FindFirstChild("StatsRollSilhouette")
             if j.before then
+                if id and id~=j.id then finish("Selected unit changed. Stopped."); return true end
                 local elapsed=now-j.sentAt
                 if elapsed>10 then finish("Result timed out. Check RShop and Jewels."); return true end
                 if balance and balance~=j.before and balance~=j.before-1 then finish("Unexpected Jewel change. Stopped."); return true end
@@ -2773,6 +2794,7 @@ do
                         local pos=clickable(btn)
                         if pos and fx.Parent==j.stage and os.clock()-j.sentAt<.65 then
                             j.skipped=trainers.press(pos,.05,"RShop Skip")
+                            if j.skipped then trainers.debug("Roll","skip"..j.left,"Skip sent") end
                         end
                     end
                     say("Auto Roll • waiting for animation")
@@ -2787,11 +2809,26 @@ do
                 if now-j.stableAt<.16 then return true end
                 j.left=j.left-1
                 j.before=nil
-                trainers.debug("Roll","result"..j.left,string.format("%s • %s • %.2fs • %d left",j.stat,value,elapsed,j.left))
+                trainers.debug("Roll","result"..j.left,string.format("%s • %s • %.2fs • %d left",j.kind=="Ability" and j.kind or j.stat,value,elapsed,j.left))
             elseif fx then finish("RShop is already rolling."); return true end
             if not balance or balance<1 then finish("No Jewels available"); return true end
         end
-        if id~=j.id or shop~=j.shop or btn~=j.button or (j.kind=="Stat" and not rank[value]) then finish("Details changed • stopped"); return true end
+        if not j.shop and j.partyBalance then
+            if not balance or balance==j.partyBalance then
+                if now-j.sentAt>8 then finish("Party roll was not confirmed. Stopped.") end
+                return true
+            end
+            if balance~=j.partyBalance-1 then finish("Unexpected Jewel change. Stopped."); return true end
+            j.partyBalance=nil
+        end
+        if not id or not value or not btn or (j.kind=="Stat" and not rank[value]) then
+            j.missing=j.missing or now
+            if now-j.missing>3 then finish("Cannot read "..j.kind.." details. Check selection and native Auto Roll.") end
+            return true
+        end
+        j.missing=nil
+        if id~=j.id or shop~=j.shop then finish("Selected unit changed. Stopped."); return true end
+        j.button=btn
         if reached(j.kind,value,j.target) then finish("Target reached • "..value); return true end
         if j.left<=0 then finish("Attempt limit reached • "..value); return true end
         if visible(at(mainUI("ConfirmBox_Ui"),"Box")) then finish("Review the game prompt before continuing."); return true end
@@ -2799,7 +2836,7 @@ do
             say("Auto Roll • waiting for Reroll to be visible")
             return true
         end
-        j.nextAt=now+(j.shop and .25 or 4)
+        j.nextAt=now+(j.shop and .15 or 2)
         if click(btn,function()
             local who,current,button=read(j.kind,j.stat)
             return job==j and who==j.id and current==value and button==btn and not paused and not inBattle()
@@ -2807,8 +2844,11 @@ do
             if j.shop then
                 j.before=balance; j.sentAt=now; j.lastGrade=nil
                 j.nextAt=now+.1; j.fx=nil; j.skipped=false
-                trainers.debug("Roll","stat",j.stat.." • waiting for result")
-            else j.left=j.left-1 end
+                trainers.debug("Roll","stat",(j.kind=="Ability" and j.kind or j.stat).." • waiting for result")
+            else
+                j.left=j.left-1
+                j.partyBalance=balance; j.sentAt=now
+            end
             say("Auto Roll • "..j.left.." attempts left")
         end
         return true
