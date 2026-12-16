@@ -3786,12 +3786,17 @@ function trainers.hunt.setup()
             if not ok then return "PC switch unavailable" end
             task.wait(1)
         end
-        if not same(ids(),profile.ids) or not matches(profile,party()) or not valid() then return "Party or moves changed. Save again." end
-        local home=player.Character:GetPivot()
-        log(b.." • healing party")
-        local ok=recovery.run(function() return valid() end,function() return matches(profile,party(),true) end)
-        if active and not inBattle() and currentMap() and currentMap().Name==defs[b].map and player.Character then player.Character:PivotTo(home) end
-        if not ok or not valid() or not same(ids(),profile.ids) then return "Heal or team not confirmed" end
+        local units=party()
+        if not same(ids(),profile.ids) or not matches(profile,units) or not valid() then return "Party or moves changed. Save again." end
+        if matches(profile,units,true) then
+            log(b.." - HP and PP full, skipping nurse")
+        else
+            local home=player.Character:GetPivot()
+            log(b.." - healing party")
+            local ok=recovery.run(valid,function() return matches(profile,party(),true) end)
+            if active and not inBattle() and currentMap() and currentMap().Name==defs[b].map and player.Character then player.Character:PivotTo(home) end
+            if not ok or not valid() or not same(ids(),profile.ids) then return "Heal or team not confirmed" end
+        end
         local spot=scan(b)
         if not spot or not valid() then return "Boss unavailable after heal" end
         log(b.." • entering raid")
