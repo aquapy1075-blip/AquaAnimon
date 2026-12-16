@@ -75,7 +75,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.3",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.4",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,huntGiant=false,huntDabura=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
@@ -4923,11 +4923,11 @@ function trainers.hunt.setup()
         return {party=target,boxes=boxes}
     end
     local function party() return call(rs.AniCenterRemotes.AniCenter_GetParty) end
-    local function matches(profile,units,full)
+    local function matches(profile,units,full,verifiedIds)
         if not units or #units~=#profile.ids then return false end
         for i,u in ipairs(units) do
             local saved=profile.units[i]
-            if not saved or saved.name~=u.name or not u.moves then return false end
+            if not saved or (not verifiedIds and saved.name~=u.name) or not u.name or not u.moves then return false end
             if full and (not u.maxHp or u.hp~=u.maxHp) then return false end
             for j,m in ipairs(u.moves) do
                 if saved.moves[j]~=m.id or (full and (not m.maxPp or m.pp~=m.maxPp)) then return false end
@@ -5088,7 +5088,9 @@ function trainers.hunt.setup()
             task.wait(1)
         end
         local units=party()
-        if not same(ids(),profile.ids) or not matches(profile,units) or not valid() then return "Party or moves changed. Save again." end
+        if not same(ids(),profile.ids) or not matches(profile,units,false,true) or not valid() then return "Party or moves changed. Save again." end
+        -- Same persistent IDs and identical move slots after evolution.
+        for i,u in ipairs(units) do profile.units[i].name=u.name end
         if matches(profile,party(),true) then
             log(b.." - HP and PP full, skipping nurse")
         else
@@ -6051,15 +6053,16 @@ function learn.pick(root)
     end
     return best
 end
-function learn.step()
+function learn.step(raidLevel)
+    local mode=raidLevel and "Skip" or opt.learnMode
     local now=os.clock()
     if inBattle() then learn.recent=now+20 end
-    if opt.learnMode~=learn.mode then
-        learn.mode=opt.learnMode
+    if mode~=learn.mode then
+        learn.mode=mode
         learn.expected,learn.picker,learn.untilAt,learn.wait="",nil,0,0
     end
-    local skipMode=opt.learnMode=="Skip"
-    if (opt.learnMode~="Smart" and not skipMode) or paused or not ready() then return false end
+    local skipMode=mode=="Skip"
+    if (mode~="Smart" and not skipMode) or paused or not ready() then return false end
     local root=at(pg,"MoveLearnPicker","Root")
     local bubble=at(pg,"World","DialogueBubble","Bubble")
     local text=at(bubble,"TextBox","TextClip","DialogueText")
@@ -6068,20 +6071,22 @@ function learn.step()
     local question=at(box,"QuestionPanel","Question")
     local q=visible(question) and question.Text:upper():match("^%s*(.-)%s*$") or ""
     if now>learn.untilAt then learn.expected="" end
-    if now>learn.recent and now>learn.untilAt then return false end
+    if not raidLevel and now>learn.recent and now>learn.untilAt then return false end
     if q~="" then
         local ans,expected
-        if q=="LEARN MOVE?" then
-            ans=opt.learnMode=="Smart" and "YesButton" or "NoButton"
+        if raidLevel and (q=="EVOLUTION?" or q=="EVOLVE?" or q=="EVOLVE NOW?" or q=="CONFIRM EVOLUTION?" or q:match("^EVOLVE .+%?$") or q:match("^DO YOU WANT TO EVOLVE .+%?$") or q:match("^WOULD YOU LIKE TO EVOLVE .+%?$") or q:match("^SHOULD .+ EVOLVE%?$")) and not q:find("CANCEL") and not q:find("STOP") and not q:find("SKIP") then
+            ans="YesButton"
+        elseif q=="LEARN MOVE?" then
+            ans=mode=="Smart" and "YesButton" or "NoButton"
             expected=ans=="NoButton" and "GIVE UP MOVE?" or ""
-        elseif q=="GIVE UP MOVE?" and (learn.expected==q or opt.learnMode=="Skip") then
+        elseif q=="GIVE UP MOVE?" and (learn.expected==q or mode=="Skip") then
             ans="YesButton"
         elseif q:match("^FORGET .+%?$") and visible(root) then
-            if opt.learnMode=="Smart" and learn.picker==root and learn.expected==q then ans="YesButton"
+            if mode=="Smart" and learn.picker==root and learn.expected==q then ans="YesButton"
             elseif skipMode or learn.expected~="" then ans="NoButton"
             else return false end
         else return false end
-        say("Move learning • "..opt.learnMode.." • "..q)
+        say((raidLevel and "Raid level up" or "Move learning • "..mode).." • "..q)
         if now>=learn.wait and click(at(box,ans),function() return visible(question) and question.Text:upper():match("^%s*(.-)%s*$")==q and not paused end) then
             learn.expected=expected or ""
             learn.untilAt,learn.wait=now+25,now+1.1
@@ -6099,7 +6104,7 @@ function learn.step()
         learn.untilAt=now+25
         if now<learn.wait or now-learn.started<1.25 or visible(bubble) then return true end
         local choice
-        if opt.learnMode=="Smart" then
+        if mode=="Smart" then
             local ok,result=pcall(learn.pick,root)
             if ok then choice=result end
             if not choice and now-learn.started<2.5 then return true end
@@ -6111,7 +6116,7 @@ function learn.step()
             end
         end
         say(choice and ("Learn "..choice.new.." • replace "..choice.name) or "Skip new move")
-        if click(button,function() return visible(root) and not visible(box) and not paused end) then
+        if usable(button) and click(button,function() return visible(root) and not visible(box) and not paused end) then
             learn.expected=choice and ("FORGET "..choice.name:upper().."?") or "GIVE UP MOVE?"
             learn.wait=now+1.2
         end
@@ -6721,6 +6726,18 @@ local function update()
         return
     end
     trainers.playMiss=0
+    local levelRaid=trainers.hunt.session
+    if trainers.raidDrop or (levelRaid and (levelRaid.seen or inBattle())) then
+        if levelRaid and inBattle() then levelRaid.seen=true end
+        if trainers.raidDrop and inBattle() then trainers.raidDrop.seen=true end
+        local showcase=at(pg,"Cutscenes","Shared","EvolutionShowcase")
+        if learn.step(true) or (showcase and showcase:IsA("ScreenGui") and showcase.Enabled and usable(showcase:FindFirstChild("Cancel",true))) then
+            if levelRaid then levelRaid.exit=nil; levelRaid.outAt=nil end
+            if trainers.raidDrop then trainers.raidDrop.exit=nil end
+            halt()
+            return
+        end
+    end
     local drop=trainers.raidDrop
     if drop then
         if inBattle() then
@@ -6833,7 +6850,7 @@ local function update()
     if opt.sideQuest and trainers.on then trainers.stop() end
     if not opt.sideQuest and side.stamp~="" then side.stamp=""; side.reset(); halt() end
     if not inBattle() and trainers.refresh then trainers.refresh(false) end
-    if learn.step() then halt(); return end
+    if not levelRaid and not trainers.raidDrop and learn.step() then halt(); return end
     if not paused and openStats() then return end
     if not (trainers.eventFight or trainers.raidDrop or trainers.hunt.session or opt.eventAuto or trainers.on or opt.farm or opt.battle or opt.sideQuest or opt.catch or opt.talk or opt.swap or opt.ending or opt.collect or #picks()>0) and not paused then
         halt()
