@@ -5236,7 +5236,12 @@ local function raidCeremony()
     local leave=ui:FindFirstChild("Exit")
     local battle=ui:FindFirstChild("Battle")
     if not (leave and leave:IsA("GuiButton") and battle) then return false end
-    if not usable(leave) then return true end
+    if not usable(leave) then
+        trainers.raidWaitAt=trainers.raidWaitAt or os.clock()
+        if os.clock()-trainers.raidWaitAt>30 then return false end
+        return true
+    end
+    trainers.raidWaitAt=nil
     if os.clock()<(trainers.raidExitAt or 0) then return true end
     trainers.raidExitAt=os.clock()+2
     local sent=click(leave,function() return usable(leave) end)
