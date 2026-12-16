@@ -75,7 +75,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.1.1",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.1.2",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 local opt={huntGiant=false,huntDabura=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
@@ -5183,13 +5183,19 @@ function trainers.hunt.setup()
         return workspace:GetAttribute("MeteorCrashMap")~=nil
     end
     local function cycle(sig)
+        local checkedMeteor=opt.huntDabura and meteorActive()
+        local entering=false
         local miss=H.miss
         if not miss then miss={}; H.miss=miss end
         local function valid()
+            if not entering and not checkedMeteor and opt.huntDabura and meteorActive() then
+                H.recheck=true
+                return false
+            end
             return active and not paused and not opt.fly and not inBattle() and signature()==sig
         end
         local unknown=false
-        local order={"Giant","Dabura"}
+        local order={"Dabura","Giant"}
         for _,b in ipairs(order) do
             local d=defs[b]
             if b=="Dabura" and opt.huntDabura and not meteorActive() then
@@ -5214,13 +5220,7 @@ function trainers.hunt.setup()
                     end
                     if not valid() then return end
                     if b=="Dabura" and not meteorActive() then found=false end
-                    if found then
-                        miss[b]=nil
-                        if not profile then log("Save "..key(b).." party first"); return end
-                        local err=prepare(b,profile,valid)
-                        if err then log(b.." • "..err,true) end
-                        return
-                    elseif found==nil then
+                    if found==nil then
                         local m=currentMap()
                         if m and m.Name==d.map then
                             task.wait(5)
@@ -5237,12 +5237,25 @@ function trainers.hunt.setup()
                             miss[b]=(miss[b] or 0)+1
                             if miss[b]<3 then
                                 H.fast=true
+                                if b=="Dabura" and meteorActive() then
+                                    log("Retrying Dabura before Giant")
+                                    return
+                                end
                                 log(b.." • "..d.map.." not loaded yet, retrying")
                             else
                                 unknown=true
                                 log(b.." • could not reach "..d.map..", allowing hop",true)
                             end
                         end
+                    end
+                    if b=="Dabura" and not meteorActive() then found=false end
+                    if found then
+                        miss[b]=nil
+                        if not profile then log("Save "..key(b).." party first"); return end
+                        entering=true
+                        local err=prepare(b,profile,valid)
+                        if err then log(b.." • "..err,true) end
+                        return
                     end
                 end
             end
@@ -5302,6 +5315,7 @@ function trainers.hunt.setup()
                 H.busy=nil
                 H.next=os.clock()+math.min(30,math.max(1,(H.due or os.time()+30)-os.time()))
                 if H.fast then H.fast=nil; H.next=os.clock()+5 end
+                if H.recheck then H.recheck=nil; H.next=0; H.wantHop=nil end
                 if not ok then log(tostring(err),true) end
             end)
         end
