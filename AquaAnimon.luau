@@ -2658,6 +2658,7 @@ do
     local job
     local function finish(message)
         local current=job
+        if current and message then trainers.debug("Roll","end"..message,message) end
         job=nil
         if current and current.ui then pcall(function() current.ui:Set(false) end) end
         if message then notify(message) end
@@ -2686,7 +2687,7 @@ do
                 unit=glow
             end
         end
-        if unit and value then return unit,value,at(view,"Btn_Roll"),view end
+        if unit and value then return unit.Parent,value,at(view,"Btn_Roll"),view end
     end
     local function read(kind,stat)
         local view=at(pg,"Menus","RShop","Main","StatsView")
@@ -2730,7 +2731,9 @@ do
             if not id or not usable(btn) then reject("Check party unit, selected stat and grade. Stop native Auto Roll first."); return end
             if not target or target=="" or (kind=="Ability" and not seen[target]) then reject("Select a target first."); return end
             if reached(kind,value,target) then reject("Target already reached."); return end
-            job={shop=shop,kind=kind,stat=opt.rollStat,target=target,id=id,ui=ui,left=math.clamp(math.floor(opt.rollLimit),1,100),nextAt=os.clock()+1,button=btn}
+            local stage=shop and world:FindFirstChild("_StatsStage",true)
+            if shop and (not stage or stage:FindFirstChild("StatsRollSilhouette")) then reject("Wait for the RShop animation to finish."); return end
+            job={stage=stage,shop=shop,kind=kind,stat=opt.rollStat,target=target,id=id,ui=ui,left=math.clamp(math.floor(opt.rollLimit),1,100),nextAt=os.clock()+(shop and .35 or 1),button=btn}
             notify((shop and "RShop" or id).." • "..kind.." → "..target.." • up to "..job.left.." attempts")
         end})
     end
@@ -2755,17 +2758,37 @@ do
             if not visible(j.shop) or not j.id.Parent or opt.rollStat~=j.stat or opt.rollGrade~=j.target then
                 finish("RShop selection changed"); return true
             end
+            if not j.stage.Parent then finish("RShop stage closed"); return true end
+            local fx=j.stage:FindFirstChild("StatsRollSilhouette")
             if j.before then
-                if now-j.sentAt>6 then finish("Roll result not confirmed. Stopped."); return true end
+                local elapsed=now-j.sentAt
+                if elapsed>10 then finish("Result timed out. Check RShop and Jewels."); return true end
+                if balance and balance~=j.before and balance~=j.before-1 then finish("Unexpected Jewel change. Stopped."); return true end
+                if fx then
+                    if j.fx and j.fx~=fx then finish("Another roll started. Stopped."); return true end
+                    j.fx=fx
+                    -- The same button becomes Skip during the initial spin only.
+                    if not j.skipped and elapsed>=.18 and elapsed<.65 and player:GetAttribute("SkipRerolls")==true
+                        and id==j.id and btn==j.button and ready() and not visible(at(mainUI("ConfirmBox_Ui"),"Box")) then
+                        local pos=clickable(btn)
+                        if pos and fx.Parent==j.stage and os.clock()-j.sentAt<.65 then
+                            j.skipped=trainers.press(pos,.05,"RShop Skip")
+                        end
+                    end
+                    say("Auto Roll • waiting for animation")
+                    return true
+                end
                 if not balance or balance==j.before then return true end
-                if balance~=j.before-1 then finish("Unexpected Jewel change. Stopped."); return true end
                 if not id or j.lastGrade~=value then
                     j.lastGrade=value; j.stableAt=now
                     return true
                 end
-                if now-j.stableAt<.35 then return true end
+                if not j.fx and elapsed<2.6 then return true end
+                if now-j.stableAt<.16 then return true end
+                j.left=j.left-1
                 j.before=nil
-            end
+                trainers.debug("Roll","result"..j.left,string.format("%s • %s • %.2fs • %d left",j.stat,value,elapsed,j.left))
+            elseif fx then finish("RShop is already rolling."); return true end
             if not balance or balance<1 then finish("No Jewels available"); return true end
         end
         if id~=j.id or shop~=j.shop or btn~=j.button or (j.kind=="Stat" and not rank[value]) then finish("Details changed • stopped"); return true end
@@ -2783,10 +2806,9 @@ do
         end) then
             if j.shop then
                 j.before=balance; j.sentAt=now; j.lastGrade=nil
-                j.nextAt=now+1
+                j.nextAt=now+.1; j.fx=nil; j.skipped=false
                 trainers.debug("Roll","stat",j.stat.." • waiting for result")
-            end
-            j.left=j.left-1
+            else j.left=j.left-1 end
             say("Auto Roll • "..j.left.." attempts left")
         end
         return true
