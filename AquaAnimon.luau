@@ -3715,10 +3715,65 @@ function trainers.hunt.setup()
         end
         if not panel then return "Raid lobby not detected" end
         local lobby=call(rs.RaidRemotes.Raid_Lobby)
-        local refs={}
-        for _,v in ipairs(lobby and lobby.roster or {}) do if v.partyIndex then refs[v.partyIndex]=v.ref end end
+        local refs,keys,seen={},{},{}
+        for _,v in ipairs(lobby and lobby.roster or {}) do
+            local i=tonumber(v.partyIndex)
+            if i and v.ref then
+                if refs[i] or seen[v.ref] or not profile.ids[i] then return "Ambiguous raid roster" end
+                seen[v.ref]=true
+                refs[i]=v.ref
+                keys[i]=table.concat({tostring(v.ref),tostring(v.speciesId),tostring(v.shiny),tostring(v.skin)},"|")
+            end
+        end
         for i=1,#profile.ids do if not refs[i] then return "Raid party incomplete" end end
-        if not valid() or not visible(panel) then return "Lobby closed" end
+        local function open()
+            return valid() and visible(panel) and opt.raidProfiles[key(b)]==profile
+        end
+        local function circle(i) return at(panel,"PartySlots","Slot"..i,"Circle") end
+        local function check()
+            local used,wrong={},{}
+            for i=1,5 do
+                local c=circle(i)
+                local k=c and c:GetAttribute("RaidMonKey")
+                if k then used[k]=true end
+                if k~=keys[i] or (keys[i] and not visible(c)) then wrong[i]=true end
+            end
+            if not next(wrong) then return true end
+            for i=1,#refs do
+                if wrong[i] and not used[keys[i]] then return false,i end
+            end
+            return false
+        end
+        local function rowButton(i)
+            local view=at(panel.Parent,"PCView")
+            if view then
+                for _,c in ipairs(view:GetDescendants()) do
+                    if c.Name=="Circle" and usable(c) and c:GetAttribute("RaidMonKey")==keys[i] then return c end
+                end
+            end
+        end
+        task.wait(.6)
+        for step=1,5 do
+            if not open() then return "Lobby closed" end
+            local matched,i=check()
+            if matched or not i then break end
+            local c=circle(i)
+            if not usable(c) then break end
+            log(b.." • selecting saved slot "..i)
+            if not waitUntil(function()
+                if c:FindFirstChild("SelectGlow") then return true end
+                click(c,open)
+            end,3,open) then break end
+            if not waitUntil(function()
+                local btn=rowButton(i)
+                if btn and c:FindFirstChild("SelectGlow") then return click(btn,open) end
+            end,3,open) then break end
+            if not waitUntil(function() return c:GetAttribute("RaidMonKey")==keys[i] end,3,open) then break end
+        end
+        if not open() or not check() then return "Raid slots mismatch - Ready withheld" end
+        rs.RaidRemotes.Raid_Lineup:FireServer(refs,nil)
+        task.wait(.8)
+        if not open() or not check() then return "Lineup changed - Ready withheld" end
         H.session={boss=b,profile=profile,steps={},start=os.clock()}
         rs.RaidRemotes.Raid_Lineup:FireServer(refs,true)
         log(b.." • lineup submitted")
