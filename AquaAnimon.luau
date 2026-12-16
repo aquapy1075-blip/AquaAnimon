@@ -3202,7 +3202,7 @@ function trainers.hop(auto)
         if #ids==0 then notify("No other open server found."); return end
         local service=game:GetService("TeleportService")
         local function valid()
-            return not auto or (opt.huntHop and not paused and trainers.hunt.signature()==auto)
+            return not auto or (opt.huntHop and not paused and trainers.hunt.signature()==auto and (not opt.huntDabura or trainers.hunt.hopMeteor==(workspace:GetAttribute("MeteorCrashMap")~=nil)))
         end
         if not valid() then return end
         if auto then
@@ -3623,7 +3623,9 @@ function trainers.hunt.setup()
     local function clockText(m)
         local spot=m:FindFirstChild("AncientGiantRaidTimer",true)
         if not spot then return end
-        for _,label in ipairs(spot:GetDescendants()) do
+        local labels=spot:GetDescendants()
+        table.insert(labels,spot)
+        for _,label in ipairs(labels) do
             if label:IsA("TextLabel") and label.Visible and not (label:FindFirstAncestorWhichIsA("BillboardGui") and not label:FindFirstAncestorWhichIsA("BillboardGui").Enabled) then
                 local mins,secs=label.Text:match("(%d+):(%d%d)")
                 if mins and tonumber(secs)<60 and tonumber(mins)<=30 then return tonumber(mins)*60+tonumber(secs) end
@@ -3741,6 +3743,9 @@ function trainers.hunt.setup()
     local function signature()
         return (opt.huntGiant and key("Giant") or "-").."|"..(opt.huntDabura and key("Dabura") or "-")
     end
+    local function meteorActive()
+        return workspace:GetAttribute("MeteorCrashMap")~=nil
+    end
     local function cycle(sig)
         local function valid()
             return active and not paused and not opt.fly and not inBattle() and signature()==sig
@@ -3749,14 +3754,19 @@ function trainers.hunt.setup()
         local order={"Giant","Dabura"}
         for _,b in ipairs(order) do
             local d=defs[b]
-            if opt[d.flag] and not (b=="Giant" and H.due and H.due>os.time()) then
+            if b=="Dabura" and opt.huntDabura and not meteorActive() then
+                if not unknown then log("Dabura • no Meteor Crash, skipping cave") end
+            elseif opt[d.flag] and not (b=="Giant" and H.due and H.due>os.time()) then
                 if not valid() or player:GetAttribute("InRaid") then return end
                 local profile=opt.raidProfiles[key(b)]
                 do
                     log("Checking "..b)
                     local path=mapPath(d.map)
                     local found
-                    if path and (#path==0 or followMaps(path,d.map,b,false,valid)) then
+                    local function canTravel()
+                        return valid() and (b~="Dabura" or meteorActive())
+                    end
+                    if path and (#path==0 or followMaps(path,d.map,b,false,canTravel)) then
                         task.wait(3)
                         local result=waitUntil(function()
                             local v=scan(b)
@@ -3765,6 +3775,7 @@ function trainers.hunt.setup()
                         if result then found=result[1] end
                     end
                     if not valid() then return end
+                    if b=="Dabura" and not meteorActive() then found=false end
                     if found then
                         if not profile then log("Save "..key(b).." party first"); return end
                         local err=prepare(b,profile,valid)
@@ -3777,12 +3788,14 @@ function trainers.hunt.setup()
         if valid() and not unknown then
             if opt.huntGiant and H.due and H.due<=os.time()+10 then return end
             log("No enabled boss available")
-            if opt.huntHop then H.wantHop=sig end
+            if opt.huntHop then H.wantHop=sig; H.hopMeteor=opt.huntDabura and meteorActive() end
         end
     end
     function H.tick()
         local now=os.clock()
         local sig=signature()
+        local meteor=opt.huntDabura and meteorActive()
+        if H.meteor~=meteor then H.meteor=meteor; H.next=0; H.wantHop=nil end
         if not H.refresh or now>=H.refresh then
             H.refresh=now+1
             local m=currentMap()
@@ -3812,7 +3825,7 @@ function trainers.hunt.setup()
         if H.wantHop then
             local wanted=H.wantHop
             H.wantHop=nil
-            if opt.huntHop and wanted==sig then H.next=now+60; log("Searching for another server"); trainers.hop(sig) end
+            if opt.huntHop and wanted==sig and H.hopMeteor==meteor then H.next=now+60; log("Searching for another server"); trainers.hop(sig) end
         elseif now>=(H.next or 0) then
             H.busy=true
             travelTask(function()
