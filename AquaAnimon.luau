@@ -75,7 +75,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.2",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.3",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,huntGiant=false,huntDabura=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
@@ -5426,11 +5426,38 @@ function trainers.hunt.setup()
                     H.refreshMeteor()
                     log("Dabura done - checking next priority")
                 end
+                if s.boss=="Dabura" and s.seen then
+                    H.leaveLair=true
+                    trainers.raidCatchAt=nil
+                    trainers.raidCatchTries=nil
+                    trainers.raidPressAt=nil
+                    H.wantHop=nil
+                end
                 trainers.flushRewards(s)
                 H.session=nil; H.next=now+1
             else return true end
         end
         if sig=="-|-" or paused or not active or inBattle() or player:GetAttribute("InRaid") then return false end
+        if H.leaveLair and not travelling and not H.busy and not opt.fly then
+            local m=currentMap()
+            if not m or player:GetAttribute("InCutscene") then return true end
+            H.leaveLair=nil
+            if m.Name==defs.Dabura.map and not (opt.huntHop and not opt.farm and not opt.huntGiant) then
+                local dest="Map1(TimberTown)"
+                local path=mapPath(dest)
+                if path then
+                    log("Dabura finished - leaving Secret Lair")
+                    travelTask(function()
+                        local ok=followMaps(path,dest,"Route 1",false,function()
+                            return active and not paused and not inBattle() and not player:GetAttribute("InRaid") and signature()==sig
+                        end)
+                        if not ok then log("Secret Lair exit failed - checking next priority",true) end
+                        H.next=0
+                    end)
+                    return true
+                end
+            end
+        end
         -- An event watcher must not claim the movement loop between spawns.
         if opt.huntDabura and not meteor and not opt.huntGiant and (opt.farm or not opt.huntHop) and not H.busy then
             H.wantHop=nil
@@ -6631,7 +6658,9 @@ local function raidCeremony()
     if paused then return true end
     local now=os.clock()
     local canLeave=usable(leave)
-    local canCatch=usable(battle)
+    if session.catchFinished and not player:GetAttribute("InRaid") then return false end
+    if trainers.raidDrop and trainers.raidDrop.seen and not session.catchFinished then return true end
+    local canCatch=not session.catchFinished and usable(battle)
     if not canLeave and not canCatch then
         trainers.raidWaitAt=trainers.raidWaitAt or now
         if now-trainers.raidWaitAt>30 then return false end
@@ -6653,7 +6682,7 @@ local function raidCeremony()
         return true
     end
     if canCatch or (trainers.raidDrop and not trainers.raidDrop.seen) then return true end
-    if now-started<10 then return true end
+    if not session.catchFinished and now-started<10 then return true end
     if not canLeave then return true end
     trainers.flushRewards(session)
     if now<(trainers.raidExitAt or 0) then return true end
@@ -6695,14 +6724,19 @@ local function update()
     local drop=trainers.raidDrop
     if drop then
         if inBattle() then
-            drop.seen=true; drop.exit=nil
-        elseif visible(at(pg,"World","DialogueBubble","Bubble")) or visible(at(pg,"BattleNotify")) then
+            drop.seen=true
             drop.exit=nil
-        elseif drop.seen and not drop.exit then
-            drop.exit=os.clock()
-        elseif (drop.seen and os.clock()-drop.exit>4) or (not drop.seen and os.clock()-drop.at>60) then
-            if drop.conn then pcall(function() drop.conn:Disconnect() end) end
-            trainers.raidDrop=nil
+        else
+            local now=os.clock()
+            drop.exit=drop.exit or now
+            local session=trainers.hunt.session
+            local pending=visible(at(pg,"World","DialogueBubble","Bubble")) or visible(at(pg,"BattleNotify"))
+            if drop.seen and now-drop.exit>=4 and session then session.catchFinished=true end
+            if (drop.seen and now-drop.exit>=(pending and 12 or 4)) or (not drop.seen and now-drop.at>60) then
+                if drop.conn then pcall(function() drop.conn:Disconnect() end) end
+                trainers.raidDrop=nil
+                trainers.debug("Raid","cleanup",drop.boss.." - "..(drop.seen and "catch battle finished" or "catch did not start"))
+            end
         end
     end
     switches.sync()
@@ -6721,7 +6755,10 @@ local function update()
         trainers.readRewards(raid,at(pg,"World","DialogueBubble","Bubble"))
         trainers.readRewards(raid,at(pg,"BattleNotify"))
     end
-    if not paused and (trainers.raidDrop or (raid and raid.seen)) then
+    if raid and raid.seen and not inBattle() and not player:GetAttribute("InRaid") and not trainers.raidDrop then
+        raid.outAt=raid.outAt or os.clock()
+    elseif raid then raid.outAt=nil end
+    if not paused and (trainers.raidDrop or (raid and raid.seen and (not raid.outAt or os.clock()-raid.outAt<12))) then
         if not inBattle() and visible(at(pg,"World","DialogueBubble","Bubble")) and not visible(at(mainUI("ConfirmBox_Ui"),"Box")) then
             if ready() and os.clock()>=busyUntil then trainers.continueText(at(pg,"World","DialogueBubble","Bubble")) end
             halt()
