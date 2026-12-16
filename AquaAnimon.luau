@@ -3462,10 +3462,10 @@ function trainers.hunt.setup()
         if waitUntil(function() return done end,8) then return result end
     end
     local function ids()
-        local data
+        local data,snapshot
         local pc=rs.PCRemotes
         local conn=pc.PC_Data.OnClientEvent:Connect(function(d)
-            if type(d)=="table" and type(d.party)=="table" then data=d.party end
+            if type(d)=="table" and type(d.party)=="table" then data,snapshot=d.party,d end
         end)
         local sent=pcall(function() pc.PC_Request:FireServer() end)
         if sent then waitUntil(function() return data end,6) end
@@ -3478,15 +3478,76 @@ function trainers.hunt.setup()
                 result[i]=data[i].pid
             end
         end
-        if #result>0 then return result end
+        if #result>0 then return result,snapshot end
     end
     local function same(a,b)
         if not a or not b or #a~=#b then return false end
         for i,v in ipairs(a) do if tostring(v)~=tostring(b[i]) then return false end end
         return true
     end
-    local function teamIndex(list,want)
-        for i,t in ipairs(list and list.teams or {}) do if same(t.mons,want) then return i end end
+    -- PC arrangements refer to positions in this snapshot, never persistent IDs.
+    local function arrange(data,want)
+        if not data or not data.token or type(data.boxes)~="table" then return nil,"PC snapshot unavailable" end
+        local count,size=tonumber(data.maxBoxes),tonumber(data.maxPerBox) or 30
+        if not count or count<1 or not want or #want<1 or #want>5 then return nil,"Invalid PC capacity or party" end
+        local byId,partyRefs,boxes,used={},{},{},{}
+        local function add(unit,ref)
+            if type(unit)~="table" or not unit.pid or byId[tostring(unit.pid)] then return false end
+            byId[tostring(unit.pid)]=ref
+            return true
+        end
+        for i,u in pairs(data.party) do
+            if u then
+                local ref="P"..i
+                if type(i)~="number" or i<1 or i>5 or not add(u,ref) then return nil,"Invalid party entry" end
+                partyRefs[i]=ref
+            end
+        end
+        for b,box in pairs(data.boxes) do
+            if box then
+                local n=tonumber(b)
+                if not n or n<1 or n>count or type(box)~="table" then return nil,"Invalid PC box" end
+                for k,u in pairs(box) do
+                    if u then
+                        local j=tonumber(k)
+                        local ref="B"..b.."S"..k
+                        if not j or j<1 or j>size or not add(u,ref) then return nil,"Invalid PC unit" end
+                        boxes[tostring(b)]=boxes[tostring(b)] or {}
+                        boxes[tostring(b)][tostring(k)]=ref
+                    end
+                end
+            end
+        end
+        local target,spare={},{}
+        for i,id in ipairs(want) do
+            local ref=byId[tostring(id)]
+            if not ref or used[ref] then return nil,"Missing or duplicate unit in slot "..i end
+            used[ref]=true
+            target[i]=ref
+        end
+        for _,ref in ipairs(partyRefs) do if not used[ref] then table.insert(spare,ref) end end
+        local nextRef=1
+        local function fill(b,k)
+            local row=boxes[b] or {}
+            row[k]=spare[nextRef]
+            if row[k] then nextRef=nextRef+1 end
+            if next(row) then boxes[b]=row else boxes[b]=nil end
+        end
+        for _,ref in ipairs(target) do
+            local b,k=ref:match("^B(%d+)S(%d+)$")
+            if b then fill(b,k) end
+        end
+        for i=1,count do
+            if not spare[nextRef] then break end
+            local b=tostring(i)
+            for j=1,size do
+                if not spare[nextRef] then break end
+                local k=tostring(j)
+                if not (boxes[b] and boxes[b][k]) then fill(b,k) end
+            end
+        end
+        if spare[nextRef] then return nil,"No free PC space for outgoing units" end
+        return {party=target,boxes=boxes}
     end
     local function party() return call(rs.AniCenterRemotes.AniCenter_GetParty) end
     local function matches(profile,units,full)
@@ -3509,7 +3570,7 @@ function trainers.hunt.setup()
     for _,boss in ipairs({"Giant","Dabura"}) do
         local b=boss
         local d=defs[b]
-        toggle(page,"Auto Hunt "..b,d.flag,"Equip saved PC team, heal and join this raid.")
+        toggle(page,"Auto Hunt "..b,d.flag,"Equip saved party, heal and join this raid.")
         choice(page,b.." Loader",b.."Loader",{"1","2","3"})
         local summary=page:Paragraph({Title=b.." party and moves",Desc="No party saved"})
         local function render()
@@ -3521,7 +3582,7 @@ function trainers.hunt.setup()
             describe(summary,#lines>0 and table.concat(lines,"\n") or "No party saved")
         end
         H[b.."Render"]=render
-        button(page,"Save "..b.." Party","Capture current party in this loader. Uses a PC team slot if needed.",function()
+        button(page,"Save "..b.." Party","Save party and moves to local config. No Teams slot required.",function()
             if travelling or H.busy or inBattle() or player:GetAttribute("InRaid") then notify("Finish the current action first."); return end
             local k=key(b)
             travelTask(function()
@@ -3536,13 +3597,7 @@ function trainers.hunt.setup()
                     if old and old.ids[i]==p[i] and same(entry.moves,old.units[i].moves) then entry.order=old.units[i].order end
                     profile.units[i]=entry
                 end
-                local teams=rs.PCRemotes.PC_Teams
-                local list=call(teams,"list")
-                if not list or not list.teams or not same(ids(),p) then notify("Cannot verify PC teams."); return end
-                if not teamIndex(list,p) then
-                    local saved=call(teams,"save",p)
-                    if not teamIndex(saved,p) and not teamIndex(call(teams,"list"),p) then notify("PC save failed. Check team slots."); return end
-                end
+                if not same(ids(),p) then notify("Party changed or PC unavailable. Retry."); return end
                 opt.raidProfiles[k]=profile
                 render()
                 notify(pcall(saveConfig) and ("Saved "..k) or "Saved in memory only")
@@ -3597,14 +3652,14 @@ function trainers.hunt.setup()
     end
     local function prepare(b,profile,valid)
         log(b.." • checking team")
-        local pc=rs.PCRemotes.PC_Teams
-        local current=ids()
+        local current,data=ids()
         if not current then return "PC unavailable" end
         if not same(current,profile.ids) then
-            local index=teamIndex(call(pc,"list"),profile.ids)
-            if not index or not valid() then return "Saved PC team missing" end
-            local response=call(pc,"use",index)
-            if not response or not response.ok then return "PC team switch failed" end
+            local layout,err=arrange(data,profile.ids)
+            if not layout then return err end
+            if not valid() or inBattle() then return "Party switch cancelled" end
+            local ok=pcall(function() rs.PCRemotes.PC_Commit:FireServer(data.token,data.currentBox or 1,layout) end)
+            if not ok then return "PC switch unavailable" end
             task.wait(1)
         end
         if not same(ids(),profile.ids) or not matches(profile,party()) or not valid() then return "Party or moves changed. Save again." end
