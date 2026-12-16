@@ -75,7 +75,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.1",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.2",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,huntGiant=false,huntDabura=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
@@ -3583,6 +3583,7 @@ function drops.step(root,h)
     if drops.priority then
         trainers.eventUntil=os.clock()+18
         trainers.eventName=d.title
+        trainers.eventLoot=trainers.eventLoot or {boss=drops.priority}
         drops.emptyAt=nil
         drops.lastInput=d.input
     end
@@ -4724,9 +4725,6 @@ function drops.watch()
     if raw~=drops.lastEvent then
         drops.lastEvent=raw
         drops.done={}
-        if id~="" and id~="none" and id~="false" then
-            trainers.eventAlert("Event active • "..tostring(world:GetAttribute("ActiveEventAnnounce") or raw))
-        end
     end
     local note=id=="deathnote" or world:FindFirstChild("DeathNoteEventFX")
     local star=id=="starstudent" or id=="cometshower" or id=="cometstar" or world:FindFirstChild("StarEventFX")
@@ -4740,21 +4738,18 @@ function drops.runPriority()
     local raid=trainers.hunt.session or trainers.raidDrop or player:GetAttribute("InRaid")
     if drops.lastInput and now>(trainers.eventUntil or 0) then drops.lastInput=nil end
     if drops.lastInput and not drops.lastInput:IsDescendantOf(world) then
-        trainers.eventAlert("Pickup disappeared after interaction • "..trainers.eventName)
         drops.lastInput=nil
     end
     if inBattle() then
         if not raid and trainers.eventUntil and now<trainers.eventUntil and not trainers.eventFight then
             trainers.eventFight=true
             trainers.eventUntil=nil
-            trainers.eventAlert("Battle started • "..trainers.eventName)
         end
         return false
     end
     if trainers.eventFight then
         trainers.eventFight=nil
         trainers.eventUntil=now+5
-        trainers.eventAlert("Battle ended • "..trainers.eventName)
     end
     if raid or paused then return false end
     if drops.priority~=title then
@@ -4962,7 +4957,6 @@ function trainers.hunt.setup()
                 H.daburaDone=nil
                 H.next=0
                 H.wantHop=nil
-                if H.alertedBoss=="Dabura" then H.alertedBoss=nil end
                 describe(eventInfo,eventText())
             end)
         end
@@ -5042,7 +5036,7 @@ function trainers.hunt.setup()
             opt.dropTargets=clean
             pcall(saveConfig)
         end})
-        page:Input({Title="Discord Webhook • All Events",Desc="Event starts, pickups, raid results and catches. Selected catches ping @everyone.",Value=opt.dropWebhook or "",Placeholder="https://discord.com/api/webhooks/...",Callback=function(value)
+        page:Input({Title="Discord Webhook • Rewards Only",Desc="Confirmed rewards and caught bosses only. Selected catches ping @everyone.",Value=opt.dropWebhook or "",Placeholder="https://discord.com/api/webhooks/...",Callback=function(value)
             local url=tostring(value or ""):match("^%s*(.-)%s*$")
             opt.dropWebhook=url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") or ""
             pcall(saveConfig)
@@ -5374,7 +5368,6 @@ function trainers.hunt.setup()
                     if found then
                         miss[b]=nil
                         if not profile then log("Save "..key(b).." party first"); return end
-                        if not H.alertedBoss or H.alertedBoss~=b then trainers.eventAlert("Boss available • "..b); H.alertedBoss=b end
                         entering=true
                         local err=prepare(b,profile,valid)
                         if err then log(b.." • "..err,true) end
@@ -5433,6 +5426,7 @@ function trainers.hunt.setup()
                     H.refreshMeteor()
                     log("Dabura done - checking next priority")
                 end
+                trainers.flushRewards(s)
                 H.session=nil; H.next=now+1
             else return true end
         end
@@ -6511,7 +6505,7 @@ function trainers.eventAlert(message,ping,test)
         if test then notify("Enter a valid Discord webhook URL first.") end
         return
     end
-    local content=(ping and "@everyone " or "")..message.." | Map: "..tostring(player:GetAttribute("CurrentMap")).." | Job: "..game.JobId
+    local content=(ping and "@everyone " or "")..message
     local body=http:JSONEncode({content=content,allowed_mentions={parse=ping and {"everyone"} or {}}})
     task.spawn(function()
         for n=1,2 do
@@ -6533,6 +6527,34 @@ function trainers.eventAlert(message,ping,test)
             end
         end
     end)
+end
+function trainers.readRewards(ctx,root)
+    if not root or not visible(root) or not ctx or ctx.sentRewards then return end
+    for _,v in ipairs(root:GetDescendants()) do
+        if (v:IsA("TextLabel") or v:GetAttribute("BitmapText")) and visible(v) then
+            local raw=v:GetAttribute("BitmapText") or v.Text
+            local line=tostring(raw):gsub("<.->",""):gsub("%s+"," "):match("^%s*(.-)%s*$")
+            local t=line:lower()
+            local explicit=t:match("^you received ") or t:match("^you obtained ") or t:match("^you earned ") or t:match("^you got ") or t:match("^rewards?:%s*%S")
+            local count=t:match("^x%d+%s+%a") or t:match("%a%s+x%d+$") or t:match("^%+?%d[%d,]*%s+jewels?") or t:match("^%+?%d[%d,]*%s+berries")
+            if (explicit or count) and #line<=180 and not t:find("knocked out") and not t:find(" exp") and not t:find("experience") and not t:find("damage") then
+                ctx.rewards=ctx.rewards or {}
+                local list=ctx.rewards
+                local duplicate=false
+                for i,old in ipairs(list) do
+                    if old==line or old:sub(1,#line)==line then duplicate=true; break end
+                    if line:sub(1,#old)==old then list[i]=line; duplicate=true; break end
+                end
+                if not duplicate and #list<8 then table.insert(list,line) end
+            end
+        end
+    end
+end
+function trainers.flushRewards(ctx)
+    if ctx and not ctx.sentRewards and ctx.rewards and #ctx.rewards>0 then
+        ctx.sentRewards=true
+        trainers.eventAlert(ctx.boss.." • "..table.concat(ctx.rewards," | "))
+    end
 end
 function trainers.dropAlert(drop)
     local name=tostring(drop.name or "Unknown")
@@ -6610,10 +6632,6 @@ local function raidCeremony()
     local now=os.clock()
     local canLeave=usable(leave)
     local canCatch=usable(battle)
-    if canCatch and not session.offerReported then
-        session.offerReported=true
-        trainers.eventAlert(boss.." • catch encounter available")
-    end
     if not canLeave and not canCatch then
         trainers.raidWaitAt=trainers.raidWaitAt or now
         if now-trainers.raidWaitAt>30 then return false end
@@ -6637,7 +6655,7 @@ local function raidCeremony()
     if canCatch or (trainers.raidDrop and not trainers.raidDrop.seen) then return true end
     if now-started<10 then return true end
     if not canLeave then return true end
-    if not session.offerReported then session.offerReported=true; trainers.eventAlert(boss.." • no catch offer detected") end
+    trainers.flushRewards(session)
     if now<(trainers.raidExitAt or 0) then return true end
     trainers.raidExitAt=now+2
     local sent=click(leave,function() return usable(leave) end)
@@ -6689,9 +6707,19 @@ local function update()
     end
     switches.sync()
     local raid=trainers.hunt.session
-    if raid and raid.seen and not inBattle() and not raid.endReported then
-        raid.endReported=true
-        trainers.eventAlert(raid.boss.." • raid battle ended")
+    local loot=trainers.eventLoot
+    if loot then
+        if not trainers.eventFight and os.clock()>(trainers.eventUntil or 0) then
+            trainers.flushRewards(loot)
+            trainers.eventLoot=nil
+        elseif not raid then
+            trainers.readRewards(loot,at(pg,"World","DialogueBubble","Bubble"))
+            trainers.readRewards(loot,at(pg,"BattleNotify"))
+        end
+    end
+    if raid and raid.seen and not raid.sentRewards then
+        trainers.readRewards(raid,at(pg,"World","DialogueBubble","Bubble"))
+        trainers.readRewards(raid,at(pg,"BattleNotify"))
     end
     if not paused and (trainers.raidDrop or (raid and raid.seen)) then
         if not inBattle() and visible(at(pg,"World","DialogueBubble","Bubble")) and not visible(at(mainUI("ConfirmBox_Ui"),"Box")) then
@@ -6705,13 +6733,7 @@ local function update()
                 if screen:IsA("ScreenGui") and screen.Enabled then
                     local name=screen.Name:lower()
                     if name:find("raid") or name:find("battlereward") or name:find("battleresult") then
-                        if raid and not raid.rewardReported and (name:find("reward") or name:find("result")) then
-                            local lines={}
-                            for _,v in ipairs(screen:GetDescendants()) do
-                                if v:IsA("TextLabel") and visible(v) and v.Text~="" and #lines<12 then table.insert(lines,v.Text:sub(1,70)) end
-                            end
-                            if #lines>0 then raid.rewardReported=true; trainers.eventAlert(raid.boss.." • reward screen • "..table.concat(lines," | ")) end
-                        end
+                        if raid and (name:find("reward") or name:find("result")) then trainers.readRewards(raid,screen) end
                         if advance(screen) then return end
                         if name:find("reward") or name:find("result") then
                             for _,key in ipairs({"Claim","ClaimButton","Collect","CollectButton","OK","OkButton"}) do
