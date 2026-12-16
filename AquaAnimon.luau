@@ -3425,10 +3425,27 @@ function recovery.run(huntValid,huntCheck)
         return false
     end
     if not origin or not root or not allowed() then return end
+    if huntCheck and huntCheck() then
+        trainers.debug("Heal","full","Party already recovered")
+        return true
+    end
     local room=at(world,"SharedRooms","Room(AniCenter)")
     local nurse=at(room,"Nurse","HumanoidRootPart")
     local detector=at(room,"Nurse","ClickDetector")
     local door=at(room,"AniDoor")
+    local remotes=at(game:GetService("ReplicatedStorage"),"Remotes","AniCenterRemotes")
+    local healRequest=remotes and remotes:FindFirstChild("AniCenter_HealRequest")
+    local healPlain=remotes and remotes:FindFirstChild("AniCenter_Heal")
+    local function directHeal()
+        if healRequest and healRequest:IsA("RemoteFunction") then
+            local ok,result=pcall(function() return healRequest:InvokeServer() end)
+            if ok and result==true then return true end
+        end
+        if healPlain and healPlain:IsA("RemoteEvent") then
+            return pcall(function() healPlain:FireServer() end)
+        end
+        return false
+    end
     if not nurse or not detector then
         trainers.debug("Heal","missing","AniCenter nurse or detector is not loaded",true)
         return
@@ -3484,6 +3501,13 @@ function recovery.run(huntValid,huntCheck)
         end,sent and 35 or 1)
         if not allowed() then return end
         if (huntCheck and huntCheck()) or (not huntCheck and recovery.checkParty()==false) then trainers.debug("Heal","ok","Party recovery confirmed"); healed=true; break end
+        if not started then
+            local directOk=directHeal()
+            trainers.debug("Heal","direct"..attempt,directOk and "Nurse dialogue stalled, used AniCenter remotes" or "Direct heal remote refused",not directOk)
+            task.wait(1)
+            if not allowed() then return end
+            if (huntCheck and huntCheck()) or (not huntCheck and recovery.checkParty()==false) then trainers.debug("Heal","ok","Party recovery confirmed (direct)"); healed=true; break end
+        end
         trainers.debug("Heal","retry"..attempt,started and "Party recovery not confirmed" or "No nurse dialogue",true)
         task.wait(3)
     end
@@ -3788,7 +3812,7 @@ function trainers.hunt.setup()
         end
         local units=party()
         if not same(ids(),profile.ids) or not matches(profile,units) or not valid() then return "Party or moves changed. Save again." end
-        if matches(profile,units,true) then
+        if matches(profile,party(),true) then
             log(b.." - HP and PP full, skipping nurse")
         else
             local home=player.Character:GetPivot()
