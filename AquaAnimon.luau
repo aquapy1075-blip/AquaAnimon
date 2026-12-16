@@ -76,7 +76,7 @@ local function trustedFocus()
 end
 local travelling=false
 local trainers={webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
-trainers.hunt={}
+trainers.hunt={miss={}}
 local opt={huntGiant=false,huntDabura=false,huntHop=false,GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
@@ -210,7 +210,7 @@ local clickPoints={{.5,.5}}
 local wideClickPoints={{.5,.5},{.25,.5},{.75,.5},{.12,.5},{.88,.5},{.5,.25},{.5,.75},{.25,.75},{.75,.75},{.35,.35},{.65,.35}}
 local function click(btn,guard)
     if not btn or not ready() or os.clock()<busyUntil then return false end
-    local wide=btn.Name:match("^Move%d$") or btn.Name=="Fight" or btn.Name=="Hit" or btn.Name=="Swap" or btn.Name=="YesButton" or btn.Name=="NoButton" or btn.Name=="PlayButton" or btn.Name=="PlayHit" or btn.Name:lower():find("continue") or btn.Name=="MenuClickCatcher"
+    local wide=btn.Name:match("^Move%d$") or btn.Name=="Fight" or btn.Name=="Hit" or btn.Name=="Swap" or btn.Name=="YesButton" or btn.Name=="NoButton" or btn.Name=="PlayButton" or btn.Name=="PlayHit" or btn.Name=="Exit" or btn.Name:lower():find("continue") or btn.Name=="MenuClickCatcher"
     if not supported or not virtual then say("Virtual input unavailable"); return false end
     for _,fraction in ipairs(wide and wideClickPoints or clickPoints) do
         local pos=clickable(btn,fraction[1],fraction[2])
@@ -4010,6 +4010,8 @@ function trainers.hunt.setup()
         return workspace:GetAttribute("MeteorCrashMap")~=nil
     end
     local function cycle(sig)
+        local miss=H.miss
+        if not miss then miss={}; H.miss=miss end
         local function valid()
             return active and not paused and not opt.fly and not inBattle() and signature()==sig
         end
@@ -4040,7 +4042,7 @@ function trainers.hunt.setup()
                     if not valid() then return end
                     if b=="Dabura" and not meteorActive() then found=false end
                     if found then
-                        H.miss[b]=nil
+                        miss[b]=nil
                         if not profile then log("Save "..key(b).." party first"); return end
                         local err=prepare(b,profile,valid)
                         if err then log(b.." • "..err,true) end
@@ -4053,14 +4055,14 @@ function trainers.hunt.setup()
                             local again=scan(b)
                             if again~=nil then
                                 found=again
-                                H.miss[b]=nil
+                                miss[b]=nil
                             else
                                 found=false
                                 log(b.." • raid marker missing, treating as unavailable",true)
                             end
                         else
-                            H.miss[b]=(H.miss[b] or 0)+1
-                            if H.miss[b]<3 then
+                            miss[b]=(miss[b] or 0)+1
+                            if miss[b]<3 then
                                 H.fast=true
                                 log(b.." • "..d.map.." not loaded yet, retrying")
                             else
@@ -5227,6 +5229,20 @@ function trainers.skipHorde()
     end
     return true
 end
+-- Raid ceremony: after the arena battle the game offers Catch/Exit on RaidInspect_Ui.
+local function raidCeremony()
+    local ui=pg:FindFirstChild("RaidInspect_Ui",true)
+    if not ui or not ui:IsA("ScreenGui") or not ui.Enabled then return false end
+    local leave=ui:FindFirstChild("Exit")
+    local battle=ui:FindFirstChild("Battle")
+    if not (leave and leave:IsA("GuiButton") and battle) then return false end
+    if not usable(leave) then return true end
+    if os.clock()<(trainers.raidExitAt or 0) then return true end
+    trainers.raidExitAt=os.clock()+2
+    local sent=click(leave,function() return usable(leave) end)
+    trainers.debug("Raid","exit",sent and "Leaving raid arena" or "Exit blocked",not sent)
+    return true
+end
 local function update()
     local loadScreen=at(pg,"LoadScreenUi")
     local titleHit=loadScreen and loadScreen:FindFirstChild("PlayHit",true)
@@ -5248,6 +5264,7 @@ local function update()
         return
     end
     switches.sync()
+    if raidCeremony() then halt(); return end
     if not paused and visible(at(pg,"Battle","SwapBattle","Main","Overview")) and
         (trainers.hunt.session or (player:GetAttribute("InRaid") and (opt.swap or opt.battle))) then
         autoSwap()
