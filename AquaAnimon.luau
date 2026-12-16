@@ -122,6 +122,16 @@ local panelShown=true
 local function ready()
     return active and not paused and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
+local focusPing=(function()
+    local ok,fn=pcall(function() return isrbxactive end)
+    if ok and type(fn)=="function" then return fn end
+    return nil
+end)()
+local function focused()
+    if not focusPing then return true end
+    local ok,on=pcall(focusPing)
+    return (not ok) or on==true
+end
 local supported,virtual=pcall(function() return UIS:CreateVirtualInput() end)
 local busyUntil=0
 trainers.logTimes={}
@@ -143,6 +153,14 @@ function trainers.pointBlocked(pos)
 end
 function trainers.press(pos,hold,label,defer)
     if trainers.pressing or os.clock()<(trainers.releaseUntil or 0) or not ready() or not supported or not virtual then return false end
+    if not focused() then
+        if os.clock()>=(trainers.focusAt or 0) then
+            trainers.focusAt=os.clock()+30
+            trainers.debug("Input","focus","Focus the Roblox window to continue",true)
+            say("Focus the Roblox window")
+        end
+        return false
+    end
     local button=Enum.UserInputType.MouseButton1
     if UIS:IsMouseButtonPressed(button) then
         trainers.debug("Input","held","Waiting for mouse release • "..label,true)
@@ -761,9 +779,10 @@ local function battleStep()
         return string.lower(tostring(player:GetAttribute("BattleKind")))
     end
     local kind=readKind()
-    local macro=kind=="raid" and trainers.hunt.session
-    local automatic=opt.battle or macro
-    if kind~="double" and kind~="raid" and kind~="wild" and kind~="horde" and kind~="trainer" and kind~="story" and kind~="npc" then say("Manual battle"); return end
+    local drop=trainers.raidDrop
+    local macro=kind=="raid" and trainers.hunt.session and not drop
+    local automatic=opt.battle or macro or drop~=nil
+    if not drop and kind~="double" and kind~="raid" and kind~="wild" and kind~="horde" and kind~="trainer" and kind~="story" and kind~="npc" then say("Manual battle"); return end
     local enemy=currentTarget()
     local dual=kind=="double"
     if kind=="horde" and selectedInGroup() then say("Selected target in horde • catch manually"); return end
@@ -806,7 +825,8 @@ local function battleStep()
     if kind=="horde" and rarity=="unknown" then say("Checking horde"); return end
     local action=decision(kind,rarity,confirmedForBattle(rarity),opt)
     if enemy and enemy:GetAttribute("BattleCaught") then pendingThrow=nil; throwHistory[enemy]=nil; return end
-    local wanted=kind=="wild" and selected(enemy)
+    local wanted=selected(enemy) and kind=="wild"
+    if drop and enemy then wanted=true end
     if wanted then action="catch" end
     local function stillHere()
         return inBattle() and (dual or (opponent()==enemy and (not enemy or not enemy:GetAttribute("BattleEnding"))))
@@ -841,7 +861,7 @@ local function battleStep()
             throwHistory[enemy]=nil
             pendingThrow=nil
         end
-        local function canCatch() return stillHere() and (selected(enemy) or (opt.catch and identify(enemy,panel)=="shiny")) end
+        local function canCatch() return stillHere() and (wanted or selected(enemy) or (opt.catch and identify(enemy,panel)=="shiny")) end
         local picker=mainUI("AniCellSelect_Ui")
         local remote=at(game:GetService("ReplicatedStorage"),"Remotes","BattleRemotes","Battle_ThrowBall")
         if not remote or not remote:IsA("RemoteEvent") then say("Battle_ThrowBall unavailable"); return end
@@ -5232,21 +5252,53 @@ end
 -- Raid ceremony: after the arena battle the game offers Catch/Exit on RaidInspect_Ui.
 local function raidCeremony()
     local ui=pg:FindFirstChild("RaidInspect_Ui",true)
-    if not ui or not ui:IsA("ScreenGui") or not ui.Enabled then return false end
+    if not ui or not ui:IsA("ScreenGui") or not ui.Enabled then
+        trainers.raidCatchAt=nil
+        trainers.raidCatchTries=nil
+        trainers.raidWaitAt=nil
+        return false
+    end
     local leave=ui:FindFirstChild("Exit")
     local battle=ui:FindFirstChild("Battle")
     if not (leave and leave:IsA("GuiButton") and battle) then return false end
-    if not usable(leave) then
-        trainers.raidWaitAt=trainers.raidWaitAt or os.clock()
-        if os.clock()-trainers.raidWaitAt>30 then return false end
+    local now=os.clock()
+    local canLeave=usable(leave)
+    local canCatch=usable(battle)
+    if not canLeave and not canCatch then
+        trainers.raidWaitAt=trainers.raidWaitAt or now
+        if now-trainers.raidWaitAt>30 then return false end
         return true
     end
     trainers.raidWaitAt=nil
-    if os.clock()<(trainers.raidExitAt or 0) then return true end
-    trainers.raidExitAt=os.clock()+2
+    local started=trainers.raidCatchAt
+    if not started then started=now; trainers.raidCatchAt=now end
+    local tries=trainers.raidCatchTries or 0
+    if canCatch and tries<3 and now-(trainers.raidPressAt or 0)>2.5 then
+        trainers.raidPressAt=now
+        trainers.raidCatchTries=tries+1
+        local sent=click(battle,function() return usable(battle) end)
+        trainers.debug("Raid","catch",sent and "Catch pressed" or "Catch blocked",not sent)
+        if sent then trainers.raidDrop={at=now,seen=false} end
+        return true
+    end
+    if now-started<10 then return true end
+    if not canLeave then return true end
+    if now<(trainers.raidExitAt or 0) then return true end
+    trainers.raidExitAt=now+2
     local sent=click(leave,function() return usable(leave) end)
     trainers.debug("Raid","exit",sent and "Leaving raid arena" or "Exit blocked",not sent)
     return true
+end
+local function playRetry(btn,tag,okText,badText)
+    local sent=click(btn,function() return usable(btn) end)
+    trainers.debug("Travel",tag,sent and okText or badText,not sent)
+    if sent then trainers.playMiss=0; return end
+    trainers.playMiss=(trainers.playMiss or 0)+1
+    if trainers.playMiss>=4 and game:IsLoaded() and player:GetAttribute("PlayClicked")~=true then
+        trainers.playMiss=0
+        pcall(function() player:SetAttribute("PlayClicked",true) end)
+        trainers.debug("Travel",tag,"Title screen skipped",true)
+    end
 end
 local function update()
     local loadScreen=at(pg,"LoadScreenUi")
@@ -5254,8 +5306,7 @@ local function update()
     if usable(titleHit) and not paused then
         if os.clock()>=(trainers.playAt or 0) then
             trainers.playAt=os.clock()+1.5
-            local sent=click(titleHit,function() return usable(titleHit) end)
-            trainers.debug("Travel","title",sent and "Title Play sent" or "Title Play blocked",not sent)
+            playRetry(titleHit,"title","Title Play sent","Title Play blocked")
         end
         return
     end
@@ -5263,10 +5314,18 @@ local function update()
     if usable(play) and not paused then
         if os.clock()>=(trainers.playAt or 0) then
             trainers.playAt=os.clock()+1.5
-            local sent=click(play,function() return usable(play) end)
-            trainers.debug("Travel","start",sent and "Start Game sent" or "Start Game blocked",not sent)
+            playRetry(play,"start","Start Game sent","Start Game blocked")
         end
         return
+    end
+    trainers.playMiss=0
+    local drop=trainers.raidDrop
+    if drop then
+        if inBattle() then
+            drop.seen=true
+        elseif drop.seen or os.clock()-drop.at>60 then
+            trainers.raidDrop=nil
+        end
     end
     switches.sync()
     if raidCeremony() then halt(); return end
