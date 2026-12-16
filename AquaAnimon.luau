@@ -3676,7 +3676,12 @@ function trainers.hunt.setup()
         player.Character:PivotTo(spot.walk:GetPivot()+Vector3.new(0,3,0))
         task.wait(1)
         if not valid() then return "Stopped" end
-        if spot.detector then fireclickdetector(spot.detector)
+        local function inspectButton()
+            return at(pg,"World","RaidInspect_Ui","Battle")
+        end
+        local attempts,retryAt,saw=0,0,false
+        if visible(inspectButton()) then saw=true
+        elseif spot.detector then fireclickdetector(spot.detector)
         elseif spot.trigger and spot.trigger:IsA("BasePart") then player.Character:PivotTo(spot.trigger.CFrame+Vector3.new(0,2,0)) end
         local panel=waitUntil(function()
             local slots=pg:FindFirstChild("PartySlots",true)
@@ -3687,7 +3692,27 @@ function trainers.hunt.setup()
                     if visible(btn) and at(btn.Parent,"PartySlots") then return btn.Parent end
                 end
             end
-        end,15,valid)
+            local battle=inspectButton()
+            if visible(battle) then
+                saw=true
+                if attempts<3 and os.clock()>=retryAt and usable(battle) then
+                    local function canPress()
+                        local map=currentMap()
+                        return valid() and map and map.Name==defs[b].map and battle==inspectButton() and usable(battle)
+                    end
+                    if canPress() and click(battle,canPress) then
+                        attempts=attempts+1
+                        retryAt=os.clock()+2
+                        log(b.." • Battle sent "..attempts.."/3")
+                    else
+                        retryAt=os.clock()+.6
+                    end
+                end
+            end
+        end,20,valid)
+        if not panel and saw then
+            return attempts==0 and "Battle button blocked or inactive" or "Battle sent but lobby did not open"
+        end
         if not panel then return "Raid lobby not detected" end
         local lobby=call(rs.RaidRemotes.Raid_Lobby)
         local refs={}
