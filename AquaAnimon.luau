@@ -75,7 +75,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.0",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.1",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,huntGiant=false,huntDabura=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
@@ -4464,7 +4464,7 @@ function trainers.hop(auto)
         if #ids==0 then notify("No other open server found."); return end
         local service=game:GetService("TeleportService")
         local function valid()
-            return not auto or (opt.huntHop and not drops.watch() and not paused and not (opt.farm and opt.huntDabura and not opt.huntGiant and workspace:GetAttribute("MeteorCrashMap")==nil) and trainers.hunt.signature()==auto and (not opt.huntDabura or trainers.hunt.hopMeteor==(workspace:GetAttribute("MeteorCrashMap")~=nil)))
+            return not auto or (opt.huntHop and not drops.watch() and not paused and not (opt.farm and opt.huntDabura and not opt.huntGiant and not trainers.hunt.meteorPending()) and trainers.hunt.signature()==auto and (not opt.huntDabura or trainers.hunt.hopMeteor==trainers.hunt.meteorPending()))
         end
         if not valid() then return end
         for id,t in pairs(opt.huntVisited) do if t<os.time()-1200 then opt.huntVisited[id]=nil end end
@@ -4950,11 +4950,19 @@ function trainers.hunt.setup()
         local d=defs[b]
         toggle(page,"Auto Hunt "..b,d.flag,"Equip saved party, heal and join this raid.")
         if b=="Dabura" then
+            H.meteorRound=0
             local function eventText()
+                if H.daburaDone then return "ACTIVE - Dabura done" end
                 return workspace:GetAttribute("MeteorCrashMap")~=nil and "ACTIVE" or "INACTIVE"
             end
             local eventInfo=page:Paragraph({Title="Meteor Crash",Desc=eventText()})
+            H.refreshMeteor=function() describe(eventInfo,eventText()) end
             connect(workspace:GetAttributeChangedSignal("MeteorCrashMap"),function()
+                H.meteorRound=H.meteorRound+1
+                H.daburaDone=nil
+                H.next=0
+                H.wantHop=nil
+                if H.alertedBoss=="Dabura" then H.alertedBoss=nil end
                 describe(eventInfo,eventText())
             end)
         end
@@ -5243,7 +5251,7 @@ function trainers.hunt.setup()
         rs.RaidRemotes.Raid_Lineup:FireServer(refs,nil)
         task.wait(.8)
         if not open() or not check() then return "Lineup changed - Ready withheld" end
-        H.session={boss=b,profile=profile,steps={},start=os.clock()}
+        H.session={boss=b,round=H.meteorRound,profile=profile,steps={},start=os.clock()}
         rs.RaidRemotes.Raid_Lineup:FireServer(refs,true)
         log(b.." • lineup submitted")
     end
@@ -5293,8 +5301,9 @@ function trainers.hunt.setup()
         return (opt.huntGiant and key("Giant") or "-").."|"..(opt.huntDabura and key("Dabura") or "-")
     end
     local function meteorActive()
-        return workspace:GetAttribute("MeteorCrashMap")~=nil
+        return not H.daburaDone and workspace:GetAttribute("MeteorCrashMap")~=nil
     end
+    H.meteorPending=meteorActive
     local function cycle(sig)
         local checkedMeteor=opt.huntDabura and meteorActive()
         local entering=false
@@ -5312,7 +5321,7 @@ function trainers.hunt.setup()
         for _,b in ipairs(order) do
             local d=defs[b]
             if b=="Dabura" and opt.huntDabura and not meteorActive() then
-                if not unknown then log("Dabura • no Meteor Crash, skipping cave") end
+                if not unknown and not H.daburaDone then log("Dabura • no Meteor Crash, skipping cave") end
             elseif opt[d.flag] and not (b=="Giant" and H.due and H.due>os.time()) then
                 if not valid() or player:GetAttribute("InRaid") then return end
                 local profile=opt.raidProfiles[key(b)]
@@ -5405,7 +5414,7 @@ function trainers.hunt.setup()
             for b,d in pairs(defs) do
                 local profile=opt.raidProfiles[key(b)]
                 if opt[d.flag] and map==d.map and profile then
-                    H.session={boss=b,profile=profile,steps={},start=now,recovered=true}
+                    H.session={boss=b,round=H.meteorRound,profile=profile,steps={},start=now,recovered=true}
                     log(b.." - resumed active raid")
                     break
                 end
@@ -5418,7 +5427,13 @@ function trainers.hunt.setup()
             if player:GetAttribute("InRaid") then return true end
             s.exit=s.exit or now
             if (s.seen and now-s.exit>4) or now-s.start>90 then
-                H.session=nil; H.next=now+8; log("Checking raid status again")
+                if s.boss=="Dabura" and s.seen and s.round==H.meteorRound and meteorActive() then
+                    H.daburaDone=true
+                    H.wantHop=nil
+                    H.refreshMeteor()
+                    log("Dabura done - checking next priority")
+                end
+                H.session=nil; H.next=now+1
             else return true end
         end
         if sig=="-|-" or paused or not active or inBattle() or player:GetAttribute("InRaid") then return false end
@@ -5426,7 +5441,7 @@ function trainers.hunt.setup()
         if opt.huntDabura and not meteor and not opt.huntGiant and (opt.farm or not opt.huntHop) and not H.busy then
             H.wantHop=nil
             H.next=0
-            H.message="Waiting for Meteor Crash"
+            H.message=H.daburaDone and "Dabura done - waiting for next event" or "Waiting for Meteor Crash"
             return false
         end
         if travelling or H.busy or opt.fly or not rig() or not currentMap() or player:GetAttribute("InCutscene") then return true end
