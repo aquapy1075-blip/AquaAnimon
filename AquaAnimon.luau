@@ -75,9 +75,9 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.1.3",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.1.4",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
-local opt={huntGiant=false,huntDabura=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
+local opt={catchGiant=true,catchDabura=true,huntGiant=false,huntDabura=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
@@ -612,7 +612,7 @@ function soften.swap(view)
     if not s or not s.request then return false end
     local e=s.enemy
     local hp=at(battleUI(),"PlayerPanel","HPNumbers")
-    if not opt.weaken or not inBattle() or opponent()~=e or not selected(e) or (hp and hp.Text:match("^%s*0%s*/")) then
+    if not opt.weaken or not inBattle() or opponent()~=e or not (selected(e) or (trainers.raidDrop and trainers.raidDrop.watched==e)) or (hp and hp.Text:match("^%s*0%s*/")) then
         s.request=nil
         return false
     end
@@ -811,6 +811,7 @@ local function battleStep()
     local panel=at(b,"EnemyPanel")
     if dual and not visible(panel) then panel=at(b,"EnemyPanel2") end
     if (kind~="raid" and kind~="horde" and not visible(panel)) or os.clock()-seenAt<1.4 then say("Waiting for opponent"); return end
+    if drop and not enemy then say("Waiting for raid catch target"); return end
     if drop and enemy and drop.watched~=enemy then
         drop.watched=enemy
         drop.name=enemy.Name:gsub("%s*%(Shiny%)$","")
@@ -855,7 +856,16 @@ local function battleStep()
         pendingThrow=nil; throwHistory[enemy]=nil; return
     end
     local wanted=selected(enemy) and kind=="wild"
-    if drop and enemy then wanted=true end
+    if drop and enemy then
+        if rarity=="shiny" or (panel and panel:GetAttribute("IsShiny")==true) then drop.shiny=true end
+        if drop.shiny then
+            rarity="shiny"
+        elseif not opt["catch"..drop.boss] then
+            say(drop.boss.." - manual catch, watching for shiny")
+            return
+        end
+        wanted=true
+    end
     if wanted then action="catch" end
     local function stillHere()
         return inBattle() and (dual or (opponent()==enemy and (not enemy or not enemy:GetAttribute("BattleEnding"))))
@@ -876,7 +886,7 @@ local function battleStep()
         if not ballName then say("Select a valid Catch Ball"); return end
         local previous=throwHistory[enemy]
         if previous then
-            if previous.shiny or rarity=="shiny" then
+            if not drop and (previous.shiny or rarity=="shiny") then
                 say("Shiny protected • one ball attempted")
                 return
             end
@@ -906,7 +916,7 @@ local function battleStep()
             if os.clock()<s.wait then return end
             if hp and hp*100>max*opt.catchHP then
                 local function guard()
-                    return opt.weaken and not paused and canCatch() and selected(enemy) and identify(enemy,panel)=="normal"
+                    return opt.weaken and not paused and canCatch() and (drop or selected(enemy)) and identify(enemy,panel)=="normal"
                         and soften.hp(panel)==hp and not enemy:GetAttribute("BattleCaught")
                 end
                 local ok,handled=pcall(chooseSoftMove,b,panel,enemy,moves,s,hp,max,guard)
@@ -4843,6 +4853,7 @@ function trainers.hunt.setup()
                 describe(eventInfo,eventText())
             end)
         end
+        toggle(page,"Auto Catch After Fight - "..b,"catch"..b,"Normal drops use Auto Catch settings. Always enter Catch to check for shinies.")
         choice(page,b.." Loader",b.."Loader",{"1","2","3"})
         local summary=page:Paragraph({Title=b.." party and moves",Desc="No party saved"})
         local function render()
@@ -5293,6 +5304,7 @@ function trainers.hunt.setup()
                 end
             end
         end
+        if trainers.raidDrop then return not inBattle() end
         if H.session then
             local s=H.session
             if inBattle() then s.seen=true; s.exit=nil; return false end
@@ -5766,7 +5778,7 @@ if win.SelectTab then win:SelectTab(1) end
 local drawerAttempts={}
 local function openStats()
     if not inBattle() then table.clear(drawerAttempts); return false end
-    if not (opt.showDamage or (opt.weaken and selected(opponent()))) or not ready() or not supported or not virtual then return false end
+    if not (opt.showDamage or (opt.weaken and (trainers.raidDrop or selected(opponent())))) or not ready() or not supported or not virtual then return false end
     local b=battleUI()
     if not visible(b) or visible(at(pg,"Battle","SwapBattle","Main","Overview")) or visible(mainUI("AniCellSelect_Ui")) then return false end
     for _,side in ipairs({"EnemyPanel","EnemyPanel2","PlayerPanel","PlayerPanel2"}) do
@@ -6450,6 +6462,10 @@ local function raidCeremony()
     local leave=ui:FindFirstChild("Exit")
     local battle=ui:FindFirstChild("Battle")
     if not (leave and leave:IsA("GuiButton") and battle) then return false end
+    local session=trainers.hunt.session
+    if not session or not session.seen or inBattle() then return false end
+    local boss=session.boss
+    if paused then return true end
     local now=os.clock()
     local canLeave=usable(leave)
     local canCatch=usable(battle)
@@ -6462,14 +6478,18 @@ local function raidCeremony()
     local started=trainers.raidCatchAt
     if not started then started=now; trainers.raidCatchAt=now end
     local tries=trainers.raidCatchTries or 0
-    if canCatch and tries<3 and now-(trainers.raidPressAt or 0)>2.5 then
-        trainers.raidPressAt=now
-        trainers.raidCatchTries=tries+1
-        local sent=click(battle,function() return usable(battle) end)
-        trainers.debug("Raid","catch",sent and "Catch pressed" or "Catch blocked",not sent)
-        if sent then trainers.raidDrop={at=now,seen=false} end
+    if canCatch and tries>=3 then
+        say(boss.." - Catch not confirmed, waiting for manual input")
         return true
     end
+    if canCatch and tries<3 and now-(trainers.raidPressAt or 0)>2.5 then
+        trainers.raidPressAt=now
+        local sent=click(battle,function() return usable(battle) end)
+        trainers.debug("Raid","catch",sent and "Catch pressed" or "Catch blocked",not sent)
+        if sent then trainers.raidCatchTries=tries+1; trainers.raidDrop={boss=boss,at=now,seen=false} end
+        return true
+    end
+    if canCatch or (trainers.raidDrop and not trainers.raidDrop.seen) then return true end
     if now-started<10 then return true end
     if not canLeave then return true end
     if now<(trainers.raidExitAt or 0) then return true end
@@ -6511,8 +6531,10 @@ local function update()
     local drop=trainers.raidDrop
     if drop then
         if inBattle() then
-            drop.seen=true
-        elseif drop.seen or os.clock()-drop.at>60 then
+            drop.seen=true; drop.exit=nil
+        elseif drop.seen and not drop.exit then
+            drop.exit=os.clock()
+        elseif (drop.seen and os.clock()-drop.exit>4) or (not drop.seen and os.clock()-drop.at>60) then
             if drop.conn then pcall(function() drop.conn:Disconnect() end) end
             trainers.raidDrop=nil
         end
@@ -6568,7 +6590,7 @@ local function update()
     if not inBattle() and trainers.refresh then trainers.refresh(false) end
     if learn.step() then halt(); return end
     if not paused and openStats() then return end
-    if not (trainers.hunt.session or opt.eventAuto or trainers.on or opt.farm or opt.battle or opt.sideQuest or opt.catch or opt.talk or opt.swap or opt.ending or opt.collect or #picks()>0) and not paused then
+    if not (trainers.raidDrop or trainers.hunt.session or opt.eventAuto or trainers.on or opt.farm or opt.battle or opt.sideQuest or opt.catch or opt.talk or opt.swap or opt.ending or opt.collect or #picks()>0) and not paused then
         halt()
         say("Ready")
         return
