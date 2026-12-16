@@ -75,7 +75,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.1.0",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 local opt={huntGiant=false,huntDabura=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
@@ -2567,7 +2567,7 @@ slash(7,16,6,24,12)
 slash(20,11,22,6,-41)
 slash(20,23,17,6,46)
 label(win,"Kamio",56,14,77,34,21,white,true)
-local version=solid(centerText(win,"v2",132,22,27,18,10,mint),selected)
+local version=solid(centerText(win,trainers.version,124,22,48,18,11,mint),selected)
 round(version,5)
 box(nav,15,62,150,1,line)
 box(nav,15,482,150,1,line)
@@ -3589,7 +3589,7 @@ local function unload()
 end
 env.AquaAnimonClose=unload
 env.AquaAnimonStatus=function()
-    return {build="Heal4",battleEnabled=opt.battle,autoHeal=opt.autoHeal,slot=opt.healSlot,npc=trainers.on,healPending=recovery.pending,healing=recovery.locked,status=status,focus=trustedFocus(),inputReady=ready(),paused=paused,chosen=tostring(chosenCell),pending=pendingThrow~=nil,picker=visible(mainUI("AniCellSelect_Ui"))}
+    return {build=trainers.version,battleEnabled=opt.battle,autoHeal=opt.autoHeal,slot=opt.healSlot,npc=trainers.on,healPending=recovery.pending,healing=recovery.locked,status=status,focus=trustedFocus(),inputReady=ready(),paused=paused,chosen=tostring(chosenCell),pending=pendingThrow~=nil,picker=visible(mainUI("AniCellSelect_Ui"))}
 end
 win:OnDestroy(stop)
 menuFrame=win.UIElements.Main
@@ -6675,5 +6675,5 @@ connect(Run.Heartbeat,function()
     task.wait(moving and 0.1 or 0.32)
     running=false
 end)
-print("[Aqua] 13 tabs ready • Boss Hunt",opt.zone,table.concat(species(opt.zone),", "),table.concat(picks(),", "))
+print("[Aqua] "..trainers.version.." • 13 tabs ready • Boss Hunt",opt.zone,table.concat(species(opt.zone),", "),table.concat(picks(),", "))
 
