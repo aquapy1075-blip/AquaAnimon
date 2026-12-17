@@ -78,7 +78,7 @@ local travelling=false
 local trainers={version="v2.2.9",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
-    showDamage=true, catchOnce=false,
+    showDamage=true, catchOnce=false, fastBattle=true,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
     esp=false, names=true, health=true, dist=true, limit=350, custom=nil, color="Mint",
@@ -234,7 +234,7 @@ local function click(btn,guard)
     local wide=btn.Name:match("^Move%d$") or btn.Name=="Fight" or btn.Name=="Hit" or btn.Name=="Swap" or btn.Name=="YesButton" or btn.Name=="NoButton" or btn.Name=="PlayButton" or btn.Name=="PlayHit" or btn.Name=="Exit" or btn.Name:lower():find("continue") or btn.Name=="MenuClickCatcher"
     local function fallback()
         if trainers.signalClick(btn,guard) then
-            busyUntil=os.clock()+.9
+            busyUntil=os.clock()+((opt.fastBattle and inBattle()) and .22 or .9)
             return true
         end
         return false
@@ -246,13 +246,13 @@ local function click(btn,guard)
     for _,fraction in ipairs(wide and wideClickPoints or clickPoints) do
         local pos=clickable(btn,fraction[1],fraction[2])
         if pos then
-            busyUntil=os.clock()+0.9
+            busyUntil=os.clock()+((opt.fastBattle and inBattle()) and .22 or .9)
             if guard and not guard() then return false end
             if trainers.press(pos,.06,btn.Name) then return true end
             busyUntil=os.clock()+.1
         end
     end
-    busyUntil=os.clock()+.32
+    busyUntil=os.clock()+((opt.fastBattle and inBattle()) and .12 or .32)
     if fallback() then return true end
     return false
 end
@@ -718,7 +718,7 @@ function trainers.continueText(bubble)
         for _,y in ipairs({.32,.48,.64}) do
             local pos=Vector2.new(math.floor(size.X*x),math.floor(size.Y*y))
             if not trainers.pointBlocked(pos) and clear(pos) and visible(bubble) and not visible(at(mainUI("ConfirmBox_Ui"),"Box")) then
-                busyUntil=os.clock()+.65
+                busyUntil=os.clock()+((opt.fastBattle and inBattle()) and .18 or .65)
                 local ok=trainers.press(pos,.05,"Dialogue")
                 if ok then return true end
                 return false
@@ -727,7 +727,30 @@ function trainers.continueText(bubble)
     end
     say("Dialogue • no clear input area")
 end
+function trainers.quietBattleIntro()
+    if paused or not opt.fastBattle or not inBattle() or os.clock()<(trainers.introAt or 0) then return end
+    trainers.introAt=os.clock()+.4
+    if trainers.introModule==nil then
+        trainers.introModule=false
+        local ok,mod=pcall(function()
+            local m=at(game:GetService("ReplicatedStorage"),"Modules","BattleGuiModules","BattleCameraIntro")
+            return m and require(m)
+        end)
+        if ok then trainers.introModule=mod or false end
+    end
+    local m=trainers.introModule
+    if type(m)=="table" then
+        if type(m.isPanning)=="function" then
+            local ok,panning=pcall(m.isPanning)
+            if ok and panning==false then return end
+        end
+        for _,name in ipairs({"stop","cancel","finish","skip"}) do
+            if type(m[name])=="function" then pcall(m[name]); break end
+        end
+    end
+end
 function trainers.advanceBattle()
+    trainers.quietBattleIntro()
     if not (trainers.eventFight or trainers.raidDrop or trainers.hunt.session or opt.ending or opt.sideQuest or trainers.on) or not ready() or os.clock()<busyUntil then return false end
     if visible(at(mainUI("ConfirmBox_Ui"),"Box")) or visible(mainUI("AniCellSelect_Ui"))
         or visible(at(pg,"Battle","SwapBattle","Main","Overview")) then return false end
@@ -787,6 +810,7 @@ function trainers.doubleUI(b)
     return moves,slot,targets,fight
 end
 local function battleStep()
+    trainers.quietBattleIntro()
     local b=battleUI()
     local function readKind()
         if player:GetAttribute("InRaid")==true then return "raid" end
@@ -811,7 +835,8 @@ local function battleStep()
     if not (automatic or opt.catch or #picks()>0) then say("Manual battle"); return end
     local panel=at(b,"EnemyPanel")
     if dual and not visible(panel) then panel=at(b,"EnemyPanel2") end
-    if (kind~="raid" and kind~="horde" and not visible(panel)) or os.clock()-seenAt<1.4 then say("Waiting for opponent"); return end
+    local settle=opt.fastBattle and .15 or 1.4
+    if (kind~="raid" and kind~="horde" and not visible(panel)) or os.clock()-seenAt<settle then say("Waiting for opponent"); return end
     if drop and not enemy then say("Waiting for raid catch target"); return end
     if drop and enemy and drop.watched~=enemy then
         drop.watched=enemy
@@ -4071,6 +4096,7 @@ end
 toggle(npcPage,"Repeat NPC","repeatNPC","Repeat the route when rematches are available.")
 slider(npcPage,"Round Delay (seconds)","npcDelay",1,600)
 toggle(chat,"Auto Battle","battle","Prefer the highest estimated damage. Skip immune targets and empty moves.")
+toggle(chat,"Fast Battle","fastBattle","Skip the battle intro camera and shorten battle click and dialogue delays.")
 choice(chat,"Move Learning","learnMode",{"Manual","Smart","Skip"})
 chat:Paragraph({Title="Level-up moves",Desc="Smart upgrades similar attacks and skips uncertain choices. Skip keeps your four moves. Manual leaves the decision to you."})
 toggle(chat,"Run from Hordes","skipHorde","Flee normal hordes. Hold for shinies, Target Species or unverified groups.")
@@ -7115,21 +7141,20 @@ end)
 connect(player:GetAttributeChangedSignal("InBattle"),resetBattle)
 connect(UIS.WindowFocused,function() if active then performance(false) end end)
 connect(Run.PreSimulation,movement)
-local savedAt=os.clock()
-local failed=false
 connect(Run.Heartbeat,function()
-    if active and loaded and os.clock()-savedAt>=5 then
-        savedAt=os.clock()
+    local now=os.clock()
+    if active and loaded and now-(trainers.savedAt or 0)>=5 then
+        trainers.savedAt=now
         local ok=pcall(saveConfig)
-        if not ok and not failed then notify("Settings save failed") end
-        failed=not ok
+        if not ok and not trainers.saveFailed then notify("Settings save failed") end
+        trainers.saveFailed=not ok
     end
 end)
 local running=false
-local damageUpdatedAt=0
 connect(Run.Heartbeat,function()
-    if active and player:GetAttribute("BattleKind")~="horde" and os.clock()-damageUpdatedAt>=.4 then
-        damageUpdatedAt=os.clock()
+    local now=os.clock()
+    if active and player:GetAttribute("BattleKind")~="horde" and now-(trainers.damageUpdatedAt or 0)>=.4 then
+        trainers.damageUpdatedAt=now
         local ok,err=pcall(updateDamageLabels)
         if not ok and not env.AquaDamageWarning then env.AquaDamageWarning=true; warn(tostring(err)) end
     end
