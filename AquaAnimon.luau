@@ -75,7 +75,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.11",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.12",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false, fastBattle=true,
@@ -4148,43 +4148,90 @@ if env.AquaResumeHealOnce then
 end
 toggle(farm,"Auto Heal","autoHeal","Return after battle if this slot faints or runs out of attack PP. Works with Auto Battle, Auto Farm and Auto NPC.")
 slider(farm,"Party Slot","healSlot",1,5)
-local zones,folders={},{}
-for _,zone in ipairs(templates:GetChildren()) do
-    if not zone.Name:find("Skins") and zone.Name~="Starters" and zone.Name~="Special" and zone.Name~="WishingEgg" then
-        local name=zone.Name:gsub("(%a)(%d)","%1 %2"):gsub("(%l)(%u)","%1 %2")
-        folders[name]=zone
-        table.insert(zones,name)
+function trainers.buildCatchCatalog(encounters,dex)
+    local catalog={zones={},areas={},aliases={}}
+    local function key(name)
+        return tostring(name):gsub("^Section%((.-)%)$","%1"):lower():gsub("%W","")
     end
-end
-table.sort(zones)
-local function species(zone)
-    local list,seen={},{}
-    local folder=folders[zone]
-    if not folder then return list end
-    for _,m in ipairs(folder:GetDescendants()) do
-        if m:IsA("Model") then
-            local name=m.Name
-            local template=at(m,"Visual") or m.Parent==folder
-            if template and not name:find("Shiny") and not seen[name] then
-                seen[name]=true
-                table.insert(list,name)
+    catalog.key=key
+    for _,place in ipairs(encounters.Places or {}) do
+        if type(place.name)=="string" and type(place.zones)=="table" then
+            local entry=catalog.areas[place.name]
+            if not entry then
+                entry={map=place.map,species={},ids={},names={}}
+                catalog.areas[place.name]=entry
+                table.insert(catalog.zones,place.name)
+            end
+            local function add(id)
+                if entry.ids[id] then return end
+                entry.ids[id]=true
+                local unit=dex[id]
+                if type(unit)~="table" then return end
+                if type(unit.name)=="string" and not entry.names[unit.name] then
+                    entry.names[unit.name]=true
+                    table.insert(entry.species,unit.name)
+                end
+                for _,evolution in ipairs(unit.evolvesTo or {}) do
+                    if type(evolution.into)=="number" then add(evolution.into) end
+                end
+            end
+            catalog.aliases[key(place.name)]=place.name
+            for _,zone in ipairs(place.zones) do
+                catalog.aliases[key(zone)]=place.name
+                local pool=(encounters.Tables or {})[zone]
+                for _,spawn in ipairs(pool and pool.entries or {}) do
+                    if type(spawn[1])=="number" then add(spawn[1]) end
+                end
             end
         end
     end
-    table.sort(list)
-    return list
+    for old,name in pairs({["Dawn Island"]="Route 2",["Sukuna Cave"]="Cursed King's Cave",["Marine Ford"]="Route 4",["Marine Outpost"]="Route 4"}) do
+        if catalog.areas[name] then catalog.aliases[key(old)]=name end
+    end
+    for _,entry in pairs(catalog.areas) do table.sort(entry.species) end
+    table.sort(catalog.zones)
+    return catalog
+end
+function trainers.migrateCatchTargets(catalog,targets)
+    local result=table.clone(targets)
+    local legacy={["Cursed King's Cave"]={"Sukuna Cave"},["Route 2"]={"Dawn Island"},["Route 3"]={"Dawn Island"},["Route 4"]={"Dawn Island"}}
+    for name,oldNames in pairs(legacy) do
+        local entry=catalog.areas[name]
+        if entry and result[name]==nil then
+            local list,seen,found={},{},false
+            for _,old in ipairs(oldNames) do
+                if type(targets[old])=="table" then
+                    found=true
+                    for _,unit in ipairs(targets[old]) do
+                        if entry.names[unit] and not seen[unit] then
+                            seen[unit]=true
+                            table.insert(list,unit)
+                        end
+                    end
+                end
+            end
+            if found then result[name]=list end
+        end
+    end
+    return result
+end
+do
+    local data=game:GetService("ReplicatedStorage").Data
+    trainers.catchCatalog=trainers.buildCatchCatalog(require(data.EncounterTables),require(data.AnimonData).Anidex)
+end
+local zones,catchAreas=trainers.catchCatalog.zones,trainers.catchCatalog.areas
+local function species(zone)
+    local entry=catchAreas[zone]
+    return entry and table.clone(entry.species) or {}
 end
 local function zoneFor(area)
     if table.find(trainers.caves,area) then
-        return folders["Sukuna Cave"] and "Sukuna Cave" or (folders["Cursed King's Cave"] and "Cursed King's Cave" or nil)
+        return catchAreas["Cursed King's Cave"] and "Cursed King's Cave" or nil
     end
-    local key=tostring(area):gsub("^Section%((.-)%)$","%1"):lower():gsub("%W","")
-    for name,folder in pairs(folders) do
-        if folder.Name:lower()==key then return name end
-    end
-    return nil
+    return trainers.catchCatalog.aliases[trainers.catchCatalog.key(area)]
 end
-opt.zone=zoneFor(opt.area) or (folders[opt.zone] and opt.zone) or "Route 1"
+opt.targets=trainers.migrateCatchTargets(trainers.catchCatalog,opt.targets)
+opt.zone=zoneFor(opt.area) or zoneFor(opt.zone) or (catchAreas["Route 1"] and "Route 1") or zones[1] or "Route 1"
 local function filtered(name)
     local result={}
     local allowed=species(name)
@@ -4257,9 +4304,9 @@ end
 toggle(shiny,"Weaken Before Catch","weaken","Normal targets only. Max damage must be below HP. Critical hits can KO. Retries missed catches.")
 slider(shiny,"Target HP (%)","catchHP",1,60)
 toggle(shiny,"Catch Once","catchOnce","Remove each caught species from this area’s selection.")
-local zonePicker=shiny:Dropdown({Title="Catch Area",Values=zones,Value=opt.zone,Multi=false,Callback=function(v)
+local zonePicker=shiny:Dropdown({Title="Catch Area",Desc="All encounter regions from the game's encounter tables, including unloaded maps.",Values=zones,Value=opt.zone,Multi=false,Callback=function(v)
     local name=type(v)=="table" and v[1] or v
-    if not folders[name] or name==opt.zone then return end
+    if not catchAreas[name] or name==opt.zone then return end
     opt.zone=name
     if zoneFor(opt.area) and zoneFor(opt.area)~=name then areaPicker:Select("Nearest") end
     local saved=filtered(name)
