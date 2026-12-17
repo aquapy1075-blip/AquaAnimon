@@ -75,7 +75,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.7",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.8",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
