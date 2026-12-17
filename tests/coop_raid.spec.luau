@@ -34,6 +34,9 @@ return function(source)
     check(rules.coopLobbyDecision("Member",1,2,packet,0,1000)=="ready","Member may ready before Host; no handshake deadlock")
     check(rules.coopLobbyDecision("Host",1,2,packet,0,1000)=="wait","Host waits for the exact Member's Ready")
     packet.members[2].ready=true
+    packet.members[1].slot=0
+    check(rules.coopLobbyDecision("Host",1,2,packet,0,1000)=="ready","first lobby slot can be zero")
+    packet.members[1].slot=1
     check(rules.coopLobbyDecision("Host",1,2,packet,0,1000)=="ready","Host readies after Member")
     check(rules.coopLobbyDecision("Host",1,3,packet,0,1000)=="wait","an unrelated ready player cannot unlock Host")
     check(rules.coopLobbyDecision("Host",1,1,packet,0,1000)=="wait","cannot partner with self")
@@ -141,6 +144,12 @@ return function(source)
     check(not t.coopTick(),"co-op with no boss hunts cannot block trainer or wild farming")
     ctx.opt.huntGiant=true;ctx.opt.coopRole="Off"
     check(not t.coopTick(),"Off has no movement or hop effects")
+    ctx.opt.coopRole="Host";ctx.opt.huntGiant=false;ctx.opt.huntDabura=true;ctx.peer=nil
+    t.hunt.meteorPending=function() return false end
+    check(not t.coopTick(),"idle Dabura watcher cannot make co-op wait for a partner and block farming")
+    t.hunt.meteorPending=function() return true end
+    check(t.coopTick(),"a spawned Meteor Crash activates the co-op partner gate")
+    ctx.opt.huntDabura=false;ctx.opt.huntGiant=true
     ctx.opt.coopRole="Host";ctx.opt.coopPeerId=0
     check(t.coopTick(),"unresolved partner blocks new co-op hunts")
     ctx.opt.coopPeerId=2;ctx.peer=peer;ctx.own.InRaid=true

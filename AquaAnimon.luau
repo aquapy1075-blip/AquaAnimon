@@ -69,13 +69,18 @@ local function currentMap()
     return at(world,"Maps",player:GetAttribute("CurrentMap") or "")
 end
 local function battleUI() return at(pg,"Battle","Battle UI","Battle UI") end
-local function inBattle() return player:GetAttribute("InBattle")==true or visible(battleUI()) end
+local function inBattle()
+    local battling=player:GetAttribute("InBattle")==true
+    -- The raid keeps the battle screen mounted between lobby, fight and ceremony.
+    if player:GetAttribute("InRaid")==true then return battling end
+    return battling or visible(battleUI())
+end
 local function mainUI(name) return at(pg,"Menus","MenuGui","MainGui",name) end
 local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.15",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.16",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -194,7 +199,7 @@ function trainers.coopLobbyDecision(role,selfId,peerId,packet,age,now,committed)
     end
     if not own or not peer then return "wait","Waiting for partner in the same raid lobby" end
     local ownSlot,peerSlot=tonumber(own.slot),tonumber(peer.slot)
-    if not ownSlot or not peerSlot or ownSlot<1 or peerSlot<1 or ownSlot==peerSlot then return "wait","Waiting for distinct raid slots" end
+    if not ownSlot or not peerSlot or ownSlot<0 or peerSlot<0 or ownSlot==peerSlot then return "wait","Waiting for distinct raid slots" end
     if peer.fighting==true then return "wait","Partner is still fighting" end
     local leadId=tonumber(peer.leadSpecies)
     if not (leadId and leadId>0) and not (type(peer.lead)=="string" and peer.lead~="") then
@@ -269,6 +274,18 @@ function trainers.raidProfileText(key,profile)
         table.insert(lines,i..". "..tostring(unit.name).." • "..table.concat(unit.moves," / ").." → "..(unit.order or "Auto"))
     end
     return table.concat(lines,"\n")
+end
+function trainers.raidBossKey(name)
+    local aliases={Igris="Blood Commander",Beru="Ant King"}
+    name=aliases[name] or name
+    for _,boss in ipairs(trainers.raidBosses) do
+        if name==boss then return "Raid/"..boss end
+    end
+end
+function trainers.raidLineupMatches(lobby,refs)
+    if type(lobby)~="table" or type(lobby.lineup)~="table" or #lobby.lineup~=#refs then return false end
+    for i,ref in ipairs(refs) do if lobby.lineup[i]~=ref then return false end end
+    return true
 end
 local loaded,loadError=pcall(loadConfig)
 if not loaded then warn("[Aqua] "..tostring(loadError)) end
@@ -4932,7 +4949,8 @@ function trainers.coopTick()
     if opt.coopRole=="Off" then return false end
     trainers.coopBind()
     if not active or paused then return false end
-    if not (opt.huntGiant or opt.huntDabura or opt.huntRaid) and player:GetAttribute("InRaid")~=true then return false end
+    local meteorPending=trainers.hunt.meteorPending and trainers.hunt.meteorPending()
+    if not (opt.huntGiant or opt.huntRaid or (opt.huntDabura and meteorPending)) and player:GetAttribute("InRaid")~=true then return false end
     if not trainers.coopConfigured() then
         if c.resolving and os.clock()-c.resolving>20 then c.generation=c.generation+1; c.resolving=nil end
         trainers.coopNote(c.resolving and "Resolving raid partner" or "Apply a partner username before enabling co-op hunts")
@@ -5007,7 +5025,7 @@ function trainers.hop(auto)
             local buddy=opt.coopPeerId>0 and Players:GetPlayerByUserId(opt.coopPeerId)
             local busy=buddy and (buddy:GetAttribute("InRaid")==true or buddy:GetAttribute("InBattle")==true)
             if not trainers.coopHopAllowed(opt.coopRole,buddy~=nil and buddy~=false,busy,auto) then return false end
-            return not auto or (opt.huntHop and not drops.watch() and not paused and not (opt.farm and opt.huntDabura and not opt.huntGiant and not trainers.hunt.meteorPending()) and trainers.hunt.signature()==auto and (not opt.huntDabura or trainers.hunt.hopMeteor==trainers.hunt.meteorPending()))
+            return not auto or (opt.huntHop and not drops.watch() and not paused and (opt.huntGiant or opt.huntRaid or (opt.huntDabura and trainers.hunt.meteorPending())) and trainers.hunt.signature()==auto and (not opt.huntDabura or trainers.hunt.hopMeteor==trainers.hunt.meteorPending()))
         end
         if not valid() then return end
         for id,t in pairs(opt.huntVisited) do if t<os.time()-1200 then opt.huntVisited[id]=nil end end
@@ -5303,7 +5321,7 @@ function drops.runPriority()
             return true
         end
         if advance(at(pg,"BattleNotify")) or advance(at(pg,"Battle","LevelUp_Ui")) then return true end
-        if not id then return true end
+        if not id then return false end
     end
     if not id then return false end
     if visible(at(pg,"World","DialogueBubble","Bubble")) then trainers.continueText(at(pg,"World","DialogueBubble","Bubble")); return true end
@@ -5472,6 +5490,41 @@ function trainers.hunt.setup()
         return true
     end
     local function key(b) return b.."/"..opt[b.."Loader"] end
+    local function inspectButton(name)
+        return at(pg,"World","RaidInspect_Ui",name or "Battle")
+    end
+    local function remoteBossKey()
+        local arena=workspace:FindFirstChild("RaidArenaOverlay")
+        local boss=arena and arena:FindFirstChild("RaidArenaBoss")
+        if boss then return trainers.raidBossKey(boss:GetAttribute("RaidSpecies")) end
+        local scene=workspace:FindFirstChild("RemoteRaidView")
+        local mon=scene and scene:FindFirstChild("CatchMiniAnimon",true)
+        return mon and trainers.raidBossKey(mon:GetAttribute("RaidSpecies"))
+    end
+    local function openRemote(valid)
+        if not valid() then return nil,"Stopped" end
+        if not visible(inspectButton()) then
+            local use=game:GetService("ReplicatedStorage"):FindFirstChild("UseRemoteRaid")
+            if not use or not use:IsA("BindableEvent") then return nil,"Remote Raid Pass UI unavailable" end
+            use:Fire()
+        end
+        local targetKey=waitUntil(function()
+            if visible(inspectButton()) then return remoteBossKey() end
+        end,35,valid)
+        if not targetKey then return nil,"Current raid boss not revealed; retrying" end
+        return targetKey
+    end
+    local function closeRemote(valid)
+        if not visible(inspectButton("Exit")) then return true end
+        local retryAt=0
+        return waitUntil(function()
+            if not visible(inspectButton("Exit")) and not workspace:FindFirstChild("RemoteRaidView") then return true end
+            if os.clock()>=retryAt and usable(inspectButton("Exit")) then
+                retryAt=os.clock()+1
+                click(inspectButton("Exit"),valid)
+            end
+        end,12,valid)
+    end
     local timer=page:Paragraph({Title="Ancient Giant",Desc="Waiting for Dawn Island"})
     local info=page:Paragraph({Title="Hunt status",Desc="Idle"})
     local function describe(ui,msg) pcall(function() ui:SetDesc(msg) end) end
@@ -5504,7 +5557,8 @@ function trainers.hunt.setup()
             H.meteorRound=0
             local function eventText()
                 if H.daburaDone then return "ACTIVE - Dabura done" end
-                return workspace:GetAttribute("MeteorCrashMap")~=nil and "ACTIVE" or "INACTIVE"
+                local map=workspace:GetAttribute("MeteorCrashMap")
+                return map and map~="" and "ACTIVE" or "INACTIVE"
             end
             local eventInfo=page:Paragraph({Title="Meteor Crash",Desc=eventText()})
             H.refreshMeteor=function() describe(eventInfo,eventText()) end
@@ -5643,6 +5697,7 @@ function trainers.hunt.setup()
     local function prepare(b,profile,valid,selectedKey)
         local profileKey=selectedKey or key(b)
         if opt.coopRole~="Off" then trainers.coop.boss=b end
+        if defs[b].remote and not closeRemote(valid) then return "Remote preview did not close before team preparation" end
         log(b.." • checking team")
         local current,data=ids()
         if not current then return "PC unavailable" end
@@ -5667,38 +5722,12 @@ function trainers.hunt.setup()
             if active and not inBattle() and currentMap() and currentMap().Name==defs[b].map and player.Character then player.Character:PivotTo(home) end
             if not ok or not valid() or not same(ids(),profile.ids) then return "Heal or team not confirmed" end
         end
-        if defs[b] and defs[b].remote and opt.coopRole=="Off" then
-            log(b.." • joining via Remote Raid Pass")
-            local uev=game:GetService("ReplicatedStorage"):FindFirstChild("UseRemoteRaid")
-            if uev and uev:IsA("BindableEvent") then pcall(function() uev:Fire() end) end
-            local sel=waitUntil(function()
-                local pg=player:FindFirstChild("PlayerGui")
-                local ui=pg and pg:FindFirstChild("RaidSelectionUI")
-                if ui and ui.Enabled then return ui end
-            end,4,valid)
-            if sel then
-                for _,btn in ipairs(sel:GetDescendants()) do
-                    if btn:IsA("GuiButton") and btn.Visible and (btn.Name:lower():find("join") or btn.Name:lower():find("enter")) then
-                        pcall(function() pressButton(btn) end)
-                        break
-                    end
-                end
-            end
-            waitUntil(function() return player:GetAttribute("InRaid")==true end,10,valid)
-            if not valid() then return "Stopped" end
-            local cur,d2=ids()
-            if cur and not same(cur,profile.ids) then
-                local layout,err=arrange(d2,profile.ids)
-                if layout then pcall(function() rs.PCRemotes.PC_Commit:FireServer(d2.token,d2.currentBox or 1,layout) end) end
-            end
-            return
-        end
         local spot
         if defs[b].remote then
             log(b.." • opening Remote Raid Pass")
-            local use=game:GetService("ReplicatedStorage"):FindFirstChild("UseRemoteRaid")
-            if not use or not use:IsA("BindableEvent") then return "Remote Raid Pass UI unavailable" end
-            use:Fire()
+            local actualKey,err=openRemote(valid)
+            if not actualKey then return err end
+            if actualKey~=profileKey then return "Raid boss changed; retrying with "..actualKey end
         else
             spot=scan(b)
             if not spot or not valid() then return "Boss unavailable after heal" end
@@ -5707,9 +5736,6 @@ function trainers.hunt.setup()
             task.wait(1)
         end
         if not valid() then return "Stopped" end
-        local function inspectButton()
-            return at(pg,"World","RaidInspect_Ui","Battle")
-        end
         local attempts,retryAt,saw=0,0,false
         if visible(inspectButton()) then saw=true
         elseif spot and spot.detector then fireclickdetector(spot.detector)
@@ -5763,7 +5789,7 @@ function trainers.hunt.setup()
         local function circle(i) return at(panel,"PartySlots","Slot"..i,"Circle") end
         local function check()
             local used,wrong={},{}
-            for i=1,5 do
+            for i=1,#refs do
                 local c=circle(i)
                 local k=c and c:GetAttribute("RaidMonKey")
                 if k then used[k]=true end
@@ -5845,9 +5871,14 @@ function trainers.hunt.setup()
             task.wait(.25)
         end
         if not open() or not check() then return "Raid slots mismatch - Ready withheld" end
-        if opt.coopRole=="Off" then rs.RaidRemotes.Raid_Lineup:FireServer(refs,nil)
-        else rs.RaidRemotes.Raid_Lineup:FireServer(refs,false) end
-        task.wait(.8)
+        -- Recommendations may contain five units even for a saved four-unit party.
+        -- Submit the exact refs unready and verify the server, not those extra preview slots.
+        rs.RaidRemotes.Raid_Lineup:FireServer(refs,false)
+        local accepted=waitUntil(function()
+            local snapshot=call(rs.RaidRemotes.Raid_Lobby)
+            return trainers.raidLineupMatches(snapshot,refs) and snapshot.ready~=true
+        end,6,open)
+        if not accepted then return "Server lineup mismatch - Ready withheld" end
         if not open() or not check() then return "Lineup changed - Ready withheld" end
         if not trainers.coopAwaitReady(refs,open,check) then return "Co-op partner not ready - retrying lobby" end
         if not open() or not check() then return "Lineup changed after co-op wait - Ready withheld" end
@@ -5902,7 +5933,8 @@ function trainers.hunt.setup()
         return (opt.huntDabura and key("Dabura") or "-").."|"..(opt.huntRaid and key("Raid") or "-").."|"..(opt.huntGiant and key("Giant") or "-")
     end
     local function meteorActive()
-        return not H.daburaDone and workspace:GetAttribute("MeteorCrashMap")~=nil
+        local map=workspace:GetAttribute("MeteorCrashMap")
+        return not H.daburaDone and not not map and map~=""
     end
     H.meteorPending=meteorActive
     local function cycle(sig)
@@ -5927,40 +5959,12 @@ function trainers.hunt.setup()
                 if not valid() or player:GetAttribute("InRaid") then return end
                 local profile=opt.raidProfiles[key(b)]
                 if d.remote then
-                    if opt.coopRole~="Off" then
-                        if not profile then log("Save "..key(b).." party first"); return end
-                        entering=true
-                        local err=prepare(b,profile,valid)
-                        if err then log(b.." • "..err,true) end
-                        return
-                    end
-                    local bosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
-                    local uev=game:GetService("ReplicatedStorage"):FindFirstChild("UseRemoteRaid")
-                    if uev and uev:IsA("BindableEvent") then pcall(function() uev:Fire() end) end
-                    local sel=waitUntil(function()
-                        local pg=player:FindFirstChild("PlayerGui")
-                        local ui=pg and pg:FindFirstChild("RaidSelectionUI")
-                        if ui and ui.Enabled then return ui end
-                    end,4,valid)
-                    local detected
-                    if sel then
-                        for _,lbl in ipairs(sel:GetDescendants()) do
-                            if (lbl:IsA("TextLabel") or lbl:IsA("TextButton")) and lbl.Visible then
-                                local t=tostring(lbl.Text or "")
-                                for _,bn in ipairs(bosses) do
-                                    if t:find(bn,1,true) then detected=bn; break end
-                                end
-                                if not detected then
-                                    if t:find("Igris",1,true) then detected="Blood Commander"
-                                    elseif t:find("Beru",1,true) then detected="Ant King" end
-                                end
-                                if detected then break end
-                            end
-                        end
-                    end
-                    local targetKey=detected and ("Raid/"..detected) or key(b)
+                    log("Raid • revealing current boss")
+                    local targetKey,reason=openRemote(valid)
+                    if not targetKey then log(reason,true); return end
                     local bossProfile=opt.raidProfiles[targetKey]
-                    if not bossProfile then log("Save "..targetKey.." party first"); return end
+                    if not bossProfile then closeRemote(valid); log("Save "..targetKey.." party first"); return end
+                    log(targetKey.." • saved team selected")
                     entering=true
                     local err=prepare(b,bossProfile,valid,targetKey)
                     if err then log(b.." • "..err,true) end
@@ -6064,55 +6068,17 @@ function trainers.hunt.setup()
         if H.lastSig~=sig then H.lastSig=sig; H.next=0; H.wantHop=nil; H.message=nil end
         if not H.session and not paused and active and player:GetAttribute("InRaid") and inBattle() and not trainers.raidDrop then
             local map=player:GetAttribute("CurrentMap")
-            if opt.coopRole~="Off" then
-                local boss=trainers.coop.boss or (map==defs.Giant.map and "Giant" or (map==defs.Dabura.map and "Dabura" or "Raid"))
-                local profile=opt.raidProfiles[key(boss)]
-                if opt[defs[boss].flag] and profile then
-                    H.session={boss=boss,round=H.meteorRound,profile=profile,steps={},start=now,recovered=true}
-                    log(boss.." - resumed co-op raid")
-                end
-            else
-              for b,d in pairs(defs) do
-                local profile=opt.raidProfiles[key(b)]
-                if d.remote then
-                    local bosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
-                    local uev=game:GetService("ReplicatedStorage"):FindFirstChild("UseRemoteRaid")
-                    if uev and uev:IsA("BindableEvent") then pcall(function() uev:Fire() end) end
-                    local sel=waitUntil(function()
-                        local pg=player:FindFirstChild("PlayerGui")
-                        local ui=pg and pg:FindFirstChild("RaidSelectionUI")
-                        if ui and ui.Enabled then return ui end
-                    end,4,valid)
-                    local detected
-                    if sel then
-                        for _,lbl in ipairs(sel:GetDescendants()) do
-                            if (lbl:IsA("TextLabel") or lbl:IsA("TextButton")) and lbl.Visible then
-                                local t=tostring(lbl.Text or "")
-                                for _,bn in ipairs(bosses) do
-                                    if t:find(bn,1,true) then detected=bn; break end
-                                end
-                                if not detected then
-                                    if t:find("Igris",1,true) then detected="Blood Commander"
-                                    elseif t:find("Beru",1,true) then detected="Ant King" end
-                                end
-                                if detected then break end
-                            end
-                        end
-                    end
-                    local targetKey=detected and ("Raid/"..detected) or key(b)
-                    local bossProfile=opt.raidProfiles[targetKey]
-                    if not bossProfile then log("Save "..targetKey.." party first"); return end
-                    entering=true
-                    local err=prepare(b,bossProfile,valid,targetKey)
-                    if err then log(b.." • "..err,true) end
-                    return
-                end
-                if opt[d.flag] and map==d.map and profile then
-                    H.session={boss=b,round=H.meteorRound,profile=profile,steps={},start=now,recovered=true}
+            for _,b in ipairs({"Dabura","Giant","Raid"}) do
+                local d=defs[b]
+                local profileKey
+                if d.remote then profileKey=remoteBossKey()
+                elseif map==d.map and not workspace:FindFirstChild("RaidArenaOverlay") then profileKey=key(b) end
+                local profile=profileKey and opt.raidProfiles[profileKey]
+                if opt[d.flag] and profile then
+                    H.session={boss=b,round=H.meteorRound,profile=profile,profileKey=profileKey,steps={},start=now,recovered=true}
                     log(b.." - resumed active raid")
                     break
                 end
-              end
             end
         end
         if trainers.raidDrop then return not inBattle() end
@@ -6145,7 +6111,7 @@ function trainers.hunt.setup()
             local m=currentMap()
             if not m or player:GetAttribute("InCutscene") then return true end
             H.leaveLair=nil
-            if m.Name==defs.Dabura.map and not (opt.huntHop and not opt.farm and not opt.huntGiant) then
+            if m.Name==defs.Dabura.map then
                 local dest="Map1(TimberTown)"
                 local path=mapPath(dest)
                 if path then
@@ -6162,7 +6128,7 @@ function trainers.hunt.setup()
             end
         end
         -- An event watcher must not claim the movement loop between spawns.
-        if opt.huntDabura and not meteor and not opt.huntGiant and (opt.farm or not opt.huntHop) and not H.busy then
+        if opt.huntDabura and not meteor and not opt.huntGiant and not opt.huntRaid and not H.busy then
             H.wantHop=nil
             H.next=0
             H.message=H.daburaDone and "Dabura done - waiting for next event" or "Waiting for Meteor Crash"
@@ -6178,6 +6144,11 @@ function trainers.hunt.setup()
             H.busy=true
             travelTask(function()
                 local ok,err=pcall(cycle,sig)
+                if active and not H.session and player:GetAttribute("InRaid") and not inBattle() and visible(at(pg,"World","RaidSelectionUI","Panel","Ready")) then
+                    pcall(function() rs.RaidRemotes.Raid_Leave:FireServer() end)
+                elseif H.recheck and active and not inBattle() and workspace:FindFirstChild("RemoteRaidView") then
+                    pcall(closeRemote,function() return active and not paused and not inBattle() end)
+                end
                 H.busy=nil
                 H.next=os.clock()+math.min(30,math.max(1,(H.due or os.time()+30)-os.time()))
                 if H.fast then H.fast=nil; H.next=os.clock()+5 end

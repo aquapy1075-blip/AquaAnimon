@@ -1,0 +1,49 @@
+-- Execute the actual scheduler with isolated game/travel stubs.
+return function(source)
+    source=source:gsub("\r\n","\n")
+    local first=assert(source:find("    function H.tick()",1,true))
+    local last=assert(source:find("\n    H.signature=signature",first,true))
+    local tick=source:sub(first,last-1)
+    local factory=assert(loadstring([[return function(ctx)
+        local opt=ctx.opt
+        local H={refresh=math.huge,lastSig="test",next=0,busy=ctx.busy}
+        local trainers={coopTick=function() return false end}
+        local active,paused,travelling=true,false,false
+        local player={GetAttribute=function() return nil end}
+        local function signature() return "test" end
+        local function meteorActive() return ctx.meteor end
+        local function currentMap() return {Name="Map2(Shibuya)"} end
+        local function inBattle() return false end
+        local function rig() return true end
+        local function log(message) ctx.message=message end
+        local function travelTask(callback) ctx.scheduled+=1 end
+        local function cycle() end
+        ]]..tick..[[
+        return H
+    end]]))()
+    local checks=0
+    local function check(value,message) checks+=1;assert(value,message) end
+    for _,dabura in ipairs({false,true}) do
+        for _,giant in ipairs({false,true}) do
+            for _,raid in ipairs({false,true}) do
+                for _,meteor in ipairs({false,true}) do
+                    for _,farm in ipairs({false,true}) do
+                        for _,hop in ipairs({false,true}) do
+                            for _,busy in ipairs({false,true}) do
+                                local ctx={opt={huntDabura=dabura,huntGiant=giant,huntRaid=raid,huntHop=hop,farm=farm},meteor=meteor,busy=busy,scheduled=0}
+                                local h=factory(ctx)
+                                local claimsMovement=h.tick()
+                                local enabled=dabura or giant or raid
+                                local waitOnly=dabura and not giant and not raid and not meteor and not busy
+                                local scheduled=enabled and not waitOnly and not busy
+                                check(ctx.scheduled==(scheduled and 1 or 0),"scheduler: enabled bosses must not be blocked by an idle Dabura watcher")
+                                check(claimsMovement==(enabled and not waitOnly),"disabled or event-only waiting hunts must release farming")
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return {passed=checks}
+end
