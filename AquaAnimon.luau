@@ -1,4 +1,4 @@
-﻿-- Pure decisions, shared by the controller and the tests.
+-- Pure decisions, shared by the controller and the tests.
 local function classify(explicit, actual, normal, rare)
     if explicit == true then return "shiny" end
     if actual and rare and rare ~= normal and actual == rare then return "shiny" end
