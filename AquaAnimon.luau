@@ -75,7 +75,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.5",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.6",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,huntGiant=false,huntDabura=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
@@ -794,7 +794,8 @@ local function battleStep()
     end
     local kind=readKind()
     local drop=trainers.raidDrop
-    local macro=kind=="raid" and trainers.hunt.session and not drop
+    local session=trainers.hunt.session
+    local macro=kind=="raid" and session and not drop
     local automatic=opt.battle or macro or drop~=nil or trainers.eventFight
     if not trainers.eventFight and not drop and kind~="double" and kind~="raid" and kind~="wild" and kind~="horde" and kind~="trainer" and kind~="story" and kind~="npc" then say("Manual battle"); return end
     local enemy=currentTarget()
@@ -868,6 +869,8 @@ local function battleStep()
     end
     if wanted then action="catch" end
     local function stillHere()
+        if macro and trainers.hunt.session~=session then return false end
+        if drop and trainers.raidDrop~=drop then return false end
         return inBattle() and (dual or (opponent()==enemy and (not enemy or not enemy:GetAttribute("BattleEnding"))))
             and lastBattle==player:GetAttribute("BattleActivityAt") and readKind()==kind
     end
@@ -950,7 +953,7 @@ local function battleStep()
                 and readRarity()=="normal" and not enemy:GetAttribute("BattleCaught")
         end
         if (kind=="wild" and selected(enemy)) or (kind=="horde" and selectedInGroup()) then return false end
-        if not stillHere() or not automatic or (kind~="raid" and kind~="horde" and not visible(panel)) then return false end
+        if not stillHere() or not (opt.battle or macro or trainers.eventFight) or (kind~="raid" and kind~="horde" and not visible(panel)) then return false end
         local latest=readRarity()
         if trainers.eventFight and latest=="normal" then return true end
         return decision(kind,latest,confirmedForBattle(latest),opt)=="fight"
@@ -3630,6 +3633,9 @@ local function toggle(page,title,k,desc)
     switches[k].ui=page:Toggle({Title=title,Desc=desc,Value=opt[k],Callback=function(v)
         switches[k].value=v
         opt[k]=v
+        if not v and (k=="huntGiant" or k=="huntDabura") and trainers.hunt.releaseDisabled then
+            trainers.hunt.releaseDisabled()
+        end
         if k=="autoHeal" and not v then recovery.failed=nil; recovery.pending,recovery.locked,recovery.swap=false,false,false end
         if k=="farm" then trainers.weed=nil; trainers.seaFarm=nil; trainers.shoreTries=0; trainers.shoreClick=nil; anchor,bush,avoid,lockedArea=nil,nil,nil,nil end
     end})
@@ -5254,7 +5260,7 @@ function trainers.hunt.setup()
     function H.pick(panel,list)
         local s=H.session
         local index
-        if not panel then return end
+        if not s or not panel then return end
         for i,u in ipairs(s.profile.units) do
             local match=true
             for j=1,4 do
@@ -5383,6 +5389,19 @@ function trainers.hunt.setup()
             log("No enabled boss available")
             if opt.huntHop then H.wantHop=sig; H.hopMeteor=opt.huntDabura and meteorActive() end
         end
+    end
+    function H.releaseDisabled()
+        local session,drop=H.session,trainers.raidDrop
+        local boss=(session or drop) and (session or drop).boss
+        if not boss or not defs[boss] or opt[defs[boss].flag] then return end
+        H.session=nil
+        H.wantHop=nil
+        trainers.raidDrop=nil
+        trainers.raidCatchAt,trainers.raidCatchTries,trainers.raidPressAt=nil,nil,nil
+        trainers.raidExitAt,trainers.raidWaitAt=nil,nil
+        recovery.swap,recovery.pp,recovery.spent=false,nil,nil
+        if drop and drop.conn then pcall(function() drop.conn:Disconnect() end) end
+        log(boss.." hunt disabled - raid macro stopped")
     end
     function H.tick()
         local now=os.clock()
@@ -6717,7 +6736,7 @@ local function raidCeremony()
     end
     if canCatch and tries<3 and now-(trainers.raidPressAt or 0)>2.5 then
         trainers.raidPressAt=now
-        local sent=click(battle,function() return usable(battle) end)
+        local sent=click(battle,function() return trainers.hunt.session==session and usable(battle) end)
         trainers.debug("Raid","catch",sent and "Catch pressed" or "Catch blocked",not sent)
         if sent then trainers.raidCatchTries=tries+1; trainers.raidDrop={boss=boss,at=now,seen=false} end
         return true
@@ -6728,7 +6747,7 @@ local function raidCeremony()
     trainers.flushRewards(session)
     if now<(trainers.raidExitAt or 0) then return true end
     trainers.raidExitAt=now+2
-    local sent=click(leave,function() return usable(leave) end)
+    local sent=click(leave,function() return trainers.hunt.session==session and usable(leave) end)
     trainers.debug("Raid","exit",sent and "Leaving raid arena" or "Exit blocked",not sent)
     return true
 end
@@ -6762,6 +6781,7 @@ local function update()
         return
     end
     trainers.playMiss=0
+    trainers.hunt.releaseDisabled()
     local levelRaid=trainers.hunt.session
     local capture=levelRaid or trainers.eventLoot
     if capture and (not levelRaid or levelRaid.seen) and not capture.sentRewards and os.clock()>=(capture.scanDropsAt or 0) then
