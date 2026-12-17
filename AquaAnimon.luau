@@ -75,10 +75,11 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.12",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.13",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
+trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
-    showDamage=true, catchOnce=false, fastBattle=true,
+    showDamage=true, catchOnce=false, fastBattle=true, wildModes={},
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
     esp=false, names=true, health=true, dist=true, limit=350, custom=nil, color="Mint",
@@ -111,8 +112,51 @@ local function loadConfig()
     paused=data.paused==true
     if type(data.custom)=="string" then opt.custom=Color3.fromHex(data.custom) end
 end
+function trainers.normalizeWildModes(value)
+    local result={}
+    if type(value)~="table" then return result end
+    for _,label in ipairs(trainers.wild.labels) do
+        if table.find(value,label) or value[label]==true then table.insert(result,label) end
+    end
+    return result
+end
+function trainers.wildModeDecision(modes,facts)
+    if #modes==0 then return "off" end
+    local unknown=false
+    for _,label in ipairs(modes) do
+        if facts[label]==true then return "keep" end
+        if facts[label]~=false then unknown=true end
+    end
+    return unknown and "wait" or "run"
+end
+function trainers.wildMonFacts(mon,tags)
+    if type(mon)~="table" or type(mon.speciesId)~="number" or type(mon.name)~="string" then return {} end
+    local facts={}
+    if type(tags)=="table" then
+        facts["Legend Mode"]=table.find(tags,"legendary")~=nil
+        facts["Shiny Mode"]=table.find(tags,"shiny")~=nil
+    end
+    if mon.shiny==true or mon.isShiny==true then facts["Shiny Mode"]=true
+    elseif facts["Shiny Mode"]==nil and (mon.shiny==false or mon.isShiny==false) then facts["Shiny Mode"]=false end
+    local item=mon.heldItem
+    facts["Item Mode"]=type(item)=="string" and item~="" and item:lower()~="none"
+    return facts
+end
+function trainers.wildGroupFacts(members,isHorde)
+    local facts={["Horde Mode"]=isHorde and #members>=2 or false}
+    for _,label in ipairs({"Shiny Mode","Legend Mode","Item Mode"}) do
+        local found,unknown=false,#members==0
+        for _,member in ipairs(members) do
+            found=found or member[label]==true
+            unknown=unknown or member[label]==nil
+        end
+        if found then facts[label]=true elseif not unknown then facts[label]=false end
+    end
+    return facts
+end
 local loaded,loadError=pcall(loadConfig)
 if not loaded then warn("[Aqua] "..tostring(loadError)) end
+opt.wildModes=trainers.normalizeWildModes(opt.wildModes)
 local status,prevStatus="Ready",""
 local conns={}
 local function connect(event,cb) table.insert(conns,event:Connect(cb)) end
@@ -751,7 +795,8 @@ function trainers.quietBattleIntro()
 end
 function trainers.advanceBattle()
     trainers.quietBattleIntro()
-    if not (trainers.eventFight or trainers.raidDrop or trainers.hunt.session or opt.ending or opt.sideQuest or trainers.on) or not ready() or os.clock()<busyUntil then return false end
+    if not (trainers.eventFight or trainers.raidDrop or trainers.hunt.session or opt.ending or opt.sideQuest or trainers.on
+        or (opt.farm and #opt.wildModes>0)) or not ready() or os.clock()<busyUntil then return false end
     if visible(at(mainUI("ConfirmBox_Ui"),"Box")) or visible(mainUI("AniCellSelect_Ui"))
         or visible(at(pg,"Battle","SwapBattle","Main","Overview")) then return false end
     local level=at(pg,"Battle","LevelUp_Ui")
@@ -832,7 +877,7 @@ local function battleStep()
         end
         return
     end
-    if not (automatic or opt.catch or #picks()>0) then say("Manual battle"); return end
+    if not (automatic or opt.catch or #picks()>0 or trainers.wildCatch(enemy)) then say("Manual battle"); return end
     local panel=at(b,"EnemyPanel")
     if dual and not visible(panel) then panel=at(b,"EnemyPanel2") end
     local settle=opt.fastBattle and .15 or 1.4
@@ -851,6 +896,12 @@ local function battleStep()
         end)
     end
     local function readRarity()
+        local session=trainers.wild.session
+        if trainers.wildModeActive(kind) and session and session.decision=="keep"
+            and ((kind=="wild" and session.model==enemy) or (kind=="horde" and session.kind==kind))
+            and session.facts["Shiny Mode"]~=nil then
+            return session.facts["Shiny Mode"] and "shiny" or "normal"
+        end
         if dual then
             for _,key in ipairs({"EnemyPanel","EnemyPanel2"}) do
                 local foe=at(b,key)
@@ -882,7 +933,7 @@ local function battleStep()
         if drop and not drop.reported then drop.reported=true; trainers.dropAlert(drop) end
         pendingThrow=nil; throwHistory[enemy]=nil; return
     end
-    local wanted=selected(enemy) and kind=="wild"
+    local wanted=(selected(enemy) or trainers.wildCatch(enemy)) and kind=="wild"
     if drop and enemy then
         if rarity=="shiny" or (panel and panel:GetAttribute("IsShiny")==true) then drop.shiny=true end
         if drop.shiny then rarity="shiny" end
@@ -928,7 +979,10 @@ local function battleStep()
             throwHistory[enemy]=nil
             pendingThrow=nil
         end
-        local function canCatch() return stillHere() and (wanted or selected(enemy) or (opt.catch and identify(enemy,panel)=="shiny")) end
+        local function canCatch()
+            return stillHere() and ((drop and wanted) or selected(enemy) or trainers.wildCatch(enemy)
+                or (opt.catch and identify(enemy,panel)=="shiny"))
+        end
         local picker=mainUI("AniCellSelect_Ui")
         local remote=at(game:GetService("ReplicatedStorage"),"Remotes","BattleRemotes","Battle_ThrowBall")
         if not remote or not remote:IsA("RemoteEvent") then say("Battle_ThrowBall unavailable"); return end
@@ -944,7 +998,7 @@ local function battleStep()
             if os.clock()<s.wait then return end
             if hp and hp*100>max*opt.catchHP then
                 local function guard()
-                    return opt.weaken and not paused and canCatch() and (drop or selected(enemy)) and identify(enemy,panel)=="normal"
+                    return opt.weaken and not paused and canCatch() and (drop or selected(enemy) or trainers.wildCatch(enemy)) and readRarity()=="normal"
                         and soften.hp(panel)==hp and not enemy:GetAttribute("BattleCaught")
                 end
                 local ok,handled=pcall(chooseSoftMove,b,panel,enemy,moves,s,hp,max,guard)
@@ -3667,7 +3721,7 @@ local function toggle(page,title,k,desc)
             trainers.hunt.releaseDisabled()
         end
         if k=="autoHeal" and not v then recovery.failed=nil; recovery.pending,recovery.locked,recovery.swap=false,false,false end
-        if k=="farm" then trainers.weed=nil; trainers.seaFarm=nil; trainers.shoreTries=0; trainers.shoreClick=nil; anchor,bush,avoid,lockedArea=nil,nil,nil,nil end
+        if k=="farm" then trainers.wild.session=nil; trainers.weed=nil; trainers.seaFarm=nil; trainers.shoreTries=0; trainers.shoreClick=nil; anchor,bush,avoid,lockedArea=nil,nil,nil,nil end
     end})
 end
 local function slider(page,title,k,lo,hi)
@@ -4044,6 +4098,12 @@ switches.pause.ui=farm:Toggle({Title="Pause Automation",Desc="F8 to pause or res
     if paused~=v then pause() end
 end})
 toggle(farm,"Auto Wild Farm","farm","Search grass and moss. Select Route 3 on Dawn Island to Surf through seaweed.")
+farm:Dropdown({Title="Wild Farm Modes",Desc="Multi-select OR: keep any matching encounter; Run from the rest. Empty = normal farming. Item/Horde use Auto Battle.",Values=trainers.wild.labels,Value=table.clone(opt.wildModes),Multi=true,AllowNone=true,Callback=function(value)
+    opt.wildModes=trainers.normalizeWildModes(value)
+    trainers.wild.session=nil
+    trainers.held,trainers.alerted,trainers.sent,trainers.seenCount=nil,false,false,""
+end})
+farm:Paragraph({Title="Wild mode targets",Desc="Shiny/Legend modes auto-catch matching single enemies with your Catch Ball settings. Legend uses the game's Legendary tag. Item requires a held item; Horde requires multiple enemies. Protected horde targets pause for manual catching. Modes override Run from Hordes; trainer/raid/event battles are unchanged."})
 do
     local picker,zone,refreshing,checkAt,last
     local function refresh(force)
@@ -6690,6 +6750,124 @@ function side.confirm(box)
     end
     return false
 end
+function trainers.wildModeActive(kind)
+    return opt.farm and #opt.wildModes>0 and (kind=="wild" or kind=="horde")
+        and not trainers.on and not opt.sideQuest and not trainers.eventFight
+        and not trainers.raidDrop and not trainers.hunt.session and not player:GetAttribute("InRaid")
+end
+function trainers.wildSnapshot(kind)
+    local state=trainers.wild
+    local rs=game:GetService("ReplicatedStorage")
+    state.data=state.data or require(rs.Data.AnimonData)
+    local members,names={},{}
+    local function add(mon)
+        local ok,tags=pcall(state.data.TagsOf,mon)
+        local facts=trainers.wildMonFacts(mon,ok and tags or nil)
+        table.insert(members,facts)
+        if facts["Legend Mode"] or facts["Shiny Mode"] then
+            table.insert(names,(facts["Shiny Mode"] and "Shiny " or "Legend ")..tostring(mon.name))
+        end
+    end
+    local enemy
+    if kind=="horde" then
+        state.fx=state.fx or require(rs.Modules.BattleGuiModules.HordeFx)
+        if not state.fx.active() then return end
+        for slot=1,12 do
+            local mon=state.fx.member(slot)
+            if not mon then break end
+            add(mon)
+        end
+        if #members<2 then return end
+    else
+        local b=battleUI()
+        if not visible(at(b,"Buttons")) and not visible(at(b,"MovePanel")) then return end
+        enemy=opponent()
+        if not enemy then return end
+        state.action=state.action or require(rs.Modules.BattleGuiModules.ActionPanel)
+        local mon=state.action._enemyMon
+        if type(mon)~="table" or mon.speciesId~=enemy:GetAttribute("ScoutSpecies") then return end
+        add(mon)
+    end
+    return {model=enemy,facts=trainers.wildGroupFacts(members,kind=="horde"),names=table.concat(names,", ")}
+end
+function trainers.runFromBattle(label,guard)
+    if paused or not ready() or (guard and not guard()) then return true end
+    if player:GetAttribute("BattleNoRun") then say(label.." • escape disabled by game"); return true end
+    local b=battleUI()
+    local box=at(mainUI("ConfirmBox_Ui"),"Box")
+    local bubble=at(pg,"World","DialogueBubble","Bubble")
+    local run=at(b,"Buttons","Run")
+    say(label.." • running away")
+    if visible(box) then
+        local q=at(box,"QuestionPanel","Question") or at(box,"Question")
+        if visible(q) and q.Text:upper():match("^%s*RUN AWAY%?%s*$") then
+            click(at(box,"YesButton"),guard)
+        else say("Manual confirmation required") end
+    elseif visible(bubble) then
+        local line=at(bubble,"TextBox","TextClip","DialogueText")
+        if (run and run:GetAttribute("_asking")) or (line and line.Text:lower():find("are you sure you want to run",1,true)) then
+            trainers.continueText(bubble)
+        else
+            trainers.advanceBattle()
+        end
+    elseif visible(at(pg,"Battle","SwapBattle","Main","Overview")) then
+        autoSwap()
+    elseif usable(at(b,"MovePanel","BackBtn")) then
+        click(at(b,"MovePanel","BackBtn"),guard)
+    elseif usable(run) and not run:GetAttribute("_asking") then
+        click(run,guard)
+    elseif not visible(b) then
+        advance(at(pg,"BattleNotify"))
+    end
+    return true
+end
+function trainers.wildModeStep()
+    local state=trainers.wild
+    local kind=tostring(player:GetAttribute("BattleKind")):lower()
+    if not inBattle() or not trainers.wildModeActive(kind) then state.session=nil; return false end
+    halt()
+    if paused or not ready() then return true end
+    local signature=table.concat(opt.wildModes,"|")
+    local session=state.session
+    if not session or session.signature~=signature or session.kind~=kind or session.decision=="wait" then
+        local ok,snapshot=pcall(trainers.wildSnapshot,kind)
+        if not ok or not snapshot then
+            say("Wild modes • checking encounter")
+            if not ok then trainers.debug("Wild","metadata",tostring(snapshot),true) end
+            trainers.advanceBattle()
+            return true
+        end
+        session=snapshot
+        session.signature,session.kind=signature,kind
+        session.decision=trainers.wildModeDecision(opt.wildModes,session.facts)
+        state.session=session
+    end
+    if session.decision=="wait" then
+        say("Wild modes • waiting for encounter data")
+        trainers.advanceBattle()
+        return true
+    end
+    if session.decision=="run" then
+        return trainers.runFromBattle("Wild modes • no match",function()
+            return state.session==session and inBattle() and trainers.wildModeActive(kind)
+                and table.concat(opt.wildModes,"|")==session.signature
+                and tostring(player:GetAttribute("BattleKind")):lower()==kind
+        end)
+    end
+    if kind=="horde" and session.facts["Legend Mode"] and table.find(opt.wildModes,"Legend Mode") then
+        say("Horde • legend target, catch manually")
+        trainers.hordeAlert(session.names)
+        return true
+    end
+    return false
+end
+function trainers.wildCatch(enemy)
+    local session=trainers.wild.session
+    if not trainers.wildModeActive("wild") or not session or session.kind~="wild"
+        or session.decision~="keep" or session.model~=enemy then return false end
+    return (table.find(opt.wildModes,"Shiny Mode")~=nil and session.facts["Shiny Mode"]==true)
+        or (table.find(opt.wildModes,"Legend Mode")~=nil and session.facts["Legend Mode"]==true)
+end
 function trainers.hordeCheck(fx)
     if not fx.active() then return "wait" end
     local count,unknown=0,false
@@ -6853,35 +7031,11 @@ function trainers.skipHorde()
         say("Horde • waiting for verified members")
         return true
     end
-    if not opt.skipHorde then return false end
+    if not opt.skipHorde or (trainers.wildModeActive("horde") and trainers.wild.session
+        and trainers.wild.session.decision=="keep") then return false end
     if trainers.seenCount~=msg then trainers.seenCount=msg; trainers.stable=os.clock() end
     if os.clock()-trainers.stable<1 then return true end
-    if player:GetAttribute("BattleNoRun") then say("Horde • escape disabled by game"); return true end
-    local b=battleUI()
-    local box=at(mainUI("ConfirmBox_Ui"),"Box")
-    local bubble=at(pg,"World","DialogueBubble","Bubble")
-    local run=at(b,"Buttons","Run")
-    say("Horde • running away")
-    if visible(box) then
-        local q=at(box,"QuestionPanel","Question")
-        if visible(q) and q.Text:upper():match("^%s*RUN AWAY%?%s*$") then
-            click(at(box,"YesButton"))
-        else say("Manual confirmation required") end
-    elseif visible(bubble) then
-        local line=at(bubble,"TextBox","TextClip","DialogueText")
-        if (run and run:GetAttribute("_asking")) or (line and line.Text:lower():find("are you sure you want to run",1,true)) then
-            trainers.continueText(bubble)
-        end
-    elseif visible(at(pg,"Battle","SwapBattle","Main","Overview")) then
-        autoSwap()
-    elseif usable(at(b,"MovePanel","BackBtn")) then
-        click(at(b,"MovePanel","BackBtn"))
-    elseif usable(run) and not run:GetAttribute("_asking") then
-        click(run)
-    elseif not visible(b) then
-        advance(at(pg,"BattleNotify"))
-    end
-    return true
+    return trainers.runFromBattle("Horde")
 end
 -- Raid ceremony: after the arena battle the game offers Catch/Exit on RaidInspect_Ui.
 local function raidCeremony()
@@ -7071,6 +7225,7 @@ local function update()
     if not inBattle() or not opt.weaken then soften.state=nil end
     if not inBattle() or not (opt.battle or trainers.eventFight or trainers.hunt.session) then recovery.pp=nil; recovery.spent=nil end
     if not inBattle() and (target or lastBattle) then resetBattle() end
+    if trainers.wildModeStep() then return end
     if trainers.prompt(at(mainUI("ConfirmBox_Ui"),"Box")) then return end
     if trainers.advanceBattle() then return end
     if trainers.skipHorde() then return end
@@ -7197,7 +7352,17 @@ connect(UIS.InputBegan,function(input,processed)
         end
     end
 end)
-connect(player:GetAttributeChangedSignal("InBattle"),resetBattle)
+connect(player:GetAttributeChangedSignal("InBattle"),function()
+    resetBattle()
+    trainers.wild.session=nil
+end)
+do
+    local event=at(game:GetService("ReplicatedStorage"),"Remotes","BattleRemotes","Battle_Start")
+    if event then connect(event.OnClientEvent,function()
+        trainers.wild.session=nil
+        trainers.held,trainers.alerted,trainers.sent,trainers.seenCount=nil,false,false,""
+    end) end
+end
 connect(UIS.WindowFocused,function() if active then performance(false) end end)
 connect(Run.PreSimulation,movement)
 connect(Run.Heartbeat,function()
