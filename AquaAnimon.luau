@@ -1171,6 +1171,10 @@ end
 function trainers.rematch(box)
     local npc=trainers.target
     if not npc and trainers.on and not inBattle() then
+        local choices=m and opt.npcChoices[m.Name]
+        if not choices or #choices==0 then
+            trainers.debug("NPC","noChoices","Auto NPC on, but no NPCs selected for "..(m and m.Name or "unknown"),true)
+        end
         local m=currentMap()
         local r=rig()
         if m and r and m.Name==trainers.zone then
