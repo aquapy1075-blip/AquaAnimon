@@ -77,7 +77,7 @@ end
 local travelling=false
 local trainers={version="v2.2.6",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
-local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
+local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
@@ -4968,7 +4968,7 @@ function trainers.hunt.setup()
             end)
         end
         toggle(page,"Auto Catch After Fight - "..b,"catch"..b,"On: catch normal drops. Off: defeat them. Always catch shinies.")
-        choice(page,b.." Loader",b.."Loader",b=="Raid" and {"1","2","3","4","5","6"} or {"1","2","3"})
+        choice(page,b.." Loader",b.."Loader",b=="Raid" and {"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"} or {"1","2","3"})
         local summary=page:Paragraph({Title=b.." party and moves",Desc="No party saved"})
         local function render()
             local profile=opt.raidProfiles[key(b)]
@@ -5355,9 +5355,35 @@ function trainers.hunt.setup()
                 if not valid() or player:GetAttribute("InRaid") then return end
                 local profile=opt.raidProfiles[key(b)]
                 if d.remote then
-                    if not profile then log("Save "..key(b).." party first"); return end
+                    local bosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
+                    local uev=game:GetService("ReplicatedStorage"):FindFirstChild("UseRemoteRaid")
+                    if uev and uev:IsA("BindableEvent") then pcall(function() uev:Fire() end) end
+                    local sel=waitUntil(function()
+                        local pg=player:FindFirstChild("PlayerGui")
+                        local ui=pg and pg:FindFirstChild("RaidSelectionUI")
+                        if ui and ui.Enabled then return ui end
+                    end,4,valid)
+                    local detected
+                    if sel then
+                        for _,lbl in ipairs(sel:GetDescendants()) do
+                            if (lbl:IsA("TextLabel") or lbl:IsA("TextButton")) and lbl.Visible then
+                                local t=tostring(lbl.Text or "")
+                                for _,bn in ipairs(bosses) do
+                                    if t:find(bn,1,true) then detected=bn; break end
+                                end
+                                if not detected then
+                                    if t:find("Igris",1,true) then detected="Blood Commander"
+                                    elseif t:find("Beru",1,true) then detected="Ant King" end
+                                end
+                                if detected then break end
+                            end
+                        end
+                    end
+                    local targetKey=detected and ("Raid/"..detected) or key(b)
+                    local bossProfile=opt.raidProfiles[targetKey] or profile
+                    if not bossProfile then log("Save "..targetKey.." party first"); return end
                     entering=true
-                    local err=prepare(b,profile,valid)
+                    local err=prepare(b,bossProfile,valid)
                     if err then log(b.." • "..err,true) end
                     return
                 end
