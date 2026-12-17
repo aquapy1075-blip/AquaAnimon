@@ -31,9 +31,9 @@ local function bestMove(list)
     return best and best.button
 end
 
--- Aqua | AnÃ­mon â€¢ Real / WindUI
+-- Aqua | Anímon • Real / WindUI
 -- RightShift opens the menu. F8 pauses. End unloads.
-assert(game.GameId == 9936837729, "Only available in AnÃ­mon")
+assert(game.GameId == 9936837729, "Only available in Anímon")
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local Gui = game:GetService("GuiService")
@@ -75,9 +75,9 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.7",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.6",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
-local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
+local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,huntGiant=false,huntDabura=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
@@ -98,14 +98,14 @@ local function loadConfig()
     for k,v in pairs(opt) do
         if type(data[k])==type(v) then opt[k]=data[k] end
     end
-    local legacy={["Gáº§n nháº¥t"]="Nearest",["Giá»¯ khu"]="Lock Area",["Ngá»c"]="Mint",["VÃ ng"]="Gold",["Há»“ng"]="Pink",Lam="Blue"}
+    local legacy={["Gần nhất"]="Nearest",["Giữ khu"]="Lock Area",["Ngọc"]="Mint",["Vàng"]="Gold",["Hồng"]="Pink",Lam="Blue"}
     opt.area=legacy[opt.area] or opt.area
     opt.color=legacy[opt.color] or opt.color
     if data.battle==nil then
         opt.battle=data.farm==true
         opt.farm=opt.battle and data.mode~="Battle only"
     end
-    if not data.targets and type(data.unit)=="string" and data.unit~="None" and data.unit~="KhÃ´ng chá»n" then
+    if not data.targets and type(data.unit)=="string" and data.unit~="None" and data.unit~="Không chọn" then
         opt.targets[opt.zone]={data.unit}
     end
     paused=data.paused==true
@@ -165,14 +165,14 @@ function trainers.press(pos,hold,label,defer)
     if trainers.pressing or os.clock()<(trainers.releaseUntil or 0) or not ready() or not supported or not virtual then return false end
     local button=Enum.UserInputType.MouseButton1
     if UIS:IsMouseButtonPressed(button) then
-        trainers.debug("Input","held","Waiting for mouse release â€¢ "..label,true)
+        trainers.debug("Input","held","Waiting for mouse release • "..label,true)
         return false
     end
     trainers.pressing=true
     local function send(down)
         local ok,err=pcall(function() virtual:SendMouseButton(pos,button,down,0) end)
         if not ok then
-            trainers.debug("Input",label..tostring(down),label.." â€¢ "..(down and "press" or "release").." â€¢ "..tostring(err),true)
+            trainers.debug("Input",label..tostring(down),label.." • "..(down and "press" or "release").." • "..tostring(err),true)
         end
         return ok,tostring(err)
     end
@@ -523,7 +523,7 @@ function recovery.preflight()
             recovery.waitUntil=os.clock()+.5
             trainers.debug("Heal","pending","Slot "..opt.healSlot.." needs HP or attack PP")
         elseif need==nil then
-            trainers.debug("Heal","unknown","Cannot read slot "..opt.healSlot.." â€¢ retrying",true)
+            trainers.debug("Heal","unknown","Cannot read slot "..opt.healSlot.." • retrying",true)
         end
     end)
     return true
@@ -630,7 +630,7 @@ function soften.swap(view)
         if click(at(view.Parent,"Header","Close")) then s.request=nil; s.wait=now+1 end
         return true
     end
-    say("Weaken â€¢ swap to "..s.request.name)
+    say("Weaken • swap to "..s.request.name)
     if s.card~=card then
         if click(at(card,"Hit")) then s.card=card; s.wait=now+1 end
     elseif click(at(view,"Swap"),function() return visible(view) and card:GetAttribute("Fainted")==false and opponent()==e end) then
@@ -725,7 +725,7 @@ function trainers.continueText(bubble)
             end
         end
     end
-    say("Dialogue â€¢ no clear input area")
+    say("Dialogue • no clear input area")
 end
 function trainers.advanceBattle()
     if not (trainers.eventFight or trainers.raidDrop or trainers.hunt.session or opt.ending or opt.sideQuest or trainers.on) or not ready() or os.clock()<busyUntil then return false end
@@ -800,7 +800,7 @@ local function battleStep()
     if not trainers.eventFight and not drop and kind~="double" and kind~="raid" and kind~="wild" and kind~="horde" and kind~="trainer" and kind~="story" and kind~="npc" then say("Manual battle"); return end
     local enemy=currentTarget()
     local dual=kind=="double"
-    if kind=="horde" and selectedInGroup() then say("Selected target in horde â€¢ catch manually"); return end
+    if kind=="horde" and selectedInGroup() then say("Selected target in horde • catch manually"); return end
     if not visible(b) or (not dual and enemy and enemy:GetAttribute("BattleEnding")) then
         say("Waiting for transition")
         if opt.ending or opt.sideQuest or trainers.on then
@@ -881,16 +881,16 @@ local function battleStep()
         live,slot,dualTargets,dualFight=trainers.doubleUI(b)
         moves=live or moves
     end
-    if action=="protect" then say("Shiny â€¢ attacks paused"); return end
+    if action=="protect" then say("Shiny • attacks paused"); return end
     if action=="catch" then
-        say(wanted and "Catching "..enemy.Name or "Shiny â€¢ one catch attempt only")
+        say(wanted and "Catching "..enemy.Name or "Shiny • one catch attempt only")
         local ball=rarity=="shiny" and opt.shinyCell or opt.catchCell
         local ballName=trainers.cellLabels and trainers.cellLabels[ball]
         if not ballName then say("Select a valid Catch Ball"); return end
         local previous=throwHistory[enemy]
         if previous then
             if not drop and (previous.shiny or rarity=="shiny") then
-                say("Shiny protected â€¢ one ball attempted")
+                say("Shiny protected • one ball attempted")
                 return
             end
             local controls=usable(at(b,"Buttons","Catch")) or usable(at(moves,"BackBtn")) or visible(mainUI("AniCellSelect_Ui"))
@@ -924,7 +924,7 @@ local function battleStep()
                 end
                 local ok,handled=pcall(chooseSoftMove,b,panel,enemy,moves,s,hp,max,guard)
                 if ok and handled then return end
-                if not ok then say("Weaken failed â€¢ "..tostring(handled)); return end
+                if not ok then say("Weaken failed • "..tostring(handled)); return end
                 if not canCatch() then return end
             end
         end
@@ -940,11 +940,11 @@ local function battleStep()
         if type(record)=="function" then pcall(record,remote.Name,ok,err,ball) end
         if not ok then throwHistory[enemy]=nil; pendingThrow=nil; say(ballName.." throw failed"); warn("[Aqua Catch] "..tostring(err)); return end
         print("[Aqua Catch] Battle_ThrowBall "..ball.." sent")
-        say(ballName.." thrown â€¢ awaiting confirmation")
+        say(ballName.." thrown • awaiting confirmation")
         return
     end
-    if not automatic then say("Manual battle â€¢ watching for shinies"); return end
-    if action=="verify" then say("Unverified shiny â€¢ F7 confirms normal"); return end
+    if not automatic then say("Manual battle • watching for shinies"); return end
+    if action=="verify" then say("Unverified shiny • F7 confirms normal"); return end
     if action~="fight" or visible(mainUI("AniCellSelect_Ui")) then say("Waiting for your choice"); return end
     local function safe()
         if drop then
@@ -962,7 +962,7 @@ local function battleStep()
     if recovery.pp or recovery.swap then
         local swap=at(b,"Buttons","Animon")
         if usable(swap) then click(swap,safe) else click(at(moves,"BackBtn") or at(b,"Back"),safe) end
-        say("Out of PP â€¢ switching teammates")
+        say("Out of PP • switching teammates")
         return
     end
     local targets=dualTargets or at(b,"TargetButtons")
@@ -995,7 +995,7 @@ local function battleStep()
     if #list>0 then
         local move,sent
         if macro then move,sent=trainers.hunt.pick(moves,list) else move=bestMove(list) end
-        if not move then say("No usable attack â€¢ check PP or immunity"); return end
+        if not move then say("No usable attack • check PP or immunity"); return end
         say("Using "..tostring(move:GetAttribute("MoveId")))
         if click(move,function() return safe() and (movePP(move) or 0)>0 end) and sent then sent() end
     else
@@ -1198,13 +1198,13 @@ function trainers.rematch(box)
     if not allowed() then say("Manual confirmation required"); return end
     trainers.nextAt=os.clock()+6
     trainers.noteResponse("rematch prompt")
-    say("Confirming rematch â€¢ "..npc.Name)
+    say("Confirming rematch • "..npc.Name)
     if click(yes,allowed) then
-        trainers.debug("NPC","yes","Rematch Yes sent â€¢ "..npc.Name)
+        trainers.debug("NPC","yes","Rematch Yes sent • "..npc.Name)
         trainers.yesUntil=os.clock()+1.6
         trainers.nextAt=os.clock()+10
     elseif not trainers.pressing and os.clock()>=busyUntil then
-        trainers.debug("NPC","blockedYes","Rematch button blocked â€¢ waiting for a clear spot",true)
+        trainers.debug("NPC","blockedYes","Rematch button blocked • waiting for a clear spot",true)
     end
 end
 function trainers.prompt(box)
@@ -1221,7 +1221,7 @@ function trainers.prompt(box)
         local empty=recovery.empty(at(b,"MovePanel"))
         local swap=(hp and hp.Text:match("^%s*0%s*/")) or empty
         if empty then recovery.requestSwap() end
-        say(swap and "Switching â€¢ fainted or out of PP" or "Keeping current Animon")
+        say(swap and "Switching • fainted or out of PP" or "Keeping current Animon")
         click(at(box,swap and "YesButton" or "NoButton"),function() return unchanged() and inBattle() end)
         return true
     end
@@ -1299,20 +1299,20 @@ function trainers.startSurf(map,root,h)
         if attempt~=2 and detector and dist<=math.min(14,detector.MaxActivationDistance) then
             local ok,result=pcall(fireclickdetector,detector)
             sent=ok and result~=false
-            if not sent then trainers.debug("Surf","detector","Water click failed â€¢ "..tostring(result),true) end
+            if not sent then trainers.debug("Surf","detector","Water click failed • "..tostring(result),true) end
         end
         if sent or (dist<=18 and trainers.clickWater(map,water,root,pending)) then
             trainers.nextAt=os.clock()+7
-            trainers.debug("Surf","water"..attempt,(sent and "Detector" or "Virtual click").." â€¢ waiting for Surf â€¢ "..attempt.."/3")
-            say("Surf â€¢ waiting for water prompt")
+            trainers.debug("Surf","water"..attempt,(sent and "Detector" or "Virtual click").." • waiting for Surf • "..attempt.."/3")
+            say("Surf • waiting for water prompt")
             return false
         end
-        trainers.debug("Surf","miss",string.format("Water click unavailable â€¢ %.1f studs",dist),true)
+        trainers.debug("Surf","miss",string.format("Water click unavailable • %.1f studs",dist),true)
     end
     local n= trainers.shoreTries or 0
     if n>=3 then
         if not trainers.surfWarned then trainers.debug("Surf","timeout","Surf not confirmed after 3 attempts",true); trainers.surfWarned=true end
-        say("Surf not confirmed â€¢ waiting for Surf or restart Auto NPC")
+        say("Surf not confirmed • waiting for Surf or restart Auto NPC")
         trainers.nextAt=os.clock()+3
         return false
     end
@@ -1335,7 +1335,7 @@ function trainers.startSurf(map,root,h)
     h:MoveTo(sea.Position)
     trainers.shoreClick=sea.Position
     trainers.nextAt=os.clock()+1.1
-    say("Entering Surf â€¢ "..(n+1).."/3")
+    say("Entering Surf • "..(n+1).."/3")
     return false
 end
 -- Follow Route 3 in short steps. Never reposition an active surfer.
@@ -1360,7 +1360,7 @@ function trainers.sail(root,h,npc)
     if flat(here,state.last)>4 then state.last,state.at=here,now end
     if now-state.at>10 then
         state.aim=nil
-        say("Surf stalled â€¢ move into open water")
+        say("Surf stalled • move into open water")
         trainers.nextAt=now+1
         return
     end
@@ -1378,7 +1378,7 @@ function trainers.sail(root,h,npc)
     state.aim=here+delta
     state.expires=now+.8
     trainers.nextAt=now+.3
-    say("Surf â€¢ "..npc.Name.." â€¢ "..math.floor(distance).." studs")
+    say("Surf • "..npc.Name.." • "..math.floor(distance).." studs")
 end
 connect(game:GetService("RunService").PreSimulation,function()
     local wild=trainers.wildSea()
@@ -1405,7 +1405,7 @@ function trainers.noteResponse(stage)
     local key=npc:GetFullName()
     if not trainers.seen[key] then
         trainers.seen[key]=true
-        trainers.debug("NPC","reply"..key,npc.Name.." â€¢ "..stage)
+        trainers.debug("NPC","reply"..key,npc.Name.." • "..stage)
     end
 end
 function trainers.screenHit(npc,hit)
@@ -1434,11 +1434,11 @@ function trainers.screenHit(npc,hit)
             end
         end
     end
-    return false,"NPC off screen or covered â€¢ face the trainer and clear the menu"
+    return false,"NPC off screen or covered • face the trainer and clear the menu"
 end
 function trainers.interact(npc,detector,hit,dist)
     local attempt=trainers.clicks+1
-    local prefix=("%s â€¢ %.1f/%.1f studs â€¢ attempt %d/3 â€¢ "):format(npc.Name,dist,detector.MaxActivationDistance,attempt)
+    local prefix=("%s • %.1f/%.1f studs • attempt %d/3 • "):format(npc.Name,dist,detector.MaxActivationDistance,attempt)
     if not ready() or os.clock()<busyUntil or trainers.pressing or UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
         trainers.debug("NPC","busy",prefix.."waiting for input",true)
         trainers.nextAt=os.clock()+.5
@@ -1455,12 +1455,12 @@ function trainers.interact(npc,detector,hit,dist)
         ok,result=trainers.screenHit(npc,hit)
     end
     if not ok or result==false then
-        trainers.debug("NPC","fail"..attempt,prefix..method.." failed â€¢ "..tostring(result),true)
+        trainers.debug("NPC","fail"..attempt,prefix..method.." failed • "..tostring(result),true)
         trainers.nextAt=os.clock()+1
     else
-        trainers.debug("NPC","try"..attempt,prefix..method.." â€¢ waiting for dialogue or battle")
+        trainers.debug("NPC","try"..attempt,prefix..method.." • waiting for dialogue or battle")
     end
-    say("Talking to "..npc.Name.." â€¢ "..attempt.."/3")
+    say("Talking to "..npc.Name.." • "..attempt.."/3")
 end
 trainers.retryNPC=setmetatable({},{__mode="k"})
 function trainers.step(root,h)
@@ -1471,7 +1471,7 @@ function trainers.step(root,h)
         trainers.nextAt=now+2
         return
     end
-    if map.Name~=trainers.zone or opt.fly then trainers.stop(); say("Auto NPC stopped â€¢ map changed or Fly enabled"); return end
+    if map.Name~=trainers.zone or opt.fly then trainers.stop(); say("Auto NPC stopped • map changed or Fly enabled"); return end
     if now<trainers.nextAt then return end
     if #trainers.groups(map)==0 then say("Waiting for trainers"); trainers.nextAt=now+3; return end
     local npc=trainers.target
@@ -1495,9 +1495,9 @@ function trainers.step(root,h)
                 return
             end
             trainers.retryNPC[npc]=now+8
-            trainers.debug("NPC","miss"..npc.Name,("%s â€¢ no response after %d attempts â€¢ %.1f/%.1f studs â€¢ retry in 8s"):format(npc.Name,trainers.clicks,dist,detector.MaxActivationDistance),true)
+            trainers.debug("NPC","miss"..npc.Name,("%s • no response after %d attempts • %.1f/%.1f studs • retry in 8s"):format(npc.Name,trainers.clicks,dist,detector.MaxActivationDistance),true)
         else
-            trainers.debug("NPC","lost","Trainer, root or ClickDetector missing â€¢ "..npc.Name,true)
+            trainers.debug("NPC","lost","Trainer, root or ClickDetector missing • "..npc.Name,true)
         end
         trainers.target=nil
     end
@@ -1514,16 +1514,16 @@ function trainers.step(root,h)
         end
     end
     if not best then
-        if retry then say("NPC â€¢ waiting to retry"); trainers.nextAt=now+1; return end
+        if retry then say("NPC • waiting to retry"); trainers.nextAt=now+1; return end
         if not next(trainers.seen) then
-            say("No available trainers â€¢ retrying in 5s")
+            say("No available trainers • retrying in 5s")
             trainers.nextAt=now+5
             return
         end
         if opt.repeatNPC then
             trainers.seen={}
             trainers.nextAt=now+opt.npcDelay
-            say("NPC â€¢ scanning again in "..opt.npcDelay.."s")
+            say("NPC • scanning again in "..opt.npcDelay.."s")
         else
             trainers.stop()
             say("Trainer round complete")
@@ -1542,16 +1542,16 @@ function trainers.step(root,h)
     params.FilterDescendantsInstances={player.Character,best}
     params.RespectCanCollide=true
     local ground=world:Raycast(pos+Vector3.new(0,2,0),Vector3.new(0,-10,0),params)
-    if not ground or ground.Normal.Y<0.6 then trainers.retryNPC[best]=now+8; trainers.debug("NPC","ground"..best.Name,"No safe ground â€¢ "..best.Name,true); return end
+    if not ground or ground.Normal.Y<0.6 then trainers.retryNPC[best]=now+8; trainers.debug("NPC","ground"..best.Name,"No safe ground • "..best.Name,true); return end
     trainers.target,trainers.clicks=best,0
     local stand=ground.Position+Vector3.new(0,3,0)
     root.CFrame=CFrame.lookAt(stand,Vector3.new(part.Position.X,stand.Y,part.Position.Z))
     root.AssemblyLinearVelocity=Vector3.zero
-    say("Approaching trainer â€¢ "..best.Name)
+    say("Approaching trainer • "..best.Name)
 end
 function trainers.weedStep(root,h)
     halt()
-    if not map or map.Name~="Map3(DawnIsland)" then say("Route 3 â€¢ travel to Dawn Island first"); return end
+    if not map or map.Name~="Map3(DawnIsland)" then say("Route 3 • travel to Dawn Island first"); return end
     local now=os.clock()
     if player:GetAttribute("InCutscene") or root.Anchored then return end
     trainers.seaFarm=true
@@ -1594,7 +1594,7 @@ function trainers.weedStep(root,h)
     if state.sign then target=target+Vector3.new(state.sign*5,0,0) end
     state.aim=target
     state.expires=now+.8
-    say("Route 3 â€¢ seaweed â€¢ "..math.floor(flat(pos,target)).." studs")
+    say("Route 3 • seaweed • "..math.floor(flat(pos,target)).." studs")
 end
 function trainers.caveStep(root,h)
     if map.Name~="Map1(Route1Cave)" then halt(); say("Enter Sukuna Cave first"); return end
@@ -1616,7 +1616,7 @@ function trainers.caveStep(root,h)
     if not patch then
         halt()
         say("Loading "..opt.area)
-        trainers.debug("Cave","loading"..opt.area,"Waiting for encounter patch â€¢ "..opt.area,true)
+        trainers.debug("Cave","loading"..opt.area,"Waiting for encounter patch • "..opt.area,true)
         return
     end
     local cf,size
@@ -1633,14 +1633,14 @@ function trainers.caveStep(root,h)
         if hit and hit.Normal.Y>.6 then return hit.Position end
     end
     local center=ground(Vector3.zero)
-    if not center then halt(); say("Waiting for ground â€¢ "..opt.area); return end
+    if not center then halt(); say("Waiting for ground • "..opt.area); return end
     local radius=math.min(opt.range,math.max(5,math.max(size.X,size.Z)*.32))
     local rel=cf:PointToObjectSpace(pos)
     if math.abs(rel.X)>size.X*.5 or math.abs(rel.Z)>size.Z*.5 or math.abs(center.Y-pos.Y)>10 then
         halt()
         if now<state.nextAt or player:GetAttribute("InCutscene") or player:GetAttribute("InIndoorArea") then return end
         if state.attempts>=3 then
-            trainers.debug("Cave","return","Position not confirmed â€¢ "..opt.area.." â€¢ retry in 20s",true)
+            trainers.debug("Cave","return","Position not confirmed • "..opt.area.." • retry in 20s",true)
             state.attempts,state.nextAt=0,now+20
             return
         end
@@ -1659,7 +1659,7 @@ function trainers.caveStep(root,h)
         state.aim=ground(offset) or ground(offset*.5) or center
         state.deadline=now+6
     end
-    say("Wild â€¢ "..opt.area)
+    say("Wild • "..opt.area)
     go(root,h,state.aim)
 end
 local function navigate(root,h,questArea)
@@ -1686,7 +1686,7 @@ local function navigate(root,h,questArea)
             if pickupTarget~=object then pickupTarget,pickupUntil=object,now+math.max(6,best/math.max(h.WalkSpeed,1)*2+3) end
             local function skipItem() tries[object]=os.clock()+10; pickupTarget=nil end
             if now>pickupUntil then skipItem(); halt(); return end
-            say("Collecting "..object.Name.." â€¢ "..math.floor(best).." studs")
+            say("Collecting "..object.Name.." • "..math.floor(best).." studs")
             if best>math.min(5,pick.MaxActivationDistance) then go(root,h,part,skipItem) else
                 halt()
                 skipItem()
@@ -1734,7 +1734,7 @@ local function navigate(root,h,questArea)
     end
     if not bush then halt(); avoid=nil; say("No encounters within range"); return end
     if searchArea=="Lock Area" then lockedArea=bushes[bush] end
-    say("Wild â€¢ "..bushes[bush])
+    say("Wild • "..bushes[bush])
     local selectedPatch=bush
     local dst=where(bush)
     if bushes[bush]=="Shibuya Sewers" then
@@ -1838,7 +1838,7 @@ local function showPlayers(root)
                 if opt.health and h then table.insert(fields,math.ceil(h.Health).." HP") end
                 if opt.dist then table.insert(fields,math.floor(d).." st") end
                 local color=opt.custom or palette[opt.color]
-                t.txt.Text=table.concat(fields,"  â€¢  ")
+                t.txt.Text=table.concat(fields,"  •  ")
                 t.txt.TextColor3=color
                 t.outline.OutlineColor=color
                 t.outline.FillColor=color
@@ -2218,7 +2218,7 @@ chooseSoftMove=function(b,panel,e,moves,s,hp,max,guard)
     end
     if best then
         if s.hitHP==hp and now-s.hitAt<5 then say("Waiting for attack result"); return true end
-        say("Weaken â€¢ "..tostring(best:GetAttribute("MoveId")))
+        say("Weaken • "..tostring(best:GetAttribute("MoveId")))
         if click(best,function() return guard() and (movePP(best) or 0)>0 end) then s.hitHP=hp; s.hitAt=now; s.wait=now+2; s.panel=nil end
         return true
     end
@@ -2305,10 +2305,10 @@ local function updateDamageLabels()
             local second=at(b,"EnemyPanel2")
             if visible(second) or player:GetAttribute("BattleKind")=="double" then
                 local function rangeFor(foePanel)
-                    if not visible(foePanel) then return "â€”" end
+                    if not visible(foePanel) then return "—" end
                     local _,lo,hi,approx=scoreMove(move,foePanel)
                     if not lo then return "?" end
-                    return tostring(lo)..(lo==hi and "" or "â€“"..hi)..(approx and "*" or "")
+                    return tostring(lo)..(lo==hi and "" or "–"..hi)..(approx and "*" or "")
                 end
                 label.Size=UDim2.fromScale(.40,.39)
                 label.Position=UDim2.fromScale(.57,.39)
@@ -2325,7 +2325,7 @@ local function updateDamageLabels()
                 continue
             end
             label.Visible=opt.showDamage and visible(panel) and power>0
-            label.Text=low==high and ("â‰ˆ"..low.." HP") or ("â‰ˆ"..low.."â€“"..high.." HP")
+            label.Text=low==high and ("≈"..low.." HP") or ("≈"..low.."–"..high.." HP")
             if estimated then label.Text=label.Text.."*" end
         end
     end
@@ -2610,7 +2610,7 @@ local title=label(win,"Farming",199,4,270,33,21,white,true)
 local author=label(win,"",199,35,270,21,12,muted)
 local function statusText(value)
  author.Text=tostring(value or "")
- gui:SetAttribute("Status",author.Text:match("^([^â€¢]+)") or "Idle")
+ gui:SetAttribute("Status",author.Text:match("^([^•]+)") or "Idle")
 end
 statusText(config.Author)
 local searchShell=box(win,479,15,210,34,side,8)
@@ -2977,7 +2977,7 @@ rail.ScrollBarImageColor3=line
 rail.ScrollingDirection=Enum.ScrollingDirection.Y
 local groups={
  {"Player",{"Movement","Player ESP"}},
- {"AnÃ­mon",{"Farming","Trainers","Battle","Catching","Quests & Items","Travel","Events","Arcade","Auto Roll","Boss Hunt"}},
+ {"Anímon",{"Farming","Trainers","Battle","Catching","Quests & Items","Travel","Events","Arcade","Auto Roll","Boss Hunt"}},
  {"Preferences",{"Settings"}},
 }
 local icons={"person","eye","leaf","person","crossed","spark","bars","compass","spark","keys","pulse","crossed","gear"}
@@ -3115,7 +3115,7 @@ function methods:Toggle(opt)
 end
 function methods:Button(opt)
  local f,h=control(self,opt,242)
- centerText(f,"â€º",258,0,28,35,20,mint)
+ centerText(f,"›",258,0,28,35,20,mint)
  button(f,"",0,0,298,h-1,function() invoke(opt) end)
  return {}
 end
@@ -3400,7 +3400,7 @@ end
 return Kamio
 end)()
 local win=WindUI:CreateWindow({
-    Folder="AquaAnimon",Title="Aqua  /  AnÃ­mon",Author="Den v2 â€¢ Right Shift â€¢ Menu    F8 â€¢ Pause",
+    Folder="AquaAnimon",Title="Aqua  /  Anímon",Author="Den v2 • Right Shift • Menu    F8 • Pause",
     Size=UDim2.fromOffset(630,476),SideBarWidth=166,Theme="Dark",ToggleKey=Enum.KeyCode.RightShift,
     Transparent=false,Resizable=true,ScrollBarEnabled=true,User={Enabled=false},StartHidden=true
 })
@@ -3438,7 +3438,7 @@ function drops.inspect(x)
             if name=="stareventfx" and v~=obj then
                 local comet=obj:FindFirstChild("Comet_low",true)
                 if part.Name=="Comet_low" or comet or obj:FindFirstAncestor("Comet_low") then
-                    label="Comet â€¢ "..obj.Name
+                    label="Comet • "..obj.Name
                     known=true
                 end
             elseif name=="deathnoteeventfx" and (obj.Name=="Note" or obj:FindFirstAncestor("Note")) then
@@ -3529,7 +3529,7 @@ function drops.scan(root)
                 drops.marks[part]=gui
             end
             gui.Caption.TextColor3=d.auto and Color3.fromRGB(255,219,98) or Color3.fromRGB(177,210,255)
-            gui.Caption.Text=((d.auto or d.guide) and "" or "? ")..d.title.." â€¢ "..math.floor(d.dist).." studs"
+            gui.Caption.Text=((d.auto or d.guide) and "" or "? ")..d.title.." • "..math.floor(d.dist).." studs"
         end
         if d.auto and (not drops.priority or d.title:sub(1,#drops.priority)==drops.priority) and now>=(drops.retry[part] or 0) and (not drops.best or d.dist<drops.best.dist) then drops.best=d end
     end
@@ -3566,7 +3566,7 @@ function drops.step(root,h)
         halt()
         drops.pending=d
         d.at=now+.5
-        say("Event â€¢ "..d.title)
+        say("Event • "..d.title)
         return true
     end
     if now<d.at then return true end
@@ -3590,7 +3590,7 @@ function drops.step(root,h)
         drops.emptyAt=nil
         drops.lastInput=d.input
     end
-    say("Pickup requested â€¢ "..d.title)
+    say("Pickup requested • "..d.title)
     return true
 end
 local function stop()
@@ -3622,7 +3622,7 @@ menuFrame=win.UIElements.Main
 win:OnClose(function() panelShown=false end)
 if win.OnOpen then win:OnOpen(function() panelShown=true end) end
 local function notify(msg)
-    WindUI:Notify({Title="Aqua  /  AnÃ­mon",Content=msg,Duration=4})
+    WindUI:Notify({Title="Aqua  /  Anímon",Content=msg,Duration=4})
 end
 local function button(page,title,desc,cb)
     return page:Button({Title=title,Desc=desc,Callback=cb})
@@ -3633,7 +3633,7 @@ local function toggle(page,title,k,desc)
     switches[k].ui=page:Toggle({Title=title,Desc=desc,Value=opt[k],Callback=function(v)
         switches[k].value=v
         opt[k]=v
-        if not v and (k=="huntGiant" or k=="huntDabura" or k=="huntRaid") and trainers.hunt.releaseDisabled then
+        if not v and (k=="huntGiant" or k=="huntDabura") and trainers.hunt.releaseDisabled then
             trainers.hunt.releaseDisabled()
         end
         if k=="autoHeal" and not v then recovery.failed=nil; recovery.pending,recovery.locked,recovery.swap=false,false,false end
@@ -3681,7 +3681,7 @@ function side.render()
         local name=(def and def.name) or (row and row.name) or id
         local status=row and (row.done and "[Done] " or "[Active] ") or ""
         local area=giver and tostring(giver.map):match("%((.-)%)")
-        local title=status..(area and area.." / " or "")..(giver and giver.npc.." â€¢ " or "")..name
+        local title=status..(area and area.." / " or "")..(giver and giver.npc.." • " or "")..name
         if ids[title] then title=title.." ("..id..")" end
         ids[title],labels[id]=id,title
         table.insert(names,title)
@@ -3742,7 +3742,7 @@ function side.done(id)
     return q and q.done==true
 end
 function side.setup(page)
-    side.menu=page:Dropdown({Title="Side Quest â€¢ NPC",Values={},Multi=false,AllowNone=true,Callback=function(v)
+    side.menu=page:Dropdown({Title="Side Quest • NPC",Values={},Multi=false,AllowNone=true,Callback=function(v)
         if side.sync then return end
         local id=side.labels[type(v)=="table" and v[1] or v]
         if id and id~=opt.sideId then
@@ -3777,7 +3777,7 @@ do
         local g=drops.lair(currentMap())
         local root=rig()
         if g and root then
-            notify(g.title.." â€¢ "..math.floor((root.Position-g.part.Position).Magnitude).." studs. Enable Event ESP for directions.")
+            notify(g.title.." • "..math.floor((root.Position-g.part.Position).Magnitude).." studs. Enable Event ESP for directions.")
         else
             notify("Enter Sukuna Cave from Route 1 and look for Secret Lair. Wait for the entrance marker to load.")
         end
@@ -3895,7 +3895,7 @@ do
             local stage=shop and world:FindFirstChild("_StatsStage",true)
             if shop and (not stage or stage:FindFirstChild("StatsRollSilhouette")) then reject("Wait for the RShop animation to finish."); return end
             job={stage=stage,shop=shop,kind=kind,stat=opt.rollStat,target=target,id=id,ui=ui,left=math.clamp(math.floor(opt.rollLimit),1,100),nextAt=os.clock()+(shop and .35 or 1),button=btn}
-            notify((shop and "RShop" or id).." â€¢ "..kind.." â†’ "..(kind=="Ability" and table.concat(target,", ") or target).." â€¢ up to "..job.left.." attempts")
+            notify((shop and "RShop" or id).." • "..kind.." → "..(kind=="Ability" and table.concat(target,", ") or target).." • up to "..job.left.." attempts")
         end})
     end
     if #opt.rollAbilities==0 and seen[opt.rollAbility] then opt.rollAbilities={opt.rollAbility} end
@@ -3946,7 +3946,7 @@ do
                             if j.skipped then trainers.debug("Roll","skip"..j.left,"Skip sent") end
                         end
                     end
-                    say("Auto Roll â€¢ waiting for animation")
+                    say("Auto Roll • waiting for animation")
                     return true
                 end
                 if not balance or balance==j.before then return true end
@@ -3958,7 +3958,7 @@ do
                 if now-j.stableAt<.16 then return true end
                 j.left=j.left-1
                 j.before=nil
-                trainers.debug("Roll","result"..j.left,string.format("%s â€¢ %s â€¢ %.2fs â€¢ %d left",j.kind=="Ability" and j.kind or j.stat,value,elapsed,j.left))
+                trainers.debug("Roll","result"..j.left,string.format("%s • %s • %.2fs • %d left",j.kind=="Ability" and j.kind or j.stat,value,elapsed,j.left))
             elseif fx then finish("RShop is already rolling."); return true end
             if not balance or balance<1 then finish("No Jewels available"); return true end
         end
@@ -3978,11 +3978,11 @@ do
         j.missing=nil
         if id~=j.id or shop~=j.shop then finish("Selected unit changed. Stopped."); return true end
         j.button=btn
-        if reached(j.kind,value,j.target) then finish("Target reached â€¢ "..value); return true end
-        if j.left<=0 then finish("Attempt limit reached â€¢ "..value); return true end
+        if reached(j.kind,value,j.target) then finish("Target reached • "..value); return true end
+        if j.left<=0 then finish("Attempt limit reached • "..value); return true end
         if visible(at(mainUI("ConfirmBox_Ui"),"Box")) then finish("Review the game prompt before continuing."); return true end
         if not usable(btn) or not ready() or not clickable(btn) then
-            say("Auto Roll â€¢ waiting for Reroll to be visible")
+            say("Auto Roll • waiting for Reroll to be visible")
             return true
         end
         j.nextAt=now+(j.shop and .15 or 2)
@@ -3993,12 +3993,12 @@ do
             if j.shop then
                 j.before=balance; j.sentAt=now; j.lastGrade=nil
                 j.nextAt=now+.1; j.fx=nil; j.skipped=false
-                trainers.debug("Roll","stat",(j.kind=="Ability" and j.kind or j.stat).." â€¢ waiting for result")
+                trainers.debug("Roll","stat",(j.kind=="Ability" and j.kind or j.stat).." • waiting for result")
             else
                 j.left=j.left-1
                 j.partyBalance=balance; j.sentAt=now
             end
-            say("Auto Roll â€¢ "..j.left.." attempts left")
+            say("Auto Roll • "..j.left.." attempts left")
         end
         return true
     end
@@ -4006,7 +4006,7 @@ end
 local function pause()
     paused=not paused
     if paused then halt(); restoreMove(); performance(true); showPlayers(nil) end
-    notify(paused and "Paused â€¢ F8 to resume" or "Resumed")
+    notify(paused and "Paused • F8 to resume" or "Resumed")
 end
 switches.pause={value=paused}
 switches.pause.ui=farm:Toggle({Title="Pause Automation",Desc="F8 to pause or resume. Right Shift to show or hide the menu.",Value=paused,Callback=function(v)
@@ -4055,7 +4055,7 @@ switches.npc.ui=npcPage:Toggle({Title="Auto NPC",Desc="Visit selected trainers a
     if not m or #trainers.groups(m)==0 or opt.fly or inBattle() or travelling then notify("Wait for trainers, finish battle and disable Fly."); return end
     if #(opt.npcChoices[m.Name] or {})==0 then notify("Select a trainer first."); return end
     trainers.on,trainers.zone,trainers.seen,trainers.nextAt=true,m.Name,{},os.clock()+1
-    notify("Auto NPC on â€¢ "..m.Name)
+    notify("Auto NPC on • "..m.Name)
 end})
 if resumeTrainer then
     local m=currentMap()
@@ -4069,7 +4069,7 @@ toggle(chat,"Auto Battle","battle","Prefer the highest estimated damage. Skip im
 choice(chat,"Move Learning","learnMode",{"Manual","Smart","Skip"})
 chat:Paragraph({Title="Level-up moves",Desc="Smart upgrades similar attacks and skips uncertain choices. Skip keeps your four moves. Manual leaves the decision to you."})
 toggle(chat,"Run from Hordes","skipHorde","Flee normal hordes. Hold for shinies, Target Species or unverified groups.")
-chat:Input({Title="Discord Webhook â€¢ Horde Alerts",Desc="Optional. Session only. Clear to disable. Sends map and target names once per protected horde.",Value="",Placeholder="https://discord.com/api/webhooks/...",Callback=function(value)
+chat:Input({Title="Discord Webhook • Horde Alerts",Desc="Optional. Session only. Clear to disable. Sends map and target names once per protected horde.",Value="",Placeholder="https://discord.com/api/webhooks/...",Callback=function(value)
     local url=tostring(value or ""):match("^%s*(.-)%s*$")
     trainers.webhook=url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$")
 end})
@@ -4167,7 +4167,7 @@ watchCatch=function(enemy)
         if zone==opt.zone and unitPicker then
             pcall(function() unitPicker:Select(table.clone(list)) end)
         end
-        notify("Caught "..name.." â€¢ Removed from "..zone..(saved and "" or " â€¢ Save failed"))
+        notify("Caught "..name.." • Removed from "..zone..(saved and "" or " • Save failed"))
     end
     watched[enemy]=enemy:GetAttributeChangedSignal("BattleCaught"):Connect(confirmed)
     confirmed()
@@ -4213,7 +4213,7 @@ do
 end
 toggle(shiny,"Weaken Before Catch","weaken","Normal targets only. Max damage must be below HP. Critical hits can KO. Retries missed catches.")
 slider(shiny,"Target HP (%)","catchHP",1,60)
-toggle(shiny,"Catch Once","catchOnce","Remove each caught species from this areaâ€™s selection.")
+toggle(shiny,"Catch Once","catchOnce","Remove each caught species from this area’s selection.")
 local zonePicker=shiny:Dropdown({Title="Catch Area",Values=zones,Value=opt.zone,Multi=false,Callback=function(v)
     local name=type(v)=="table" and v[1] or v
     if not folders[name] or name==opt.zone then return end
@@ -4334,7 +4334,7 @@ local function followMaps(path,dest,zone,heal,keepGoing)
         local attempts,retryAt=0,0
         local untilTime=os.clock()+120
         local stable,previous,previousRoot,previousMap
-        local stage=("Step %d/%d â€¢ %s"):format(i,#path+1,expected)
+        local stage=("Step %d/%d • %s"):format(i,#path+1,expected)
         while true do
             if keepGoing and not keepGoing() then return end
             if not active or paused or inBattle() or player:GetAttribute("InRaid") then return end
@@ -4359,8 +4359,8 @@ local function followMaps(path,dest,zone,heal,keepGoing)
                             return travelling and active and not paused and not inBattle() and currentMap()==map
                                 and visible(question) and question.Text:lower()==line and usable(yes)
                         end)
-                        if sent then say("Travel â€¢ waiting for map change"); trainers.debug("Travel","yes","Yes sent â€¢ "..lastGate.to)
-                        elseif os.clock()>=busyUntil then say("Travel â€¢ waiting for Yes button to be clear") end
+                        if sent then say("Travel • waiting for map change"); trainers.debug("Travel","yes","Yes sent • "..lastGate.to)
+                        elseif os.clock()>=busyUntil then say("Travel • waiting for Yes button to be clear") end
                     end
                     retryAt=os.clock()+5
                 end
@@ -4394,7 +4394,7 @@ local function followMaps(path,dest,zone,heal,keepGoing)
                         if train then
                             local detector=point:FindFirstChildWhichIsA("ClickDetector",true)
                             if not detector or point:GetAttribute("TravelNPC")~=ticket then
-                                notify("Train NPC unavailable â€¢ "..gate); return
+                                notify("Train NPC unavailable • "..gate); return
                             end
                             local pos=cf:PointToWorldSpace(Vector3.new(0,1,-5))
                             player.Character:PivotTo(CFrame.lookAt(pos,Vector3.new(cf.Position.X,pos.Y,cf.Position.Z)))
@@ -4420,17 +4420,17 @@ local function followMaps(path,dest,zone,heal,keepGoing)
                     attempts=attempts+1
                     retryAt=os.clock()+9
                 end
-                reason=attempts>0 and ("waiting for "..leg.to.." â€¢ "..gate.." "..attempts.."/5") or "waiting for stability"
+                reason=attempts>0 and ("waiting for "..leg.to.." • "..gate.." "..attempts.."/5") or "waiting for stability"
             else
                 previous=nil
             end
-            if not visible(at(mainUI("ConfirmBox_Ui"),"Box")) then say(stage.." â€¢ "..reason) end
-            if os.clock()>=untilTime then notify(stage.." â€¢ Timed out after 120s "..reason); return end
+            if not visible(at(mainUI("ConfirmBox_Ui"),"Box")) then say(stage.." • "..reason) end
+            if os.clock()>=untilTime then notify(stage.." • Timed out after 120s "..reason); return end
             task.wait(.25)
         end
     end
     if heal then pcall(saveConfig) end
-    notify((heal and "At AniCenter â€¢ " or "Arrived â€¢ ")..zone)
+    notify((heal and "At AniCenter • " or "Arrived • ")..zone)
     return true
 end
 local function travelTask(callback)
@@ -4455,7 +4455,7 @@ function trainers.hop(auto)
             local ok,data=pcall(function() return http:JSONDecode(game:HttpGet(url)) end)
             if not active then return end
             if not ok or type(data)~="table" or type(data.data)~="table" then
-                trainers.debug("Travel","servers","Server list unavailable â€¢ "..tostring(data),true)
+                trainers.debug("Travel","servers","Server list unavailable • "..tostring(data),true)
                 notify("Server list unavailable. Try again later."); return
             end
             for _,server in ipairs(data.data) do
@@ -4492,15 +4492,15 @@ end]])
             if not valid() then return end
             if not active or inBattle() or player:GetAttribute("InRaid") then return end
             local id=table.remove(ids,math.random(#ids))
-            trainers.debug("Travel","pick"..attempt,"Server "..string.sub(id,1,8).." â€¢ attempt "..attempt)
+            trainers.debug("Travel","pick"..attempt,"Server "..string.sub(id,1,8).." • attempt "..attempt)
             local failed=false
             local conn=service.TeleportInitFailed:Connect(function(who,result,msg,place,options)
                 if who==player and place==game.PlaceId and (not options or options.ServerInstanceId=="" or options.ServerInstanceId==id) then
                     failed=true
-                    trainers.debug("Travel","hop"..attempt,tostring(result).." â€¢ "..tostring(msg),true)
+                    trainers.debug("Travel","hop"..attempt,tostring(result).." • "..tostring(msg),true)
                 end
             end)
-            say("Joining another server â€¢ attempt "..attempt)
+            say("Joining another server • attempt "..attempt)
             local ok,err=pcall(function() service:TeleportToPlaceInstance(game.PlaceId,id,player) end)
             local deadline=os.clock()+15
             while active and ok and not failed and os.clock()<deadline do task.wait(.25) end
@@ -4553,8 +4553,8 @@ function trainers.bossTravel(giant)
         notify(giant and "Ancient Giant marker not loaded." or "Dabura marker missing. Check Meteor Crash.")
     end)
 end
-button(travelPage,"Teleport to Ancient Giant","Dawn Island â€¢ Stops farming, quests and collection.",function() trainers.bossTravel(true) end)
-button(travelPage,"Teleport to Dabura","Meteor Crash â€¢ Secret Lair via Sukuna Cave. Stops farming, quests and collection.",function() trainers.bossTravel(false) end)
+button(travelPage,"Teleport to Ancient Giant","Dawn Island • Stops farming, quests and collection.",function() trainers.bossTravel(true) end)
+button(travelPage,"Teleport to Dabura","Meteor Crash • Secret Lair via Sukuna Cave. Stops farming, quests and collection.",function() trainers.bossTravel(false) end)
 
 function recovery.run(huntValid,huntCheck)
     local origin=currentMap()
@@ -4623,12 +4623,12 @@ function recovery.run(huntValid,huntCheck)
         end
         task.wait(2)
         if not allowed() then return end
-        say("Auto Heal â€¢ nurse "..attempt.."/3")
+        say("Auto Heal • nurse "..attempt.."/3")
         local distance=(r.Position-nurse.Position).Magnitude
         local ok,result=false,"out of range"
         if distance<=detector.MaxActivationDistance then ok,result=pcall(fireclickdetector,detector) end
         local sent=ok and result~=false
-        trainers.debug("Heal","nurse"..attempt,string.format("Nurse %d/3 â€¢ %.1f studs â€¢ ",attempt,distance)..(sent and "waiting for dialogue" or tostring(result)),not sent)
+        trainers.debug("Heal","nurse"..attempt,string.format("Nurse %d/3 • %.1f studs • ",attempt,distance)..(sent and "waiting for dialogue" or tostring(result)),not sent)
         local started=false
         local quiet=os.clock()
         local nextClick=quiet+1
@@ -4662,13 +4662,13 @@ function recovery.run(huntValid,huntCheck)
     if huntCheck then return healed end
     if not healed then
         recovery.failed=true
-        say("Auto Heal â€¢ nurse failed, farming paused")
+        say("Auto Heal • nurse failed, farming paused")
         notify("Healing not confirmed. Check the nurse and toggle Auto Heal to retry.")
         return
     end
     if not allowed() then return end
     if not home then
-        trainers.debug("Heal","no-return","Heal complete â€¢ no farm return point saved")
+        trainers.debug("Heal","no-return","Heal complete • no farm return point saved")
         recovery.checkAt=nil
         recovery.pending,recovery.locked=false,false
         recovery.last=os.clock()
@@ -4815,8 +4815,7 @@ function trainers.hunt.setup()
     local rs=game:GetService("ReplicatedStorage").Remotes
     local defs={
         Giant={map="Map3(DawnIsland)",spot="Ancient Giant",walk="AncientGiantRaidWalkTo",flag="huntGiant"},
-        Dabura={map="Map1(SecretLair)",spot="Corrupted Tyrant RAID SPOT",walk="DaburaRaidWalkTo",flag="huntDabura"},
-        Raid={flag="huntRaid",remote=true}
+        Dabura={map="Map1(SecretLair)",spot="Corrupted Tyrant RAID SPOT",walk="DaburaRaidWalkTo",flag="huntDabura"}
     }
     local function log(msg,bad)
         H.message=msg
@@ -4947,7 +4946,7 @@ function trainers.hunt.setup()
     local timer=page:Paragraph({Title="Ancient Giant",Desc="Waiting for Dawn Island"})
     local info=page:Paragraph({Title="Hunt status",Desc="Idle"})
     local function describe(ui,msg) pcall(function() ui:SetDesc(msg) end) end
-    for _,boss in ipairs({"Dabura","Raid","Giant"}) do
+    for _,boss in ipairs({"Giant","Dabura"}) do
         local b=boss
         local d=defs[b]
         toggle(page,"Auto Hunt "..b,d.flag,"Equip saved party, heal and join this raid.")
@@ -4968,13 +4967,13 @@ function trainers.hunt.setup()
             end)
         end
         toggle(page,"Auto Catch After Fight - "..b,"catch"..b,"On: catch normal drops. Off: defeat them. Always catch shinies.")
-        choice(page,b.." Loader",b.."Loader",b=="Raid" and {"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"} or {"1","2","3"})
+        choice(page,b.." Loader",b.."Loader",{"1","2","3"})
         local summary=page:Paragraph({Title=b.." party and moves",Desc="No party saved"})
         local function render()
             local profile=opt.raidProfiles[key(b)]
             local lines={}
             for i,u in ipairs(profile and profile.units or {}) do
-                table.insert(lines,i..". "..u.name.." â€¢ "..table.concat(u.moves," / ").." â†’ "..(u.order or "Auto"))
+                table.insert(lines,i..". "..u.name.." • "..table.concat(u.moves," / ").." → "..(u.order or "Auto"))
             end
             describe(summary,#lines>0 and table.concat(lines,"\n") or "No party saved")
         end
@@ -5043,7 +5042,7 @@ function trainers.hunt.setup()
             opt.dropTargets=clean
             pcall(saveConfig)
         end})
-        page:Input({Title="Discord Webhook â€¢ Rewards Only",Desc="Confirmed rewards and caught bosses only. Selected catches ping @everyone.",Value=opt.dropWebhook or "",Placeholder="https://discord.com/api/webhooks/...",Callback=function(value)
+        page:Input({Title="Discord Webhook • Rewards Only",Desc="Confirmed rewards and caught bosses only. Selected catches ping @everyone.",Value=opt.dropWebhook or "",Placeholder="https://discord.com/api/webhooks/...",Callback=function(value)
             local url=tostring(value or ""):match("^%s*(.-)%s*$")
             opt.dropWebhook=url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") or ""
             pcall(saveConfig)
@@ -5083,7 +5082,7 @@ function trainers.hunt.setup()
         end
     end
     local function prepare(b,profile,valid)
-        log(b.." â€¢ checking team")
+        log(b.." • checking team")
         local current,data=ids()
         if not current then return "PC unavailable" end
         if not same(current,profile.ids) then
@@ -5107,35 +5106,9 @@ function trainers.hunt.setup()
             if active and not inBattle() and currentMap() and currentMap().Name==defs[b].map and player.Character then player.Character:PivotTo(home) end
             if not ok or not valid() or not same(ids(),profile.ids) then return "Heal or team not confirmed" end
         end
-        if defs[b] and defs[b].remote then
-            log(b.." • joining via Remote Raid Pass")
-            local uev=game:GetService("ReplicatedStorage"):FindFirstChild("UseRemoteRaid")
-            if uev and uev:IsA("BindableEvent") then pcall(function() uev:Fire() end) end
-            local sel=waitUntil(function()
-                local pg=player:FindFirstChild("PlayerGui")
-                local ui=pg and pg:FindFirstChild("RaidSelectionUI")
-                if ui and ui.Enabled then return ui end
-            end,4,valid)
-            if sel then
-                for _,btn in ipairs(sel:GetDescendants()) do
-                    if btn:IsA("GuiButton") and btn.Visible and (btn.Name:lower():find("join") or btn.Name:lower():find("enter")) then
-                        pcall(function() pressButton(btn) end)
-                        break
-                    end
-                end
-            end
-            waitUntil(function() return player:GetAttribute("InRaid")==true end,10,valid)
-            if not valid() then return "Stopped" end
-            local cur,d2=ids()
-            if cur and not same(cur,profile.ids) then
-                local layout,err=arrange(d2,profile.ids)
-                if layout then pcall(function() rs.PCRemotes.PC_Commit:FireServer(d2.token,d2.currentBox or 1,layout) end) end
-            end
-            return
-        end
         local spot=scan(b)
         if not spot or not valid() then return "Boss unavailable after heal" end
-        log(b.." â€¢ entering raid")
+        log(b.." • entering raid")
         player.Character:PivotTo(spot.walk:GetPivot()+Vector3.new(0,3,0))
         task.wait(1)
         if not valid() then return "Stopped" end
@@ -5166,7 +5139,7 @@ function trainers.hunt.setup()
                     if canPress() and click(battle,canPress) then
                         attempts=attempts+1
                         retryAt=os.clock()+2
-                        log(b.." â€¢ Battle sent "..attempts.."/3")
+                        log(b.." • Battle sent "..attempts.."/3")
                     else
                         retryAt=os.clock()+.6
                     end
@@ -5223,7 +5196,7 @@ function trainers.hunt.setup()
         local function assign(step,key)
             local c=circle(step)
             if not usable(c) then return false end
-            log(b.." â€¢ selecting saved slot "..step)
+            log(b.." • selecting saved slot "..step)
             if not waitUntil(function()
                 if c:FindFirstChild("SelectGlow") then return true end
                 click(c,open)
@@ -5282,7 +5255,7 @@ function trainers.hunt.setup()
         if not open() or not check() then return "Lineup changed - Ready withheld" end
         H.session={boss=b,round=H.meteorRound,profile=profile,steps={},start=os.clock()}
         rs.RaidRemotes.Raid_Lineup:FireServer(refs,true)
-        log(b.." â€¢ lineup submitted")
+        log(b.." • lineup submitted")
     end
     function H.pick(panel,list)
         local s=H.session
@@ -5297,7 +5270,7 @@ function trainers.hunt.setup()
                 if id~=u.moves[j] then match=false; break end
             end
             if match then
-                if index then log("Duplicate movesets â€¢ cannot identify slot"); return end
+                if index then log("Duplicate movesets • cannot identify slot"); return end
                 index=i
             end
         end
@@ -5324,10 +5297,10 @@ function trainers.hunt.setup()
                 return
             end
         end
-        log(u.name.." â€¢ macro out of PP")
+        log(u.name.." • macro out of PP")
     end
     local function signature()
-        return (opt.huntDabura and key("Dabura") or "-").."|"..(opt.huntRaid and key("Raid") or "-").."|"..(opt.huntGiant and key("Giant") or "-")
+        return (opt.huntGiant and key("Giant") or "-").."|"..(opt.huntDabura and key("Dabura") or "-")
     end
     local function meteorActive()
         return not H.daburaDone and workspace:GetAttribute("MeteorCrashMap")~=nil
@@ -5346,47 +5319,14 @@ function trainers.hunt.setup()
             return active and not paused and not opt.fly and not inBattle() and signature()==sig
         end
         local unknown=false
-        local order={"Dabura","Raid","Giant"}
+        local order={"Dabura","Giant"}
         for _,b in ipairs(order) do
             local d=defs[b]
             if b=="Dabura" and opt.huntDabura and not meteorActive() then
-                if not unknown and not H.daburaDone then log("Dabura â€¢ no Meteor Crash, skipping cave") end
+                if not unknown and not H.daburaDone then log("Dabura • no Meteor Crash, skipping cave") end
             elseif opt[d.flag] and not (b=="Giant" and H.due and H.due>os.time()) then
                 if not valid() or player:GetAttribute("InRaid") then return end
                 local profile=opt.raidProfiles[key(b)]
-                if d.remote then
-                    local bosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
-                    local uev=game:GetService("ReplicatedStorage"):FindFirstChild("UseRemoteRaid")
-                    if uev and uev:IsA("BindableEvent") then pcall(function() uev:Fire() end) end
-                    local sel=waitUntil(function()
-                        local pg=player:FindFirstChild("PlayerGui")
-                        local ui=pg and pg:FindFirstChild("RaidSelectionUI")
-                        if ui and ui.Enabled then return ui end
-                    end,4,valid)
-                    local detected
-                    if sel then
-                        for _,lbl in ipairs(sel:GetDescendants()) do
-                            if (lbl:IsA("TextLabel") or lbl:IsA("TextButton")) and lbl.Visible then
-                                local t=tostring(lbl.Text or "")
-                                for _,bn in ipairs(bosses) do
-                                    if t:find(bn,1,true) then detected=bn; break end
-                                end
-                                if not detected then
-                                    if t:find("Igris",1,true) then detected="Blood Commander"
-                                    elseif t:find("Beru",1,true) then detected="Ant King" end
-                                end
-                                if detected then break end
-                            end
-                        end
-                    end
-                    local targetKey=detected and ("Raid/"..detected) or key(b)
-                    local bossProfile=opt.raidProfiles[targetKey] or profile
-                    if not bossProfile then log("Save "..targetKey.." party first"); return end
-                    entering=true
-                    local err=prepare(b,bossProfile,valid)
-                    if err then log(b.." • "..err,true) end
-                    return
-                end
                 do
                     log("Checking "..b)
                     local path=mapPath(d.map)
@@ -5415,7 +5355,7 @@ function trainers.hunt.setup()
                                 miss[b]=nil
                             else
                                 found=false
-                                log(b.." â€¢ raid marker missing, treating as unavailable",true)
+                                log(b.." • raid marker missing, treating as unavailable",true)
                             end
                         else
                             miss[b]=(miss[b] or 0)+1
@@ -5425,10 +5365,10 @@ function trainers.hunt.setup()
                                     log("Retrying Dabura before Giant")
                                     return
                                 end
-                                log(b.." â€¢ "..d.map.." not loaded yet, retrying")
+                                log(b.." • "..d.map.." not loaded yet, retrying")
                             else
                                 unknown=true
-                                log(b.." â€¢ could not reach "..d.map..", allowing hop",true)
+                                log(b.." • could not reach "..d.map..", allowing hop",true)
                             end
                         end
                     end
@@ -5438,7 +5378,7 @@ function trainers.hunt.setup()
                         if not profile then log("Save "..key(b).." party first"); return end
                         entering=true
                         local err=prepare(b,profile,valid)
-                        if err then log(b.." â€¢ "..err,true) end
+                        if err then log(b.." • "..err,true) end
                         return
                     end
                 end
@@ -5475,7 +5415,7 @@ function trainers.hunt.setup()
             if seconds==0 then H.due=nil end
             if seconds and seconds>0 then H.due=os.time()+seconds end
             local left=H.due and H.due-os.time()
-            describe(timer,left and left>0 and string.format("%02d:%02d â€¢ %s",math.floor(left/60),left%60,seconds and "Dawn Island" or "Estimated") or "Check Dawn Island â€¢ 30 min cycle")
+            describe(timer,left and left>0 and string.format("%02d:%02d • %s",math.floor(left/60),left%60,seconds and "Dawn Island" or "Estimated") or "Check Dawn Island • 30 min cycle")
             describe(info,H.message or "Idle")
             if H.keys~=key("Giant")..key("Dabura") then
                 H.keys=key("Giant")..key("Dabura")
@@ -5977,7 +5917,7 @@ local lastIdle=-math.huge
 connect(player.Idled,function()
     if not opt.antiAFK or not ready() or os.clock()-lastIdle<30 then return end
     if not supported or not virtual then
-        notify("Anti-AFK â€¢ virtual input unavailable")
+        notify("Anti-AFK • virtual input unavailable")
         return
     end
     local key=Enum.KeyCode.RightControl
@@ -5998,7 +5938,7 @@ toggle(perf,"Limit Background FPS","background")
 slider(perf,"Background FPS","bgfps",5,60)
 toggle(perf,"Disable Background Rendering","hide3d","Restore rendering when Roblox regains focus.")
 button(perf,"Save Now","Settings auto-save every 5 seconds per account.",function() notify(pcall(saveConfig) and "Saved" or "Save failed") end)
-button(perf,"Unload Aqua â€¢ End","Stop automation and restore changed settings.",unload)
+button(perf,"Unload Aqua • End","Stop automation and restore changed settings.",unload)
 if win.SelectTab then win:SelectTab(1) end
 local drawerAttempts={}
 local function openStats()
@@ -6166,7 +6106,7 @@ function learn.step(raidLevel)
             elseif skipMode or learn.expected~="" then ans="NoButton"
             else return false end
         else return false end
-        say((raidLevel and "Raid level up" or "Move learning â€¢ "..mode).." â€¢ "..q)
+        say((raidLevel and "Raid level up" or "Move learning • "..mode).." • "..q)
         if now>=learn.wait and click(at(box,ans),function() return visible(question) and question.Text:upper():match("^%s*(.-)%s*$")==q and not paused end) then
             learn.expected=expected or ""
             learn.untilAt,learn.wait=now+25,now+1.1
@@ -6195,7 +6135,7 @@ function learn.step(raidLevel)
                 if card.Name=="MoveCard" and math.abs(card.Position.Y.Scale-.195)<.025 then button=at(card,"Button") end
             end
         end
-        say(choice and ("Learn "..choice.new.." â€¢ replace "..choice.name) or "Skip new move")
+        say(choice and ("Learn "..choice.new.." • replace "..choice.name) or "Skip new move")
         if usable(button) and click(button,function() return visible(root) and not visible(box) and not paused end) then
             learn.expected=choice and ("FORGET "..choice.name:upper().."?") or "GIVE UP MOVE?"
             learn.wait=now+1.2
@@ -6293,7 +6233,7 @@ function side.denRun()
     local function visit(d,name)
         if room()==side.room(d.room) then return true end
         if room()~="" or player:GetAttribute("InIndoorArea") then
-            if not door(nil) then return false,"Cannot exit room â€¢ "..room() end
+            if not door(nil) then return false,"Cannot exit room • "..room() end
         end
         if not running() then return false end
         local m=currentMap()
@@ -6308,7 +6248,7 @@ function side.denRun()
     local rev=side.revision
     side.refresh()
     if not waitUntil(function() return side.revision>rev and not side.loading end,15) then
-        if running() then notify("Den â€¢ Quest journal unavailable") end
+        if running() then notify("Den • Quest journal unavailable") end
         return
     end
     local claimed,skipped,failed=0,0,0
@@ -6336,19 +6276,19 @@ function side.denRun()
             local event=at(game:GetService("ReplicatedStorage"),"Remotes","QuestRemotes","Quest_ClaimReward")
             if not event or not event:IsA("RemoteEvent") then return false,"Claim unavailable" end
             event:FireServer(id)
-            return check(received),"Reward unconfirmed â€¢ check journal"
+            return check(received),"Reward unconfirmed • check journal"
         end
         if received() then
             skipped=skipped+1
         else
-            say("Den â€¢ "..name)
+            say("Den • "..name)
             local ok,why=collect()
             if not running() then return end
             if ok then claimed=claimed+1 else failed=failed+1 end
-            trainers.debug("Den",id,name.." â€¢ "..(ok and "Claimed" or tostring(why)),not ok)
+            trainers.debug("Den",id,name.." • "..(ok and "Claimed" or tostring(why)),not ok)
         end
     end
-    notify(("Dens â€¢ %d claimed â€¢ %d already claimed â€¢ %d unconfirmed"):format(claimed,skipped,failed))
+    notify(("Dens • %d claimed • %d already claimed • %d unconfirmed"):format(claimed,skipped,failed))
 end
 function side.setDens(v)
     if not v then side.densOn=false; return end
@@ -6401,7 +6341,7 @@ function side.approach(x,root,h,trigger)
     local cd=x:FindFirstChildWhichIsA("ClickDetector",true)
     local prompt=x:FindFirstChildWhichIsA("ProximityPrompt",true)
     local reach=trigger and 3.5 or math.min(8,cd and cd.MaxActivationDistance>0 and cd.MaxActivationDistance or 5)
-    say("Side quest â€¢ "..x.Name.." â€¢ "..math.floor(d).." studs")
+    say("Side quest • "..x.Name.." • "..math.floor(d).." studs")
     if d>reach then
         if trigger and d<9 then halt(); h:MoveTo(pos) else go(root,h,pos) end
         return
@@ -6429,7 +6369,7 @@ function side.approach(x,root,h,trigger)
 end
 function side.wait(msg)
     halt()
-    say("Side quest â€¢ "..msg)
+    say("Side quest • "..msg)
     side.nextAt=os.clock()+1.5
 end
 function side.step(root,h)
@@ -6461,7 +6401,7 @@ function side.step(root,h)
             return
         end
         opt.sideQuest=false
-        notify("[Done] "..(q.name or id)..(def and def.rewards and not q.claimed and " â€¢ Check reward in journal" or ""))
+        notify("[Done] "..(q.name or id)..(def and def.rewards and not q.claimed and " • Check reward in journal" or ""))
         return
     end
     if not info then
@@ -6598,12 +6538,12 @@ end
 function trainers.hordeAlert(msg)
     if not trainers.alerted then
         trainers.alerted=true
-        notify("Horde paused â€¢ "..msg)
+        notify("Horde paused • "..msg)
     end
     local url=trainers.webhook
     if trainers.sent or not url then return end
     trainers.sent=true
-    local body=http:JSONEncode({content="AnÃ­mon â€¢ Horde paused in "..tostring(player:GetAttribute("CurrentMap")).." â€¢ "..msg,allowed_mentions={parse={}}})
+    local body=http:JSONEncode({content="Anímon • Horde paused in "..tostring(player:GetAttribute("CurrentMap")).." • "..msg,allowed_mentions={parse={}}})
     task.spawn(function()
         local ok,r=pcall(request,{Url=url,Method="POST",Headers={["Content-Type"]="application/json"},Body=body})
         if active and not (ok and r and tonumber(r.StatusCode) and r.StatusCode>=200 and r.StatusCode<300) then
@@ -6679,7 +6619,7 @@ function trainers.readRewards(ctx,root)
                 end
             end
             explicit=explicit or t:match("^received:?%s+%S") or t:match("^obtained:?%s+%S") or t:match("^you have received %S")
-            count=count or t:match("^%+%s*%d[%d,]*%s+berries") or t:match("^%+%s*%d[%d,]*%s+jewels?") or (rewardPanel and (t:match("^%d+%s*x%s*%a") or t:match("%a%s*[xÃ—]%s*%d+$")))
+            count=count or t:match("^%+%s*%d[%d,]*%s+berries") or t:match("^%+%s*%d[%d,]*%s+jewels?") or (rewardPanel and (t:match("^%d+%s*x%s*%a") or t:match("%a%s*[x×]%s*%d+$")))
             if (explicit or count) and not t:find(" exp") and not t:match("^exp") and #line<=180 and not t:find("knocked out") and not t:find("experience") and not t:find("damage") then
                 ctx.rewards=ctx.rewards or {}
                 local list=ctx.rewards
@@ -6697,7 +6637,7 @@ function trainers.flushRewards(ctx)
     if ctx and not ctx.sentRewards and ctx.rewards and #ctx.rewards>0 then
         if ctx.sending or os.clock()<(ctx.retryAt or 0) then return end
         ctx.retryAt=os.clock()+15
-        trainers.eventAlert(ctx.boss.." â€¢ "..table.concat(ctx.rewards," | "),false,false,ctx)
+        trainers.eventAlert(ctx.boss.." • "..table.concat(ctx.rewards," | "),false,false,ctx)
     elseif ctx and not ctx.sentRewards and not ctx.emptyLogged then
         ctx.emptyLogged=true
         warn("[Aqua][Webhook] "..tostring(ctx.boss).." - no reward text detected")
@@ -6706,7 +6646,7 @@ end
 function trainers.dropAlert(drop)
     local name=tostring(drop.name or "Unknown")
     local ping=table.find(opt.dropTargets or {},name)~=nil
-    trainers.eventAlert("Boss drop caught â€¢ "..(drop.shiny and "Shiny " or "")..name,ping)
+    trainers.eventAlert("Boss drop caught • "..(drop.shiny and "Shiny " or "")..name,ping)
 end
 function trainers.skipHorde()
     if not inBattle() or player:GetAttribute("InRaid") or tostring(player:GetAttribute("BattleKind")):lower()~="horde" then
@@ -6721,24 +6661,24 @@ function trainers.skipHorde()
     end)
     if ok and result=="hold" then trainers.held=msg end
     if trainers.held then
-        say("Horde paused â€¢ "..trainers.held)
+        say("Horde paused • "..trainers.held)
         trainers.hordeAlert(trainers.held)
         return true
     end
     if not ok or result~="run" then
         trainers.seenCount=""
-        say("Horde â€¢ waiting for verified members")
+        say("Horde • waiting for verified members")
         return true
     end
     if not opt.skipHorde then return false end
     if trainers.seenCount~=msg then trainers.seenCount=msg; trainers.stable=os.clock() end
     if os.clock()-trainers.stable<1 then return true end
-    if player:GetAttribute("BattleNoRun") then say("Horde â€¢ escape disabled by game"); return true end
+    if player:GetAttribute("BattleNoRun") then say("Horde • escape disabled by game"); return true end
     local b=battleUI()
     local box=at(mainUI("ConfirmBox_Ui"),"Box")
     local bubble=at(pg,"World","DialogueBubble","Bubble")
     local run=at(b,"Buttons","Run")
-    say("Horde â€¢ running away")
+    say("Horde • running away")
     if visible(box) then
         local q=at(box,"QuestionPanel","Question")
         if visible(q) and q.Text:upper():match("^%s*RUN AWAY%?%s*$") then
@@ -6984,7 +6924,7 @@ local function update()
         say("Ready")
         return
     end
-    if paused then halt(); say("Paused â€¢ F8"); return end
+    if paused then halt(); say("Paused • F8"); return end
     if autoSwap() then halt(); return end
     if not ready() and not inBattle() then
         halt()
@@ -6995,9 +6935,9 @@ local function update()
     if not healing and recovery.preflight() then
         halt()
         if recovery.pending then
-            trainers.debug("Heal","pending","Target slot exhausted attack PP â€¢ returning to heal")
+            trainers.debug("Heal","pending","Target slot exhausted attack PP • returning to heal")
         else
-            say(recovery.checking and "Auto Heal â€¢ checking party" or "Auto Heal â€¢ party unavailable, retrying")
+            say(recovery.checking and "Auto Heal • checking party" or "Auto Heal • party unavailable, retrying")
             return
         end
     end
@@ -7018,10 +6958,10 @@ local function update()
     if recovery.enabled() then
         if recovery.pending then
             halt()
-            if recovery.failed then say("Auto Heal â€¢ nurse failed, farming paused"); return end
-            if recovery.locked then say("Auto Heal stopped â€¢ check nurse, PP and return route"); return end
+            if recovery.failed then say("Auto Heal • nurse failed, farming paused"); return end
+            if recovery.locked then say("Auto Heal stopped • check nurse, PP and return route"); return end
             if os.clock()<recovery.waitUntil or root.Anchored or h.WalkSpeed<=0 or player:GetAttribute("InCutscene") then return end
-            if recovery.last and os.clock()-recovery.last<30 then say("Auto Heal â€¢ cooldown"); return end
+            if recovery.last and os.clock()-recovery.last<30 then say("Auto Heal • cooldown"); return end
             local m=currentMap()
             if not m then return end
             if player:GetAttribute("InIndoorArea") then
@@ -7041,7 +6981,7 @@ local function update()
             travelTask(function()
                 local ok,err=pcall(recovery.run)
                 recovery.locked=false
-                if recovery.pending and not recovery.failed then recovery.waitUntil=os.clock()+12; say("Auto Heal â€¢ retry in 12s") end
+                if recovery.pending and not recovery.failed then recovery.waitUntil=os.clock()+12; say("Auto Heal • retry in 12s") end
                 if not ok then warn(tostring(err)) end
             end)
             return
@@ -7070,7 +7010,7 @@ connect(UIS.InputBegan,function(input,processed)
         local enemy=currentTarget()
         if enemy and os.clock()-seenAt>1.4 and identify(enemy,at(battleUI(),"EnemyPanel"))=="unknown" then
             verified=enemy
-            notify("Confirmed normal â€¢ "..enemy.Name)
+            notify("Confirmed normal • "..enemy.Name)
         end
     end
 end)
@@ -7103,18 +7043,18 @@ connect(Run.Heartbeat,function()
     if not ok then
         paused=true
         halt()
-        say("Stopped â€¢ check console")
+        say("Stopped • check console")
         warn("[Aqua] "..tostring(err))
     end
     if status~=prevStatus then
         prevStatus=status
         pcall(function()
-            win:SetAuthor(status.."    â€¢    F8")
+            win:SetAuthor(status.."    •    F8")
             if status:find("Tip") or status:find("Shiny") or status:find("F7") or not ok then notify(status) end
         end)
     end
     task.wait(moving and 0.1 or 0.32)
     running=false
 end)
-print("[Aqua] "..trainers.version.." â€¢ 13 tabs ready â€¢ Boss Hunt",opt.zone,table.concat(species(opt.zone),", "),table.concat(picks(),", "))
+print("[Aqua] "..trainers.version.." • 13 tabs ready • Boss Hunt",opt.zone,table.concat(species(opt.zone),", "),table.concat(picks(),", "))
 
