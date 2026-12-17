@@ -75,7 +75,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.4",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.5",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,huntGiant=false,huntDabura=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
@@ -5468,6 +5468,7 @@ function trainers.hunt.setup()
             return false
         end
         if travelling or H.busy or opt.fly or not rig() or not currentMap() or player:GetAttribute("InCutscene") then return true end
+        if trainers.deliveryUntil and now<trainers.deliveryUntil then return true end
         if H.wantHop then
             local wanted=H.wantHop
             H.wantHop=nil
@@ -6531,28 +6532,37 @@ function trainers.hordeAlert(msg)
         end
     end)
 end
-function trainers.eventAlert(message,ping,test)
+function trainers.eventAlert(message,ping,test,ctx)
     local url=tostring(opt.dropWebhook or "")
     if not url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") then
+        warn("[Aqua][Webhook] Missing or invalid rewards URL")
         if test then notify("Enter a valid Discord webhook URL first.") end
         return
     end
     local content=(ping and "@everyone " or "")..message
     local body=http:JSONEncode({content=content,allowed_mentions={parse=ping and {"everyone"} or {}}})
+    if ctx then ctx.sending=true end
+    trainers.deliveryUntil=os.clock()+15
     task.spawn(function()
-        for n=1,2 do
+        for n=1,3 do
             local ok,r=pcall(request or http_request,{Url=url,Method="POST",Headers={["Content-Type"]="application/json"},Body=body})
             local code=ok and type(r)=="table" and tonumber(r.StatusCode or r.Status)
             if code and code>=200 and code<300 then
+                if ctx then ctx.sentRewards=true; ctx.sending=nil end
+                trainers.deliveryUntil=nil
                 if test then notify("Discord test delivered") end
                 print("[Aqua][Webhook] Delivered",code)
                 return
             end
-            if code==429 and n==1 then
+            if n<3 and (code==429 or (code and code>=500)) then
                 local parsed,data=pcall(function() return http:JSONDecode(r.Body) end)
-                task.wait(math.clamp(tonumber(parsed and type(data)=="table" and data.retry_after or 3) or 3,1,30))
+                local delay=math.clamp(tonumber(parsed and type(data)=="table" and data.retry_after or 3) or 3,1,30)
+                trainers.deliveryUntil=os.clock()+delay+12
+                task.wait(delay)
             else
-                local reason=code and ("HTTP "..code) or "Request failed"
+                if ctx then ctx.sending=nil end
+                trainers.deliveryUntil=nil
+                local reason=code and ("HTTP "..code) or (not (request or http_request) and "Request API unavailable" or "Request failed")
                 warn("[Aqua][Webhook] "..reason)
                 if active then notify("Discord: "..reason) end
                 return
@@ -6561,15 +6571,37 @@ function trainers.eventAlert(message,ping,test)
     end)
 end
 function trainers.readRewards(ctx,root)
-    if not root or not visible(root) or not ctx or ctx.sentRewards then return end
+    if not root or not visible(root) or not ctx or ctx.sentRewards or ctx.sending then return end
     for _,v in ipairs(root:GetDescendants()) do
-        if (v:IsA("TextLabel") or v:GetAttribute("BitmapText")) and visible(v) then
+        if (v:IsA("TextLabel") or v:IsA("TextButton") or v:GetAttribute("BitmapText")) and visible(v) then
             local raw=v:GetAttribute("BitmapText") or v.Text
             local line=tostring(raw):gsub("<.->",""):gsub("%s+"," "):match("^%s*(.-)%s*$")
             local t=line:lower()
             local explicit=t:match("^you received ") or t:match("^you obtained ") or t:match("^you earned ") or t:match("^you got ") or t:match("^rewards?:%s*%S")
             local count=t:match("^x%d+%s+%a") or t:match("%a%s+x%d+$") or t:match("^%+?%d[%d,]*%s+jewels?") or t:match("^%+?%d[%d,]*%s+berries")
-            if (explicit or count) and #line<=180 and not t:find("knocked out") and not t:find(" exp") and not t:find("experience") and not t:find("damage") then
+            local rewardPanel=false
+            local parent=v.Parent
+            while parent and parent~=pg do
+                local name=parent.Name:lower()
+                if name:find("reward") or name:find("loot") or name=="drops" then rewardPanel=true; break end
+                if parent==root then break end
+                parent=parent.Parent
+            end
+            local amount=t:match("^x%s*%d[%d,]*$") or t:match("^%+?%d[%d,]*$")
+            if rewardPanel and amount then
+                local label=v.Parent:FindFirstChild("ItemName") or v.Parent:FindFirstChild("RewardName") or v.Parent:FindFirstChild("Name")
+                if label and label~=v and visible(label) then
+                    local item=label:GetAttribute("BitmapText") or (label:IsA("TextLabel") and label.Text)
+                    if type(item)=="string" and item:find("%a") then
+                        line=item:gsub("<.->","").." x"..amount:gsub("[^%d,]","")
+                        t=line:lower()
+                        count=true
+                    end
+                end
+            end
+            explicit=explicit or t:match("^received:?%s+%S") or t:match("^obtained:?%s+%S") or t:match("^you have received %S")
+            count=count or t:match("^%+%s*%d[%d,]*%s+berries") or t:match("^%+%s*%d[%d,]*%s+jewels?") or (rewardPanel and (t:match("^%d+%s*x%s*%a") or t:match("%a%s*[x×]%s*%d+$")))
+            if (explicit or count) and not t:find(" exp") and not t:match("^exp") and #line<=180 and not t:find("knocked out") and not t:find("experience") and not t:find("damage") then
                 ctx.rewards=ctx.rewards or {}
                 local list=ctx.rewards
                 local duplicate=false
@@ -6584,8 +6616,12 @@ function trainers.readRewards(ctx,root)
 end
 function trainers.flushRewards(ctx)
     if ctx and not ctx.sentRewards and ctx.rewards and #ctx.rewards>0 then
-        ctx.sentRewards=true
-        trainers.eventAlert(ctx.boss.." • "..table.concat(ctx.rewards," | "))
+        if ctx.sending or os.clock()<(ctx.retryAt or 0) then return end
+        ctx.retryAt=os.clock()+15
+        trainers.eventAlert(ctx.boss.." • "..table.concat(ctx.rewards," | "),false,false,ctx)
+    elseif ctx and not ctx.sentRewards and not ctx.emptyLogged then
+        ctx.emptyLogged=true
+        warn("[Aqua][Webhook] "..tostring(ctx.boss).." - no reward text detected")
     end
 end
 function trainers.dropAlert(drop)
@@ -6727,6 +6763,17 @@ local function update()
     end
     trainers.playMiss=0
     local levelRaid=trainers.hunt.session
+    local capture=levelRaid or trainers.eventLoot
+    if capture and (not levelRaid or levelRaid.seen) and not capture.sentRewards and os.clock()>=(capture.scanDropsAt or 0) then
+        capture.scanDropsAt=os.clock()+.25
+        for _,screen in ipairs(pg:GetChildren()) do
+            local name=screen.Name:lower()
+            if name:find("reward") or name:find("loot") or name:find("result") or name=="battlenotify" then
+                trainers.readRewards(capture,screen)
+            end
+        end
+        if levelRaid and not inBattle() then trainers.readRewards(capture,pg:FindFirstChild("RaidInspect_Ui",true)) end
+    end
     if trainers.raidDrop or (levelRaid and (levelRaid.seen or inBattle())) then
         if levelRaid and inBattle() then levelRaid.seen=true end
         if trainers.raidDrop and inBattle() then trainers.raidDrop.seen=true end
@@ -6787,7 +6834,7 @@ local function update()
                 if screen:IsA("ScreenGui") and screen.Enabled then
                     local name=screen.Name:lower()
                     if name:find("raid") or name:find("battlereward") or name:find("battleresult") then
-                        if raid and (name:find("reward") or name:find("result")) then trainers.readRewards(raid,screen) end
+                        if raid and (name:find("reward") or name:find("result") or name=="raidinspect_ui") then trainers.readRewards(raid,screen) end
                         if advance(screen) then return end
                         if name:find("reward") or name:find("result") then
                             for _,key in ipairs({"Claim","ClaimButton","Collect","CollectButton","OK","OkButton"}) do
