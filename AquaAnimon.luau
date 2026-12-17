@@ -75,7 +75,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.9",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.10",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false, fastBattle=true,
@@ -4082,8 +4082,20 @@ switches.npc.ui=npcPage:Toggle({Title="Auto NPC",Desc="Visit selected trainers a
     if not v then trainers.stop(); return end
     if trainers.on then return end
     local m=currentMap()
-    if not m or #trainers.groups(m)==0 or opt.fly or inBattle() or travelling then notify("Wait for trainers, finish battle and disable Fly."); return end
-    if #(opt.npcChoices[m.Name] or {})==0 then notify("Select a trainer first."); return end
+    if not m or #trainers.groups(m)==0 or opt.fly or inBattle() or travelling then
+        switches.npc.value=false
+        pcall(function() switches.npc.ui:Set(false) end)
+        trainers.debug("NPC","toggleFail","Auto NPC failed: map="..tostring(m and m.Name)..", groups="..tostring(m and #trainers.groups(m))..", fly="..tostring(opt.fly)..", battle="..tostring(inBattle())..", travelling="..tostring(travelling),true)
+        notify("Wait for trainers, finish battle and disable Fly.")
+        return
+    end
+    if #(opt.npcChoices[m.Name] or {})==0 then
+        switches.npc.value=false
+        pcall(function() switches.npc.ui:Set(false) end)
+        trainers.debug("NPC","toggleNoNpc","Auto NPC failed: no trainer selected for "..tostring(m.Name),true)
+        notify("Select a trainer first.")
+        return
+    end
     trainers.on,trainers.zone,trainers.seen,trainers.nextAt=true,m.Name,{},os.clock()+1
     notify("Auto NPC on • "..m.Name)
 end})
