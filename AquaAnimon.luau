@@ -75,8 +75,9 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.14",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.15",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
+trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
 trainers.coop={generation=0}
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
@@ -206,6 +207,68 @@ function trainers.coopHopAllowed(role,peerPresent,peerBusy,auto)
     if role=="Off" then return true end
     if role~="Host" or peerBusy then return false end
     return not auto or peerPresent
+end
+function trainers.buildRaidProfile(ids,units,previous)
+    if type(ids)~="table" or type(units)~="table" or #ids<1 or #ids>5 or #ids~=#units then return nil,"Party snapshot incomplete" end
+    local profile={ids=table.clone(ids),units={}}
+    local seen={}
+    for i,unit in ipairs(units) do
+        local id=ids[i]
+        if id==nil or seen[tostring(id)] then return nil,"Missing or duplicate party ID" end
+        seen[tostring(id)]=true
+        if type(unit)~="table" or type(unit.name)~="string" or type(unit.moves)~="table" or #unit.moves<1 or #unit.moves>4 then
+            return nil,"Party names or moves unavailable"
+        end
+        local entry={name=unit.name,moves={}}
+        for _,move in ipairs(unit.moves) do
+            local moveId=type(move)=="table" and move.id or move
+            if type(moveId)~="string" or moveId=="" then return nil,"Move data incomplete" end
+            table.insert(entry.moves,moveId)
+        end
+        local old=type(previous)=="table" and type(previous.units)=="table" and previous.units[i]
+        if type(old)=="table" and type(old.moves)=="table" and type(previous.ids)=="table" and tostring(previous.ids[i])==tostring(id)
+            and #old.moves==#entry.moves then
+            local same=true
+            for j,moveId in ipairs(entry.moves) do if old.moves[j]~=moveId then same=false; break end end
+            if same then entry.order=old.order end
+        end
+        profile.units[i]=entry
+    end
+    return profile
+end
+function trainers.raidProfilesEqual(a,b)
+    if type(a)~="table" or type(b)~="table" or type(a.ids)~="table" or type(b.ids)~="table"
+        or type(a.units)~="table" or type(b.units)~="table" or #a.ids~=#b.ids or #a.units~=#b.units then return false end
+    for i,id in ipairs(a.ids) do if tostring(id)~=tostring(b.ids[i]) then return false end end
+    for i,unit in ipairs(a.units) do
+        local other=b.units[i]
+        if type(unit)~="table" or type(other)~="table" or unit.name~=other.name or unit.order~=other.order
+            or type(unit.moves)~="table" or type(other.moves)~="table" or #unit.moves~=#other.moves then return false end
+        for j,move in ipairs(unit.moves) do if move~=other.moves[j] then return false end end
+    end
+    return true
+end
+function trainers.persistRaidProfile(key,profile)
+    local previous=opt.raidProfiles[key]
+    opt.raidProfiles[key]=profile
+    local ok,err=pcall(function()
+        saveConfig()
+        local saved=http:JSONDecode(readfile(file))
+        assert(type(saved.raidProfiles)=="table" and trainers.raidProfilesEqual(profile,saved.raidProfiles[key]),"Raid profile read-back mismatch")
+    end)
+    if not ok then opt.raidProfiles[key]=previous; return false,tostring(err) end
+    return true
+end
+function trainers.raidProfileText(key,profile)
+    if type(profile)~="table" or type(profile.ids)~="table" or type(profile.units)~="table" or #profile.units==0 then return key.." • No party saved" end
+    if #profile.ids~=#profile.units or #profile.ids>5 then return key.." • Invalid saved party; save again" end
+    local lines={key.." • Saved party ("..#profile.ids.." slots)"}
+    for i,unit in ipairs(profile.units) do
+        if type(unit)~="table" or type(unit.moves)~="table" then return key.." • Invalid saved party; save again" end
+        for _,move in ipairs(unit.moves) do if type(move)~="string" then return key.." • Invalid saved moves; save again" end end
+        table.insert(lines,i..". "..tostring(unit.name).." • "..table.concat(unit.moves," / ").." → "..(unit.order or "Auto"))
+    end
+    return table.concat(lines,"\n")
 end
 local loaded,loadError=pcall(loadConfig)
 if not loaded then warn("[Aqua] "..tostring(loadError)) end
@@ -3181,7 +3244,7 @@ local sections={
  ["Player ESP"]={{"Players",1},{"Display",2,"Color"}},
  Settings={{"Performance",1},{"Session",2,"Save Now"}},
  ["Auto Roll"]={{"Session",1},{"Stats",2,"Stat"}},
- ["Boss Hunt"]={{"Monitor",1},{"Giant",1,"Auto Hunt Giant"},{"Dabura",2,"Auto Hunt Dabura"},{"Travel",2,"Auto Hop"}},
+ ["Boss Hunt"]={{"Monitor",1},{"Giant",1,"Auto Hunt Giant"},{"Dabura",2,"Auto Hunt Dabura"},{"Raid",2,"Auto Hunt Raid"},{"Travel",2,"Auto Hop"}},
 }
 local function route(p,s)
  for _,entry in ipairs(sections[p.name]) do
@@ -3791,8 +3854,14 @@ end
 local syncZone
 local function choice(page,title,k,vals)
     return page:Dropdown({Title=title,Values=vals,Value=opt[k],Multi=false,Callback=function(v)
+        local previous=opt[k]
         if k=="color" and v~=opt.color then opt.custom=nil end
         opt[k]=type(v)=="table" and v[1] or v
+        if k=="RaidLoader" or k=="GiantLoader" or k=="DaburaLoader" then
+            local render=trainers.hunt[k:gsub("Loader$","").."Render"]
+            if render then render() end
+            if previous~=opt[k] and not pcall(saveConfig) then notify("Loader selection save failed") end
+        end
         
         if k=="area" then
             trainers.weed=nil; trainers.seaFarm=nil; trainers.shoreTries=0; trainers.shoreClick=nil
@@ -5448,18 +5517,28 @@ function trainers.hunt.setup()
             end)
         end
         toggle(page,"Auto Catch After Fight - "..b,"catch"..b,"On: catch normal drops. Off: defeat them. Always catch shinies.")
-        choice(page,b.." Loader",b.."Loader",b=="Raid" and {"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"} or {"1","2","3"})
+        choice(page,b.." Loader",b.."Loader",b=="Raid" and trainers.raidBosses or {"1","2","3"})
         local summary=page:Paragraph({Title=b.." party and moves",Desc="No party saved"})
+        H[b.."Summary"]=summary
+        if b=="Raid" then H.raidTeamsUI=page:Paragraph({Title="Saved raid teams",Desc="Loading saved boss parties"}) end
         local function render()
-            local profile=opt.raidProfiles[key(b)]
-            local lines={}
-            for i,u in ipairs(profile and profile.units or {}) do
-                table.insert(lines,i..". "..u.name.." • "..table.concat(u.moves," / ").." → "..(u.order or "Auto"))
+            local k=key(b)
+            H[b.."ShownKey"]=k
+            pcall(function() summary:SetTitle((b=="Raid" and opt.RaidLoader or b).." party and moves") end)
+            describe(summary,trainers.raidProfileText(k,opt.raidProfiles[k]))
+            if b=="Raid" then
+                local lines={}
+                for _,name in ipairs(trainers.raidBosses) do
+                    local saved=opt.raidProfiles["Raid/"..name]
+                    local count=type(saved)=="table" and type(saved.ids)=="table" and #saved.ids or 0
+                    table.insert(lines,name.." • "..(count>0 and ("Saved ("..count.." slots)") or "Not saved"))
+                end
+                describe(H.raidTeamsUI,table.concat(lines,"\n"))
             end
-            describe(summary,#lines>0 and table.concat(lines,"\n") or "No party saved")
         end
         H[b.."Render"]=render
-        button(page,"Save "..b.." Party","Save party and moves to local config. No Teams slot required.",function()
+        render()
+        button(page,"Save "..b.." Party",b=="Raid" and "Choose a Raid Loader boss first. Save only that boss's team to config; other raid teams stay unchanged." or "Save party and moves to local config. No Teams slot required.",function()
             if travelling or H.busy or inBattle() or player:GetAttribute("InRaid") then notify("Finish the current action first."); return end
             local k=key(b)
             travelTask(function()
@@ -5467,24 +5546,22 @@ function trainers.hunt.setup()
                 local units=party()
                 if not p or not units or #p~=#units then notify("Party unavailable. Open PC and retry."); return end
                 local old=opt.raidProfiles[k]
-                local profile={ids=p,units={}}
-                for i,u in ipairs(units) do
-                    local entry={name=u.name,moves={}}
-                    for j,m in ipairs(u.moves) do entry.moves[j]=m.id end
-                    if old and old.ids[i]==p[i] and same(entry.moves,old.units[i].moves) then entry.order=old.units[i].order end
-                    profile.units[i]=entry
-                end
+                local profile,err=trainers.buildRaidProfile(p,units,old)
+                if not profile then notify(k.." • "..tostring(err)); return end
                 if not same(ids(),p) then notify("Party changed or PC unavailable. Retry."); return end
-                opt.raidProfiles[k]=profile
+                local saved,reason=trainers.persistRaidProfile(k,profile)
                 render()
-                notify(pcall(saveConfig) and ("Saved "..k) or "Saved in memory only")
+                notify(saved and ("Saved "..k.." • config verified") or ("Could not save "..k.." to config"))
+                if not saved then trainers.debug("Hunt","save"..k,tostring(reason),true) end
             end)
         end)
         page:Input({Title=b.." move sequence",Placeholder="Slot: moves, e.g. 2: 1 3 2 4",Callback=function(value)
-            local profile=opt.raidProfiles[key(b)]
+            local k=key(b)
+            local saved=opt.raidProfiles[k]
+            local profile=type(saved)=="table" and trainers.buildRaidProfile(saved.ids,saved.units,saved)
             local slot,seq=tostring(value):match("^%s*([1-5])%s*:%s*(.-)%s*$")
             local unit=profile and profile.units[tonumber(slot)]
-            if not unit then notify("Save party first. Enter slot: moves."); return end
+            if not unit then notify("Save "..k.." party first. Enter slot: moves."); return end
             seq=seq:gsub("[%s,%-]","")
             if seq=="auto" then unit.order=nil
             elseif #seq==0 or #seq>100 or seq:find("[^1-4]") then notify("Use 1-4 or auto"); return
@@ -5492,8 +5569,9 @@ function trainers.hunt.setup()
                 for n in seq:gmatch(".") do if not unit.moves[tonumber(n)] then notify("Move unavailable"); return end end
                 unit.order=seq
             end
+            local stored,reason=trainers.persistRaidProfile(k,profile)
             render()
-            if not pcall(saveConfig) then notify("Could not save macro to disk") end
+            if not stored then notify("Could not save "..k.." macro to config"); trainers.debug("Hunt","macro"..k,tostring(reason),true) end
         end})
     end
     toggle(page,"Auto Hop Server","huntHop","Only after all enabled bosses are confirmed unavailable. Requires teleport queue.")
@@ -5562,7 +5640,8 @@ function trainers.hunt.setup()
             end
         end
     end
-    local function prepare(b,profile,valid)
+    local function prepare(b,profile,valid,selectedKey)
+        local profileKey=selectedKey or key(b)
         if opt.coopRole~="Off" then trainers.coop.boss=b end
         log(b.." • checking team")
         local current,data=ids()
@@ -5679,7 +5758,7 @@ function trainers.hunt.setup()
         end
         for i=1,#profile.ids do if not refs[i] then return "Raid party incomplete" end end
         local function open()
-            return valid() and visible(panel) and opt.raidProfiles[key(b)]==profile
+            return valid() and visible(panel) and opt.raidProfiles[profileKey]==profile
         end
         local function circle(i) return at(panel,"PartySlots","Slot"..i,"Circle") end
         local function check()
@@ -5772,7 +5851,7 @@ function trainers.hunt.setup()
         if not open() or not check() then return "Lineup changed - Ready withheld" end
         if not trainers.coopAwaitReady(refs,open,check) then return "Co-op partner not ready - retrying lobby" end
         if not open() or not check() then return "Lineup changed after co-op wait - Ready withheld" end
-        H.session={boss=b,round=H.meteorRound,profile=profile,steps={},start=os.clock()}
+        H.session={boss=b,round=H.meteorRound,profile=profile,profileKey=profileKey,steps={},start=os.clock()}
         rs.RaidRemotes.Raid_Lineup:FireServer(refs,true)
         trainers.coopMarkReady(refs,function() return open() and check() end)
         log(b.." • lineup submitted")
@@ -5880,10 +5959,10 @@ function trainers.hunt.setup()
                         end
                     end
                     local targetKey=detected and ("Raid/"..detected) or key(b)
-                    local bossProfile=opt.raidProfiles[targetKey] or profile
+                    local bossProfile=opt.raidProfiles[targetKey]
                     if not bossProfile then log("Save "..targetKey.." party first"); return end
                     entering=true
-                    local err=prepare(b,bossProfile,valid)
+                    local err=prepare(b,bossProfile,valid,targetKey)
                     if err then log(b.." • "..err,true) end
                     return
                 end
@@ -5977,9 +6056,9 @@ function trainers.hunt.setup()
             local left=H.due and H.due-os.time()
             describe(timer,left and left>0 and string.format("%02d:%02d • %s",math.floor(left/60),left%60,seconds and "Dawn Island" or "Estimated") or "Check Dawn Island • 30 min cycle")
             describe(info,H.message or "Idle")
-            if H.keys~=key("Giant")..key("Dabura") then
-                H.keys=key("Giant")..key("Dabura")
-                H.GiantRender(); H.DaburaRender()
+            if H.keys~=key("Giant").."|"..key("Dabura").."|"..key("Raid") then
+                H.keys=key("Giant").."|"..key("Dabura").."|"..key("Raid")
+                H.GiantRender(); H.DaburaRender(); H.RaidRender()
             end
         end
         if H.lastSig~=sig then H.lastSig=sig; H.next=0; H.wantHop=nil; H.message=nil end
@@ -6021,10 +6100,10 @@ function trainers.hunt.setup()
                         end
                     end
                     local targetKey=detected and ("Raid/"..detected) or key(b)
-                    local bossProfile=opt.raidProfiles[targetKey] or profile
+                    local bossProfile=opt.raidProfiles[targetKey]
                     if not bossProfile then log("Save "..targetKey.." party first"); return end
                     entering=true
-                    local err=prepare(b,bossProfile,valid)
+                    local err=prepare(b,bossProfile,valid,targetKey)
                     if err then log(b.." • "..err,true) end
                     return
                 end

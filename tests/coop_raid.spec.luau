@@ -166,7 +166,7 @@ return function(source)
     ctx.peer=peer;t.coop.readySent=true;t.coop.packetAt=990
     t.coopMonitor()
     check(ctx.calls[#ctx.calls]==false,"stale lobby updates cannot keep Ready enabled")
-    local first=assert(source:find("local function prepare(b,profile,valid)",1,true))
+    local first=assert(source:find("local function prepare(b,profile,valid",1,true))
     local prepare=source:sub(first)
     prepare=prepare:sub(1,assert(prepare:find("function H.pick",1,true))-1)
     check(prepare:find("trainers.coopAwaitReady",1,true)<prepare:find("Raid_Lineup:FireServer(refs,true)",1,true),"wait gate precedes Ready remote")
