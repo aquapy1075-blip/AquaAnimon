@@ -75,9 +75,9 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.6",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.7",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
-local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,huntGiant=false,huntDabura=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
+local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
@@ -3633,7 +3633,7 @@ local function toggle(page,title,k,desc)
     switches[k].ui=page:Toggle({Title=title,Desc=desc,Value=opt[k],Callback=function(v)
         switches[k].value=v
         opt[k]=v
-        if not v and (k=="huntGiant" or k=="huntDabura") and trainers.hunt.releaseDisabled then
+        if not v and (k=="huntGiant" or k=="huntDabura" or k=="huntRaid") and trainers.hunt.releaseDisabled then
             trainers.hunt.releaseDisabled()
         end
         if k=="autoHeal" and not v then recovery.failed=nil; recovery.pending,recovery.locked,recovery.swap=false,false,false end
@@ -4815,7 +4815,8 @@ function trainers.hunt.setup()
     local rs=game:GetService("ReplicatedStorage").Remotes
     local defs={
         Giant={map="Map3(DawnIsland)",spot="Ancient Giant",walk="AncientGiantRaidWalkTo",flag="huntGiant"},
-        Dabura={map="Map1(SecretLair)",spot="Corrupted Tyrant RAID SPOT",walk="DaburaRaidWalkTo",flag="huntDabura"}
+        Dabura={map="Map1(SecretLair)",spot="Corrupted Tyrant RAID SPOT",walk="DaburaRaidWalkTo",flag="huntDabura"},
+        Raid={flag="huntRaid",remote=true}
     }
     local function log(msg,bad)
         H.message=msg
@@ -4946,7 +4947,7 @@ function trainers.hunt.setup()
     local timer=page:Paragraph({Title="Ancient Giant",Desc="Waiting for Dawn Island"})
     local info=page:Paragraph({Title="Hunt status",Desc="Idle"})
     local function describe(ui,msg) pcall(function() ui:SetDesc(msg) end) end
-    for _,boss in ipairs({"Giant","Dabura"}) do
+    for _,boss in ipairs({"Dabura","Raid","Giant"}) do
         local b=boss
         local d=defs[b]
         toggle(page,"Auto Hunt "..b,d.flag,"Equip saved party, heal and join this raid.")
@@ -4967,7 +4968,7 @@ function trainers.hunt.setup()
             end)
         end
         toggle(page,"Auto Catch After Fight - "..b,"catch"..b,"On: catch normal drops. Off: defeat them. Always catch shinies.")
-        choice(page,b.." Loader",b.."Loader",{"1","2","3"})
+        choice(page,b.." Loader",b.."Loader",b=="Raid" and {"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"} or {"1","2","3"})
         local summary=page:Paragraph({Title=b.." party and moves",Desc="No party saved"})
         local function render()
             local profile=opt.raidProfiles[key(b)]
@@ -5105,6 +5106,32 @@ function trainers.hunt.setup()
             local ok=recovery.run(valid,function() return matches(profile,party(),true) end)
             if active and not inBattle() and currentMap() and currentMap().Name==defs[b].map and player.Character then player.Character:PivotTo(home) end
             if not ok or not valid() or not same(ids(),profile.ids) then return "Heal or team not confirmed" end
+        end
+        if defs[b] and defs[b].remote then
+            log(b.." • joining via Remote Raid Pass")
+            local uev=game:GetService("ReplicatedStorage"):FindFirstChild("UseRemoteRaid")
+            if uev and uev:IsA("BindableEvent") then pcall(function() uev:Fire() end) end
+            local sel=waitUntil(function()
+                local pg=player:FindFirstChild("PlayerGui")
+                local ui=pg and pg:FindFirstChild("RaidSelectionUI")
+                if ui and ui.Enabled then return ui end
+            end,4,valid)
+            if sel then
+                for _,btn in ipairs(sel:GetDescendants()) do
+                    if btn:IsA("GuiButton") and btn.Visible and (btn.Name:lower():find("join") or btn.Name:lower():find("enter")) then
+                        pcall(function() pressButton(btn) end)
+                        break
+                    end
+                end
+            end
+            waitUntil(function() return player:GetAttribute("InRaid")==true end,10,valid)
+            if not valid() then return "Stopped" end
+            local cur,d2=ids()
+            if cur and not same(cur,profile.ids) then
+                local layout,err=arrange(d2,profile.ids)
+                if layout then pcall(function() rs.PCRemotes.PC_Commit:FireServer(d2.token,d2.currentBox or 1,layout) end) end
+            end
+            return
         end
         local spot=scan(b)
         if not spot or not valid() then return "Boss unavailable after heal" end
@@ -5300,7 +5327,7 @@ function trainers.hunt.setup()
         log(u.name.." • macro out of PP")
     end
     local function signature()
-        return (opt.huntGiant and key("Giant") or "-").."|"..(opt.huntDabura and key("Dabura") or "-")
+        return (opt.huntDabura and key("Dabura") or "-").."|"..(opt.huntRaid and key("Raid") or "-").."|"..(opt.huntGiant and key("Giant") or "-")
     end
     local function meteorActive()
         return not H.daburaDone and workspace:GetAttribute("MeteorCrashMap")~=nil
@@ -5319,7 +5346,7 @@ function trainers.hunt.setup()
             return active and not paused and not opt.fly and not inBattle() and signature()==sig
         end
         local unknown=false
-        local order={"Dabura","Giant"}
+        local order={"Dabura","Raid","Giant"}
         for _,b in ipairs(order) do
             local d=defs[b]
             if b=="Dabura" and opt.huntDabura and not meteorActive() then
@@ -5327,6 +5354,39 @@ function trainers.hunt.setup()
             elseif opt[d.flag] and not (b=="Giant" and H.due and H.due>os.time()) then
                 if not valid() or player:GetAttribute("InRaid") then return end
                 local profile=opt.raidProfiles[key(b)]
+                if d.remote then
+                    local bosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
+                    local uev=game:GetService("ReplicatedStorage"):FindFirstChild("UseRemoteRaid")
+                    if uev and uev:IsA("BindableEvent") then pcall(function() uev:Fire() end) end
+                    local sel=waitUntil(function()
+                        local pg=player:FindFirstChild("PlayerGui")
+                        local ui=pg and pg:FindFirstChild("RaidSelectionUI")
+                        if ui and ui.Enabled then return ui end
+                    end,4,valid)
+                    local detected
+                    if sel then
+                        for _,lbl in ipairs(sel:GetDescendants()) do
+                            if (lbl:IsA("TextLabel") or lbl:IsA("TextButton")) and lbl.Visible then
+                                local t=tostring(lbl.Text or "")
+                                for _,bn in ipairs(bosses) do
+                                    if t:find(bn,1,true) then detected=bn; break end
+                                end
+                                if not detected then
+                                    if t:find("Igris",1,true) then detected="Blood Commander"
+                                    elseif t:find("Beru",1,true) then detected="Ant King" end
+                                end
+                                if detected then break end
+                            end
+                        end
+                    end
+                    local targetKey=detected and ("Raid/"..detected) or key(b)
+                    local bossProfile=opt.raidProfiles[targetKey] or profile
+                    if not bossProfile then log("Save "..targetKey.." party first"); return end
+                    entering=true
+                    local err=prepare(b,bossProfile,valid)
+                    if err then log(b.." • "..err,true) end
+                    return
+                end
                 do
                     log("Checking "..b)
                     local path=mapPath(d.map)
@@ -5427,6 +5487,39 @@ function trainers.hunt.setup()
             local map=player:GetAttribute("CurrentMap")
             for b,d in pairs(defs) do
                 local profile=opt.raidProfiles[key(b)]
+                if d.remote then
+                    local bosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
+                    local uev=game:GetService("ReplicatedStorage"):FindFirstChild("UseRemoteRaid")
+                    if uev and uev:IsA("BindableEvent") then pcall(function() uev:Fire() end) end
+                    local sel=waitUntil(function()
+                        local pg=player:FindFirstChild("PlayerGui")
+                        local ui=pg and pg:FindFirstChild("RaidSelectionUI")
+                        if ui and ui.Enabled then return ui end
+                    end,4,valid)
+                    local detected
+                    if sel then
+                        for _,lbl in ipairs(sel:GetDescendants()) do
+                            if (lbl:IsA("TextLabel") or lbl:IsA("TextButton")) and lbl.Visible then
+                                local t=tostring(lbl.Text or "")
+                                for _,bn in ipairs(bosses) do
+                                    if t:find(bn,1,true) then detected=bn; break end
+                                end
+                                if not detected then
+                                    if t:find("Igris",1,true) then detected="Blood Commander"
+                                    elseif t:find("Beru",1,true) then detected="Ant King" end
+                                end
+                                if detected then break end
+                            end
+                        end
+                    end
+                    local targetKey=detected and ("Raid/"..detected) or key(b)
+                    local bossProfile=opt.raidProfiles[targetKey] or profile
+                    if not bossProfile then log("Save "..targetKey.." party first"); return end
+                    entering=true
+                    local err=prepare(b,bossProfile,valid)
+                    if err then log(b.." • "..err,true) end
+                    return
+                end
                 if opt[d.flag] and map==d.map and profile then
                     H.session={boss=b,round=H.meteorRound,profile=profile,steps={},start=now,recovered=true}
                     log(b.." - resumed active raid")
