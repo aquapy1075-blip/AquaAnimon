@@ -4968,7 +4968,7 @@ function trainers.hunt.setup()
             end)
         end
         toggle(page,"Auto Catch After Fight - "..b,"catch"..b,"On: catch normal drops. Off: defeat them. Always catch shinies.")
-        choice(page,b.." Loader",b.."Loader",{"1","2","3"})
+        choice(page,b.." Loader",b.."Loader",b=="Raid" and {"1","2","3","4","5","6"} or {"1","2","3"})
         local summary=page:Paragraph({Title=b.." party and moves",Desc="No party saved"})
         local function render()
             local profile=opt.raidProfiles[key(b)]
