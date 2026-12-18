@@ -10,7 +10,13 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.30**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.31**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Clipboard config transfer (same account)
+
+In **Settings**, click **Export Config** to copy JSON to the clipboard. On another installation using the **same Roblox account**, paste that JSON into **Import Config JSON**, then click **Import Config**. Pasting alone does not change anything. Saved teams, per-boss move sequences, raid boss targets and other settings are included. The account ID is checked because saved Animon IDs are account-bound.
+
+Discord webhooks are excluded from the clipboard export; importing preserves the destination's existing webhook. Imports validate settings and macros, back up the previous config to `AquaAnimon_before_import_<UserId>_<GUID>.json`, verify the file write, and roll back failed writes. After a successful save, the script reloads paused; press **F8** to resume. If reloading fails, run the loader again; the imported config remains saved. Import outside travel, healing and raid combat. Maximum pasted JSON size is 512 KB.
 
 ## Raid combat sequences
 

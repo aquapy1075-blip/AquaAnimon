@@ -1,0 +1,119 @@
+return function(source)
+    source=source:gsub('\r\n','\n')
+    local function extract(name)
+        local first=assert(source:find('function trainers.'..name..'(',1,true))
+        return source:sub(first,assert(source:find('\nend',first,true))+3)
+    end
+    local code={'local trainers={raidBosses={"Ant King","Blood Commander"},wild={labels={"Shiny Mode","Item Mode"}}}'}
+    for _,name in ipairs({'buildRaidProfile','normalizeWildModes','normalizeRaidTargets','exportConfigData','prepareConfigImport','writeConfigImport'}) do table.insert(code,extract(name)) end
+    table.insert(code,'return trainers')
+    local helpers=assert(loadstring(table.concat(code,'\n')))()
+    local checks=0
+    local function check(value,message) checks+=1;assert(value,message) end
+    local function config()
+        return {battle=true,healSlot=1,coopRole='Member',coopPeerId=555,coopPeerName='Partner',paused=false,
+            dropWebhook='private-channel-secret',rollAbilities={},wildModes={'Shiny Mode'},raidTargets={'Ant King'},dropTargets={'Ant King'},
+            npcChoices={Town={'Trainer'}},targets={Town={'Unit'}},huntVisited={server=123},healLocations={Town={1,2,3}},
+            raidProfiles={['Raid/Ant King']={ids={987},units={{name='Unit',moves={'Move1'},order='11111'}}}},custom='ABCDEF'}
+    end
+    local current=config()
+    local document=helpers.exportConfigData(current,123,'v2.2.31')
+    check(document.format=='AquaAnimonConfig' and document.schema==1 and document.userId==123,'export records format/schema and the owning account')
+    check(not document.settings.dropWebhook and current.dropWebhook=='private-channel-secret','clipboard export excludes webhook without mutating current config')
+    check(document.settings.raidProfiles['Raid/Ant King'].units[1].order=='11111','same-account export contains saved teams and macros')
+    local imported=assert(helpers.prepareConfigImport(document,current,123))
+    check(imported.paused==true and imported.battle==true,'import keeps settings but starts paused')
+    check(imported.dropWebhook=='private-channel-secret','import preserves the destination webhook privately')
+    check(imported.raidProfiles['Raid/Ant King'].ids[1]==987 and imported.raidProfiles['Raid/Ant King'].units[1].order=='11111','same-account import preserves Animon IDs and macro sequence')
+    imported.raidProfiles['Raid/Ant King'].units[1].order='2'
+    check(current.raidProfiles['Raid/Ant King'].units[1].order=='11111','imported nested data cannot mutate original settings')
+    check(not helpers.prepareConfigImport(document,current,999),'another Roblox account cannot import account-bound team IDs')
+    check(not helpers.prepareConfigImport({format='other',schema=1,userId=123,settings={}},current,123),'foreign format is rejected')
+    local function documentWith(key,value)
+        local d=helpers.exportConfigData(config(),123,'v2.2.31');d.settings[key]=value;return d
+    end
+    check(not helpers.prepareConfigImport(documentWith('battle','true'),current,123),'scalar type mismatch is rejected')
+    check(not helpers.prepareConfigImport(documentWith('raidTargets',{true}),current,123),'malformed target lists are rejected')
+    check(not helpers.prepareConfigImport(documentWith('targets',{Town=true}),current,123),'invalid nested selections are rejected')
+    check(not helpers.prepareConfigImport(documentWith('healLocations',{Town={1,2}}),current,123),'invalid saved coordinates are rejected')
+    check(not helpers.prepareConfigImport(documentWith('huntVisited',{server='time'}),current,123),'invalid server history cannot break hop scheduling')
+    check(not helpers.prepareConfigImport(documentWith('custom','not-a-color'),current,123),'custom color is checked before Color3 conversion')
+    check(not helpers.prepareConfigImport(documentWith('healSlot',0),current,123),'invalid party slot is rejected')
+    check(not helpers.prepareConfigImport(documentWith('coopRole','Unknown'),current,123),'invalid co-op role is rejected')
+    check(not helpers.prepareConfigImport(documentWith('coopPeerId',-1),current,123),'invalid partner ID is rejected')
+    local bad=config().raidProfiles
+    bad['Raid/Ant King'].units[1].order='15'
+    check(not helpers.prepareConfigImport(documentWith('raidProfiles',bad),current,123),'invalid macro digit is rejected without changing teams')
+    bad=config().raidProfiles;bad['Raid/Ant King'].ids={}
+    check(not helpers.prepareConfigImport(documentWith('raidProfiles',bad),current,123),'incomplete saved teams are rejected')
+    imported=assert(helpers.prepareConfigImport(documentWith('dropWebhook','incoming-secret'),current,123))
+    check(imported.dropWebhook=='private-channel-secret','pasted JSON cannot replace the private webhook')
+    local deep={};local cursor=deep
+    for _=1,15 do cursor.child={};cursor=cursor.child end
+    check(not helpers.prepareConfigImport(documentWith('extra',deep),current,123),'excessively nested JSON is rejected')
+    check(not helpers.prepareConfigImport(documentWith('extra',string.rep('x',8193)),current,123),'oversized strings are rejected')
+
+    local function storage(options)
+        local files=options.empty and {} or {config='OLD'}
+        local once=false
+        local io={exists=function(path) return files[path]~=nil end,read=function(path) return files[path] end,
+            write=function(path,text)
+                if options.backupFail and path=='backup' then error('backup failed') end
+                if options.partial and path=='config' and not once then once=true;files[path]='PARTIAL';error('disk write failed') end
+                files[path]=text
+            end}
+        return files,io
+    end
+    local files,io=storage({})
+    check(helpers.writeConfigImport('NEW','config','backup',io),'valid import writes config successfully')
+    check(files.config=='NEW' and files.backup=='OLD','old config is backed up before it is replaced')
+    files,io=storage({backupFail=true})
+    check(not helpers.writeConfigImport('NEW','config','backup',io) and files.config=='OLD','backup failure leaves current config untouched')
+    files,io=storage({partial=true})
+    check(not helpers.writeConfigImport('NEW','config','backup',io) and files.config=='OLD' and files.backup=='OLD','partial write is rolled back from the original bytes')
+    files,io=storage({empty=true,partial=true})
+    check(not helpers.writeConfigImport('NEW','config','backup',io,'CURRENT') and files.config=='CURRENT','missing config file still recovers the in-memory snapshot on write failure')
+    check(source:find('button(perf,"Export Config"',1,true)~=nil and source:find('Title="Import Config JSON"',1,true)~=nil,'Settings exposes clipboard export and paste input')
+    check(source:find('trainers.configImportText=tostring(value)',1,true)~=nil,'pasting JSON stages it without changing saved config')
+    check(source:find('if trainers.importing then return end',1,true)~=nil,'autosave cannot overwrite an import while reloading')
+    check(source:find('loaded=false\n        trainers.configImportText=nil',1,true)~=nil,'unloading the old controller cannot write stale settings after import')
+    local uiStart=assert(source:find('do\n    button(perf,"Export Config"',1,true))
+    local uiEnd=assert(source:find('button(perf,"Unload Aqua',uiStart,true))
+    local uiFactory=assert(loadstring([[return function(ctx,helpers)
+        local trainers=table.clone(helpers)
+        trainers.version='v2.2.31';trainers.hunt={}
+        trainers.configSnapshot=function() return ctx.current end
+        local paused,loaded=false,true
+        local travelling=false
+        local recovery={}
+        local player={UserId=123,GetAttribute=function() return false end}
+        local function inBattle() return false end
+        local function halt() ctx.halted=true end
+        local function notify(message) ctx.notice=message end
+        local function say(message) ctx.status=message end
+        local function setclipboard(text) ctx.clipboard=text end
+        local file='config'
+        local function isfile(path) return ctx.files[path]~=nil end
+        local function readfile(path) return ctx.files[path] end
+        local function writefile(path,text) ctx.files[path]=text end
+        local http={JSONEncode=function(_,data) ctx.encoded=data;return 'ENCODED' end,
+            JSONDecode=function() return ctx.document end,GenerateGUID=function() return 'GUID' end}
+        local task={defer=function(fn) ctx.deferred=fn end}
+        local function button(_,title,_,callback) ctx.buttons[title]=callback end
+        local perf={Input=function(_,options) ctx.input=options.Callback end}
+        ]]..source:sub(uiStart,uiEnd-1)..[[
+        ctx.state=function() return paused,loaded,trainers.importing end
+    end]]))()
+    local ui={current=config(),files={config='OLD'},buttons={}}
+    ui.document=helpers.exportConfigData(config(),123,'v2.2.31')
+    uiFactory(ui,helpers)
+    ui.buttons['Export Config']()
+    check(ui.clipboard=='ENCODED' and ui.encoded.settings.dropWebhook==nil,'actual Export button encodes the sanitized envelope into clipboard')
+    ui.input('PASTED')
+    check(ui.files.config=='OLD' and not ui.deferred,'actual paste callback only stages text until Import button is clicked')
+    ui.buttons['Import Config']()
+    local isPaused,isLoaded,importing=ui.state()
+    check(ui.files.config=='ENCODED' and ui.files['AquaAnimon_before_import_123_GUID.json']=='OLD','actual Import button backs up and saves the pasted settings')
+    check(isPaused and not isLoaded and importing and ui.halted and type(ui.deferred)=='function','actual Import button pauses automation and prevents stale writes before deferred reload')
+    return {passed=checks}
+end

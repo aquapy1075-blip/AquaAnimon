@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.30" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.30",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.31" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.31",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.30",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.31",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -122,11 +122,15 @@ local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchR
 local active,paused=true,false
 local http=game:GetService("HttpService")
 local file="AquaAnimon_"..player.UserId..".json"
-local function saveConfig()
+function trainers.configSnapshot()
     local copy=table.clone(opt)
     copy.custom=opt.custom and opt.custom:ToHex() or nil
     copy.paused=paused
-    writefile(file,http:JSONEncode(copy))
+    return copy
+end
+local function saveConfig()
+    if trainers.importing then return end
+    writefile(file,http:JSONEncode(trainers.configSnapshot()))
 end
 local function loadConfig()
     if not isfile(file) then return end
@@ -266,6 +270,98 @@ function trainers.buildRaidProfile(ids,units,previous)
         profile.units[i]=entry
     end
     return profile
+end
+function trainers.exportConfigData(snapshot,userId,build)
+    local settings=table.clone(snapshot)
+    settings.dropWebhook=nil
+    return {format="AquaAnimonConfig",schema=1,userId=userId,build=build,settings=settings}
+end
+function trainers.prepareConfigImport(document,current,userId)
+    if type(document)~="table" or document.format~="AquaAnimonConfig" or document.schema~=1 or type(document.settings)~="table" then
+        return nil,"Invalid AquaAnimon export or unsupported schema"
+    end
+    if document.userId~=userId then return nil,"This config belongs to a different Roblox account" end
+    local count=0
+    local function finite(value) return type(value)=="number" and value==value and math.abs(value)<1e12 end
+    local function clone(value,depth)
+        count=count+1
+        if count>20000 or depth>12 then error("Config exceeds size/depth limits") end
+        local kind=type(value)
+        if kind=="string" then assert(#value<=8192,"Config string too long");return value end
+        if kind=="number" then assert(finite(value),"Invalid config number");return value end
+        if kind=="boolean" then return value end
+        assert(kind=="table","Invalid config value")
+        local copy={}
+        for key,item in pairs(value) do
+            assert(type(key)=="string" or (finite(key) and key>=1 and key%1==0),"Invalid config key")
+            if type(key)=="string" then assert(#key<=256,"Config key too long") end
+            copy[key]=clone(item,depth+1)
+        end
+        return copy
+    end
+    local function strings(value)
+        for k,v in pairs(value) do if type(k)~="number" or k<1 or k%1~=0 or k>#value or type(v)~="string" then return false end end
+        return true
+    end
+    local ok,result=pcall(function()
+        local clean=clone(document.settings,0)
+        local merged=clone(current,0)
+        for key,value in pairs(clean) do
+            if key~="dropWebhook" and key~="custom" and key~="paused" and current[key]~=nil then
+                assert(type(value)==type(current[key]),"Wrong type for "..key)
+                merged[key]=value
+            end
+        end
+        if clean.custom~=nil then assert(type(clean.custom)=="string" and clean.custom:match("^%x%x%x%x%x%x$"),"Invalid custom color") end
+        merged.custom=clean.custom
+        for _,key in ipairs({"rollAbilities","wildModes","raidTargets","dropTargets"}) do
+            assert(type(merged[key])=="table" and strings(merged[key]),"Invalid list: "..key)
+        end
+        for _,key in ipairs({"npcChoices","targets"}) do
+            for zone,list in pairs(merged[key]) do assert(type(zone)=="string" and type(list)=="table" and strings(list),"Invalid selections: "..key) end
+        end
+        for zone,position in pairs(merged.healLocations) do
+            assert(type(zone)=="string" and type(position)=="table" and #position==3 and finite(position[1]) and finite(position[2]) and finite(position[3]),"Invalid heal location")
+        end
+        for jobId,stamp in pairs(merged.huntVisited) do assert(type(jobId)=="string" and finite(stamp) and stamp>=0,"Invalid visited server") end
+        for key,profile in pairs(merged.raidProfiles) do
+            assert(type(key)=="string" and type(profile)=="table","Invalid raid profile")
+            local rebuilt,reason=trainers.buildRaidProfile(profile.ids,profile.units,profile)
+            assert(rebuilt,reason)
+            for i,unit in ipairs(rebuilt.units) do
+                local id=rebuilt.ids[i]
+                assert(type(id)=="string" or finite(id),"Invalid Animon ID")
+                assert(unit.order==nil or (type(unit.order)=="string" and #unit.order>=1 and #unit.order<=100 and not unit.order:find("[^1-4]")),"Invalid move sequence")
+            end
+            merged.raidProfiles[key]=rebuilt
+        end
+        assert(merged.coopRole=="Off" or merged.coopRole=="Host" or merged.coopRole=="Member","Invalid co-op role")
+        assert(finite(merged.coopPeerId) and merged.coopPeerId>=0 and merged.coopPeerId%1==0,"Invalid partner ID")
+        assert(finite(merged.healSlot) and merged.healSlot>=1 and merged.healSlot<=5 and merged.healSlot%1==0,"Invalid healing slot")
+        merged.wildModes=trainers.normalizeWildModes(merged.wildModes)
+        merged.raidTargets=trainers.normalizeRaidTargets(merged.raidTargets)
+        merged.paused=true
+        return merged
+    end)
+    if not ok then return nil,tostring(result) end
+    return result
+end
+function trainers.writeConfigImport(text,path,backup,io,fallback)
+    local ok,previous=pcall(function() return io.exists(path) and io.read(path) or fallback end)
+    if not ok then return false,"Cannot read existing config" end
+    if previous then
+        local saved=pcall(function() io.write(backup,previous);assert(io.read(backup)==previous) end)
+        if not saved then return false,"Backup failed; config unchanged" end
+    end
+    local written=pcall(function() io.write(path,text);assert(io.read(path)==text) end)
+    if not written then
+        if previous then
+            local restored=pcall(function() io.write(path,previous);assert(io.read(path)==previous) end)
+            if not restored then return false,"Config write failed; restore from "..backup end
+        end
+        return false,"Config write failed; previous config preserved when available"
+    end
+    return true
 end
 function trainers.raidProfilesEqual(a,b)
     if type(a)~="table" or type(b)~="table" or type(a.ids)~="table" or type(b.ids)~="table"
@@ -7001,6 +7097,62 @@ toggle(perf,"Limit Background FPS","background")
 slider(perf,"Background FPS","bgfps",5,60)
 toggle(perf,"Disable Background Rendering","hide3d","Restore rendering when Roblox regains focus.")
 button(perf,"Save Now","Settings auto-save every 5 seconds per account.",function() notify(pcall(saveConfig) and "Saved" or "Save failed") end)
+do
+    button(perf,"Export Config","Copy this account's settings, saved teams and macros as JSON. Discord webhook is excluded.",function()
+        local copy=type(setclipboard)=="function" and setclipboard or toclipboard
+        if type(copy)~="function" then notify("Executor clipboard API unavailable"); return end
+        local ok=pcall(function()
+            local document=trainers.exportConfigData(trainers.configSnapshot(),player.UserId,trainers.version)
+            local text=http:JSONEncode(document)
+            assert(#text<=524288,"Config exceeds clipboard import limit")
+            copy(text)
+        end)
+        notify(ok and "Config copied to clipboard (webhook excluded)" or "Could not export config")
+    end)
+    perf:Input({Title="Import Config JSON",Desc="Paste Export Config JSON here, then click Import Config. Same Roblox account only.",Value="",Placeholder="Paste exported JSON",Callback=function(value)
+        trainers.configImportText=tostring(value)
+    end})
+    button(perf,"Import Config","Validate and save pasted JSON, back up the old config, then reload paused. F8 resumes.",function()
+        if trainers.importing then notify("Config import is already running"); return end
+        if travelling or recovery.running or trainers.hunt.busy or inBattle() or player:GetAttribute("InRaid")==true then
+            notify("Finish travel, healing or raid before importing config"); return
+        end
+        local text=trainers.configImportText or ""
+        if #text==0 or #text>524288 then notify("Paste config JSON first (maximum 512 KB)"); return end
+        local decoded,document=pcall(http.JSONDecode,http,text)
+        if not decoded then notify("Invalid JSON; config unchanged"); return end
+        local current=trainers.configSnapshot()
+        local imported,reason=trainers.prepareConfigImport(document,current,player.UserId)
+        if not imported then notify("Import rejected: "..tostring(reason):sub(1,220)); return end
+        local encoded,payload=pcall(http.JSONEncode,http,imported)
+        if not encoded then notify("Could not encode imported config; unchanged"); return end
+        local oldEncoded,oldPayload=pcall(http.JSONEncode,http,current)
+        if not oldEncoded then notify("Could not back up current settings; unchanged"); return end
+        local backup="AquaAnimon_before_import_"..player.UserId.."_"..http:GenerateGUID(false)..".json"
+        local wasPaused=paused
+        trainers.importing=true
+        paused=true
+        halt()
+        local saved,errorMessage=trainers.writeConfigImport(payload,file,backup,{exists=isfile,read=readfile,write=writefile},oldPayload)
+        if not saved then trainers.importing=nil;paused=wasPaused;notify(errorMessage);return end
+        loaded=false
+        trainers.configImportText=nil
+        say("Config imported • reloading paused")
+        notify("Config saved; reloading paused. F8 resumes. Backup: "..backup)
+        task.defer(function()
+            local ok=pcall(function()
+                local path="AquaAnimon-hopfix-"..trainers.version..".luau"
+                local source
+                if type(isfile)=="function" and isfile(path) then source=readfile(path)
+                else source=game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaAnimon/main/AquaAnimon.luau") end
+                local run,err=loadstring(source)
+                assert(run,err)
+                run()
+            end)
+            if not ok then notify("Config saved. Run your loader again to apply it; automation remains paused.") end
+        end)
+    end)
+end
 button(perf,"Unload Aqua • End","Stop automation and restore changed settings.",unload)
 if win.SelectTab then win:SelectTab(1) end
 local drawerAttempts={}
