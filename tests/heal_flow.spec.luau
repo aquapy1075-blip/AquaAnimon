@@ -1,0 +1,163 @@
+return function(source)
+    source=source:gsub('\r\n','\n')
+    local checks=0
+    local function check(value,message) checks+=1;assert(value,message) end
+    local function extract(name)
+        local first=assert(source:find('function recovery.'..name..'(',1,true))
+        local last=assert(source:find('\nend',first,true))
+        return source:sub(first,last+3)
+    end
+    local full=assert(loadstring('local recovery={}\n'..extract('full')..'\nreturn recovery.full'))()
+    local function party() return {{hp=20,maxHp=20,moves={{pp=5,maxPp=5},{pp=10,maxPp=10}}}} end
+    check(full(party()),'full HP and PP accepted')
+    for _,value in ipairs({false,{},'unknown'}) do check(not full(value),'unknown party never counts as healed') end
+    local data=party();data[1].hp=19
+    check(not full(data),'partial HP is not recovered')
+    data=party();data[1].moves[1].pp=4
+    check(not full(data),'one usable move is not full PP')
+    data=party();data[1].maxHp=nil
+    check(not full(data),'missing HP cap cannot confirm healing')
+    data=party();data[1].moves[1].maxPp=nil
+    check(not full(data),'missing PP cap cannot confirm healing')
+    data=party();data[1].moves={}
+    check(not full(data),'missing move snapshot cannot confirm healing')
+    data=party();table.insert(data,{hp=0,maxHp=30,moves={{pp=5,maxPp=5}}})
+    check(not full(data),'all party members must recover, not just the selected slot')
+
+    local factory=assert(loadstring([[return function(ctx)
+        local active,paused=true,false
+        local opt={healZone='Town',healLocations={}}
+        local recovery={pending=true,home=ctx.home,enabled=function() return ctx.enabled~=false end}
+        local clock=0
+        local os={clock=function() return clock end}
+        local mt={}
+        local function vec(n) return setmetatable({X=n,Y=0,Z=0},mt) end
+        mt.__add=function(a,b) return vec(a.X+b.X) end
+        mt.__sub=function(a,b) return vec(a.X-b.X) end
+        mt.__mul=function(a,b) return type(a)=='number' and vec(a*b.X) or vec(a.X*b) end
+        mt.__index=function(a,k) if k=='Magnitude' then return math.abs(a.X) end end
+        local function cf(n) return setmetatable({Position=vec(n)},{__mul=function(a,b) return cf(a.Position.X+b.Position.X) end}) end
+        local CFrame={new=function(x) return cf(x) end,lookAt=function(pos) return cf(pos.X) end}
+        local Vector3={zero=vec(0)}
+        local function flat(a,b) return math.abs(a.X-b.X) end
+        local root={Position=vec(ctx.startInside and 1000 or -100),Anchored=false}
+        local hum={WalkSpeed=ctx.walkSpeed or 16,Health=100}
+        ctx.indoor=ctx.startInside or false
+        ctx.currentMap='origin'
+        ctx.events={};ctx.clicks=0
+        local function event(name) table.insert(ctx.events,name) end
+        hum.MoveTo=function(_,pos)
+            if pos.X==1035 then assert(hum.WalkSpeed<=16,'indoor walking must not use farm speed boost') end
+            if not ctx.blockWalk then root.Position=pos end
+            if pos.X==1000 and ctx.indoor and ctx.full then ctx.indoor=false;root.Position=vec(0);event('exit') end
+            if pos.X==1035 then event('walk-nurse') end
+        end
+        local nurse={Position=vec(1030),CFrame={LookVector=vec(1)}}
+        local detector={MaxActivationDistance=10}
+        local door={Position=vec(1000)}
+        local entrance={Parent=true,CFrame=cf(0),Position=vec(0)}
+        local world={SharedRooms={['Room(AniCenter)']={Nurse={HumanoidRootPart=nurse,ClickDetector=detector},AniDoor=door}},FindFirstChild=function() return nil end}
+        local player={Character={GetPivot=function() return cf(root.Position.X) end}}
+        player.GetAttribute=function(_,name)
+            if name=='InIndoorArea' then return ctx.indoor end
+            if name=='CurrentMap' then return ctx.currentMap end
+            if name=='InRaid' then return ctx.raid end
+        end
+        player.Character.PivotTo=function(_,target)
+            assert(not ctx.indoor,'no teleport allowed inside the healing room')
+            if target.Position.X==0 then
+                event('entrance')
+                if not ctx.noEntry then ctx.indoor=true;root.Position=vec(1000);event('entered') end
+            elseif target.Position.X==1035 then root.Position=target.Position;event('direct-nurse')
+            else root.Position=target.Position;event('home') end
+        end
+        local function at(x,...) for i=1,select('#',...) do x=x and x[select(i,...)];end;return x end
+        local function rig() return root,hum end
+        local function currentMap() return {Name=ctx.currentMap} end
+        local function inBattle() return false end
+        local function halt() event('halt') end
+        local function say(message) ctx.status=message end
+        local function notify(message) ctx.notice=message end
+        local function visible() return ctx.dialogue==true end
+        local pg={}
+        local trainers={debug=function(_,_,message) ctx.message=message end,continueText=function() event('dialogue') end}
+        local task={wait=function(seconds)
+            clock+=seconds or 0
+            if ctx.clickedAt and ctx.clicks>=(ctx.healAttempt or 1) and clock-ctx.clickedAt>=(ctx.healDelay or 5) and not ctx.neverHeal then
+                if not ctx.full then event('healed') end
+                ctx.full=true;ctx.dialogue=false
+            end
+        end}
+        recovery.confirmed=function(huntCheck) return ctx.full==true and (not huntCheck or huntCheck()) end
+        local function fireclickdetector()
+            assert((ctx.indoor or ctx.noRoute) and math.abs(root.Position.X-nurse.Position.X)<=10,'nurse interaction requires physical proximity')
+            ctx.clicks+=1;ctx.clickedAt=clock;ctx.dialogue=true;event('nurse')
+        end
+        local healMaps={Town='town'}
+        local function mapPath(dest) if ctx.noRoute then return nil end;return {} end
+        local function followMaps() error('healing must not route through map gates') end
+        local function healDoor() if not ctx.noRoute then return entrance end end
+        local Paths={CreatePath=function()
+            if ctx.pathError then error('simulated path service failure') end
+            return {Status='success',ComputeAsync=function() end,GetWaypoints=function() return {{Position=vec(ctx.indoor and (ctx.full and 1000 or 1035) or 0)}} end,Destroy=function() end}
+        end}
+        local Enum={PathStatus={Success='success'},PathWaypointAction={Jump='jump'}}
+        ]]..extract('directNurse')..'\n'..extract('perform')..'\n'..extract('run')..[[
+        return {run=function() return recovery.run(ctx.hunt and function() return true end or nil,ctx.hunt and function() return ctx.full end or nil) end,recovery=recovery}
+    end]]))()
+    local function index(events,name)
+        for i,event in ipairs(events) do if event==name then return i end end
+    end
+    local ctx={hunt=true}
+    local api=factory(ctx)
+    check(api.run(),'raid heal completes through actual entry, walking, nurse and exit')
+    check(index(ctx.events,'entrance')<index(ctx.events,'entered') and index(ctx.events,'entered')<index(ctx.events,'walk-nurse'),'enter before walking, never teleport to nurse')
+    check(index(ctx.events,'walk-nurse')<index(ctx.events,'nurse'),'walk before requesting dialogue')
+    check(index(ctx.events,'healed')<index(ctx.events,'exit') and index(ctx.events,'exit')<index(ctx.events,'home'),'confirmed heal precedes exit and direct return to raid')
+    check(not api.recovery.running and not ctx.indoor,'lock released only after the flow exits')
+    ctx={hunt=true,healDelay=30};api=factory(ctx)
+    check(api.run() and ctx.clicks==1,'slow heal waits for actual completion rather than leaving and retrying outside')
+    ctx={hunt=true,neverHeal=true};api=factory(ctx)
+    check(not api.run() and ctx.indoor and not index(ctx.events,'exit') and not index(ctx.events,'home'),'failed heal stays inside and cannot return to raid')
+    check(api.recovery.retry.owner=='raid' and not api.recovery.failed and not api.recovery.running,'raid failure schedules its own retry, not farm Auto Heal toggle')
+    ctx.neverHeal=false
+    check(api.run() and index(ctx.events,'home')~=nil and api.recovery.retry==nil,'retry resumes inside and returns to original outside snapshot')
+    ctx={hunt=true,noEntry=true};api=factory(ctx)
+    check(not api.run() and ctx.clicks==0 and not index(ctx.events,'walk-nurse'),'unconfirmed door entry never touches nurse')
+    ctx={hunt=true,blockWalk=true};api=factory(ctx)
+    check(not api.run() and ctx.clicks==0 and ctx.indoor,'blocked walking never falls back to teleport')
+    ctx={hunt=true,startInside=true};api=factory(ctx)
+    check(api.run() and not index(ctx.events,'entrance'),'already inside resumes without going outside first')
+    ctx={hunt=true,startInside=true,full=true};api=factory(ctx)
+    check(api.run() and ctx.clicks==0 and index(ctx.events,'exit'),'already healed inside still exits before returning to raid')
+    ctx={};api=factory(ctx)
+    check(api.run() and not api.recovery.pending,'ordinary autoheal without home reports success and releases pending')
+    ctx={hunt=true,noRoute=true};api=factory(ctx)
+    check(api.run() and ctx.clicks==1 and not index(ctx.events,'entrance') and index(ctx.events,'direct-nurse'),'cave without an AniCenter restores direct nurse healing, not an unstreamed entrance')
+    check(index(ctx.events,'healed')<index(ctx.events,'home'),'direct cave heal confirms full party before returning to the original raid point')
+    ctx={hunt=true,noRoute=true,neverHeal=true};api=factory(ctx)
+    check(not api.run() and not index(ctx.events,'home'),'direct nurse timeout never returns an unhealed team to raid')
+    ctx={hunt=true};api=factory(ctx);api.recovery.running=true
+    check(not api.run() and #ctx.events==0,'second healer cannot start during the first')
+    ctx={hunt=true,pathError=true};api=factory(ctx)
+    check(not api.run() and not api.recovery.running and api.recovery.retry.owner=='raid','path exceptions release the owner and schedule raid retry')
+    ctx={hunt=true,raid=true};api=factory(ctx)
+    check(not api.run() and #ctx.events==0 and not api.recovery.running,'cannot enter a healing flow during a raid')
+    ctx={hunt=true,full=true};api=factory(ctx)
+    check(api.run() and #ctx.events==0,'already full outdoors does not enter nurse house unnecessarily')
+    ctx={hunt=true,enabled=false,walkSpeed=60};api=factory(ctx)
+    check(api.run(),'raid healing runs with farm Auto Heal off and normalizes indoor walk speed')
+
+    local prepareFirst=assert(source:find('local function prepare(b,profile,valid',1,true))
+    local prepare=source:sub(prepareFirst,assert(source:find('function H.pick',prepareFirst,true))-1)
+    check(not prepare:find('PivotTo(home)',1,true),'raid prepare cannot duplicate or prematurely perform the healing return teleport')
+    local updateFirst=assert(source:find('local function update()',1,true))
+    local update=source:sub(updateFirst)
+    check(update:find('if recovery.running then return end',1,true)<update:find('if trainers.hunt.tick()',1,true),'heal owns movement before hunt, dialogue and farming updates')
+    check(update:find('if not player:GetAttribute("InIndoorArea") and (not recovery.home',1,true)~=nil,'never record the shared nurse room as an outdoor return position')
+    check(not extract('perform'):find('directHeal',1,true),'no remote-only heal fallback outside a real AniCenter visit')
+    check(not extract('perform'):find('followMaps(',1,true),'healing outbound and return never visit a chain of map gates')
+    check(not update:find('staying inside; toggle Auto Heal',1,true),'raid errors never demand the unrelated farm Auto Heal toggle')
+    check(not extract('perform'):find('opt.healLocations[',1,true),'cached coordinates cannot substitute for a loaded and confirmed heal map')
+    return {passed=checks}
+end

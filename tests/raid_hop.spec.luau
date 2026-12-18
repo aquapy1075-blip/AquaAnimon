@@ -1,0 +1,188 @@
+return function(source)
+    source=source:gsub("\r\n","\n")
+    local checks=0
+    local function check(value,message) checks+=1;assert(value,message) end
+    local function section(first,last)
+        local start=assert(source:find(first,1,true))
+        return source:sub(start,assert(source:find(last,start,true))-1)
+    end
+    local availabilitySource=section("function trainers.remoteRaidAvailability(","local loaded,loadError=")
+    local rules=assert(loadstring("local trainers={}\n"..availabilitySource.."\nreturn trainers"))()
+    local availability=rules.remoteRaidAvailability
+    check(availability(nil)=="unknown","missing state is not absence")
+    check(availability({})=="unknown","incomplete state is not absence")
+    check(availability({active=false})=="unavailable","explicit inactive state authorizes checking other bosses")
+    check(availability({active=true})=="available","normal active raid remains available")
+    check(availability({active=true,kind="event"})=="unavailable","event raid cannot be opened remotely")
+    check(availability({active=false,noticeOnly=true})=="unknown","announcements never replace state")
+    check(availability({active=0})=="unknown","malformed active field is not absence")
+    for _,result in ipairs({'win','lost','timeout'}) do
+        check(availability({active=true,result=result})=='unavailable','completed personal raid is not joinable even while its world totem remains active')
+        check(availability({active=true,result=result,noticeOnly=true})=='unknown','announcement cannot mark a raid completed')
+    end
+    check(availability({active=true,result=false})=='available','false outcome is not a completed raid')
+    check(availability({active=true,result=''})=='available','empty outcome is not a completed raid')
+
+    local reader=section("    local function raidClientState(","    local function remoteBossKey()")
+    local readerFactory=assert(loadstring([[return function(ctx,trainers)
+        local H={}
+        local event={OnClientEvent={}}
+        local rs={RaidRemotes={Raid_State=event,Raid_LobbyTick=event}}
+        local raidInCombat
+        local player={UserId=1}
+        local game={GetService=function() return {Modules={BattleGuiModules={RaidFx=ctx.fx}}} end}
+        local function require(module) return module end
+        local function at(x,...) for i=1,select('#',...) do x=x and x[select(i,...)];end;return x end
+        local function getconnections() ctx.scans+=1;return ctx.connections end
+        local debug={
+            getinfo=function(fn) return {source=ctx.sources[fn]} end,
+            getupvalues=function(fn) return ctx.values[fn] end,
+            getupvalue=function(fn,index) return ctx.values[fn][index] end,
+        }
+        ]]..reader..[[
+        return {read=remoteRaidState,combat=raidInCombat}
+    end]]))()
+    local own,foreign=function() end,function() end
+    local state={active=false}
+    local ctx={scans=0,connections={{Function=foreign},{Function=own}},
+        sources={[foreign]="=OtherScript",[own]="=Players.Test.PlayerScripts.Raids.RaidClient"},
+        values={[foreign]={{active=true}},[own]={[1]={ENABLED=true},[5]=state}}}
+    local readerApi=readerFactory(ctx,rules)
+    local read=readerApi.read
+    check(read()==state and ctx.scans==1,"bootstrap current state from the game's handler, including sparse upvalues")
+    ctx.values[own][5]={active=true,kind="normal"}
+    check(read()==ctx.values[own][5] and ctx.scans==1,"cached reader follows the current cell, not an old packet")
+    ctx.values[own][5]={noticeOnly=true,active=false}
+    check(read()==nil,"invalid packet does not borrow another script's active flag")
+    ctx.values[own][7]={lastTick={finished=true,battling=true,members={{userId=1,fighting=true}}}}
+    check(readerApi.combat(),"bootstrap an already running raid even if no new lobby ticks arrive")
+    ctx.values[own][7]={lastTick={finished=true,battling=true,members={{userId=1,fighting=false},{userId=2,fighting=true}}}}
+    check(not readerApi.combat(),"local finish is observed through the game's current arena cell")
+    ctx.values[own][7]=nil
+    check(not readerApi.combat(),"cleared arena cell cannot keep an old fight alive")
+    ctx.fx={active=function() return true end,spectating=function() return false end}
+    check(readerApi.combat(),"active RaidFx proves combat even when lobby finished before any fighting tick")
+    ctx.fx.active=function() return false end
+    ctx.values[own][7]={lastTick={finished=true,battling=true,members={{userId=1,fighting=true}}}}
+    check(not readerApi.combat(),"finished RaidFx overrides stale fighting packets")
+    ctx.fx.active=function() return true end
+    ctx.fx.spectating=function() return true end
+    check(not readerApi.combat(),"spectating another raid member never starts our macro")
+    ctx.fx.spectating=function() return false end
+    for _,boss in ipairs({'Raid','Dabura','Giant'}) do
+        check(readerApi.combat(),boss.." uses the same active RaidFx lifetime")
+    end
+
+    local target=section("    local function raidTarget(valid)","    local timer=page:Paragraph(")
+    local targetFactory=assert(loadstring([[return function(ctx,rules)
+        local H={}
+        local trainers={remoteRaidAvailability=rules.remoteRaidAvailability,
+            raidBossKey=function(name) if name=='Ant King' then return 'Raid/Ant King' end end}
+        local game={GetService=function() return {Data={AnimonData={}}} end}
+        local function at(x,...) for i=1,select('#',...) do x=x and x[select(i,...)];end;return x end
+        local function require() ctx.requires+=1;return {Anidex={[123]={name='Ant King'},[456]={name='Unknown'}}} end
+        local function remoteRaidState() return ctx.packet end
+        local function waitUntil(test) return test() end
+        ]]..target..[[
+        return raidTarget
+    end]]))()
+    local tc={packet={active=false},requires=0}
+    local getTarget=targetFactory(tc,rules)
+    local key,reason,status=getTarget(function() return true end)
+    check(key==nil and status=='unavailable' and tc.requires==0,"no-raid check needs neither Anidex nor Remote Raid Pass")
+    tc.packet={active=true,speciesId=123}
+    check(getTarget(function() return true end)=='Raid/Ant King',"identify active boss directly from server speciesId")
+    tc.packet={active=true,speciesId=123,result='win'}
+    key,reason,status=getTarget(function() return true end)
+    check(key==nil and status=='unavailable','already defeated boss never enters heal or Remote Raid Pass preparation again')
+    tc.packet={active=true,speciesId=123}
+    check(getTarget(function() return true end)=='Raid/Ant King' and tc.requires==1,"cache Anidex without caching an old boss")
+    tc.packet={active=true,speciesId=456}
+    key,reason,status=getTarget(function() return true end)
+    check(key==nil and status==nil,"unknown boss never looks like no raid")
+    tc.packet=nil
+    key,reason,status=getTarget(function() return true end)
+    check(key==nil and status==nil,"missing server state cannot authorize hop")
+    check(getTarget(function() return false end)==nil,"cancelled target checks do not open anything")
+    check(not target:find('UseRemoteRaid',1,true) and not target:find('openRemote(',1,true),"boss detection never opens the pass")
+
+    local cycle=section("    local function cycle(sig)","    function H.releaseDisabled()")
+    local cycleFactory=assert(loadstring([[return function(ctx)
+        local opt=ctx.opt
+        local H={meteorRound=0}
+        local trainers={}
+        local active,paused=true,false
+        local defs={Dabura={flag='huntDabura',map='lair'},Raid={flag='huntRaid',remote=true},Giant={flag='huntGiant',map='island'}}
+        local drops={watch=function() return false end}
+        local player={GetAttribute=function() return nil end}
+        local function inBattle() return false end
+        local function signature() return 'test' end
+        local function meteorActive() return ctx.meteor end
+        local function key(b) return b..'/saved' end
+        local function log(message) table.insert(ctx.logs,message) end
+        local function raidTarget() ctx.opens+=1;if ctx.remote=='available' then return 'Raid/saved' end;return nil,'not revealed',ctx.remote end
+        local function closeRemote() ctx.closes+=1;return not ctx.closeFailed end
+        local function prepare(b) table.insert(ctx.prepared,b) end
+        local function mapPath() return {} end
+        local function followMaps() return true end
+        local function currentMap() return {Name='island'} end
+        local function scan(b) return ctx.spots[b] or false end
+        local function waitUntil(test) return test() end
+        local task={wait=function() end}
+        ]]..cycle..[[
+        return {run=function() cycle('test') end,hunt=H}
+    end]]))()
+    local function run(remote,giant,extra)
+        local ctx={remote=remote,opt={huntRaid=true,huntDabura=true,huntGiant=giant,huntHop=true,raidProfiles={['Raid/saved']={},['Giant/saved']={}}},
+            meteor=false,logs={},opens=0,closes=0,prepared={},spots={}}
+        for k,v in pairs(extra or {}) do ctx[k]=v end
+        local api=cycleFactory(ctx);api.run();return ctx,api.hunt
+    end
+    local c,h=run('unavailable',false)
+    check(h.wantHop=='test' and h.hopMeteor==false and c.closes==1,"no raid and no meteor reaches hop scheduling")
+    c,h=run('unavailable',true)
+    check(h.wantHop=='test',"all enabled bosses absent allows hop")
+    c,h=run('unavailable',true,{spots={Giant={}}})
+    check(h.wantHop==nil and c.prepared[1]=='Giant',"missing remote raid does not skip an available Giant")
+    c,h=run('available',true)
+    check(h.wantHop==nil and c.prepared[1]=='Raid' and c.closes==0,"available raid keeps original preparation path")
+    c,h=run('unknown',false)
+    check(h.wantHop==nil and c.closes==0,"unrevealed or loading raid never means absent")
+    c,h=run('unavailable',false,{closeFailed=true})
+    check(h.wantHop==nil,"cannot hop with an unclosed remote preview")
+    c,h=run('unavailable',false,{opt={huntRaid=true,huntHop=false,raidProfiles={}}})
+    check(h.wantHop==nil,"Auto Hop off remains respected")
+    c,h=run('unavailable',false,{meteor=true,spots={Dabura={}},opt={huntRaid=true,huntDabura=true,huntHop=true,raidProfiles={['Dabura/saved']={}}}})
+    check(h.wantHop==nil and c.prepared[1]=='Dabura' and c.opens==0,"active meteor keeps Dabura priority")
+    local queueSource=section('function trainers.queueLoader(','function trainers.coopNote(')
+    local queueTest=assert(loadstring([[local trainers={version='v2.2.22',hunt={}}
+        local calls=0
+        local captured
+        local function queue_on_teleport(code) calls+=1;captured=code end
+        ]]..queueSource..[[
+        assert(trainers.queueLoader())
+        assert(trainers.queueLoader())
+        return captured,calls
+    ]]))
+    local queued,calls=queueTest()
+    check(calls==1,'only one next-teleport loader is queued per controller')
+    check(loadstring(queued)~=nil,'formatted post-teleport loader compiles')
+    check(queued:find('and not atLeast then',1,true)~=nil,'post-teleport loader does not downgrade a newer build')
+    check(queued:find('FindFirstChild("Data")',1,true)~=nil and queued:find('readfile(path)',1,true)~=nil,'post-teleport loader waits for data and prefers the matching local build')
+    local compileQueued=assert(loadstring([[return function(build)
+        local loads=0
+        local game={GameId=9936837729,Players={LocalPlayer={}},IsLoaded=function() return true end,GetService=function() return {FindFirstChild=function() return {} end} end}
+        local task={wait=function() end}
+        local function getgenv() return {AquaAnimonStatus=function() if build then return {build=build} end end} end
+        local function isfile() return true end
+        local function readfile() return 'return true' end
+        local function loadstring() return function() loads+=1 end end
+        ]]..queued..[[
+        return loads
+    end]]))()
+    for _,build in ipairs({'v2.2.22','v2.2.23','v2.2.99','v2.3.0','v3.0.0'}) do
+        check(compileQueued(build)==0,'same/newer '..build..' cannot be overwritten by a v22 teleport queue')
+    end
+    check(compileQueued('v2.2.21')==1 and compileQueued(nil)==1,'older or missing controllers are loaded once')
+    return {passed=checks}
+end

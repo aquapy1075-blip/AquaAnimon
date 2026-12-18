@@ -33,7 +33,28 @@ end
 
 -- Aqua | Anímon • Real / WindUI
 -- RightShift opens the menu. F8 pauses. End unloads.
+if not game:IsLoaded() then game.Loaded:Wait() end
 assert(game.GameId == 9936837729, "Only available in Anímon")
+do
+    local players=game:GetService("Players")
+    local storage=game:GetService("ReplicatedStorage")
+    local function loaded()
+        local player=players.LocalPlayer
+        local data=storage:FindFirstChild("Data")
+        local modules=storage:FindFirstChild("Modules")
+        local remotes=storage:FindFirstChild("Remotes")
+        return player and player:FindFirstChild("PlayerGui")
+            and data and data:FindFirstChild("AnimonData")
+            and modules and modules:FindFirstChild("BattleGuiModules")
+            and remotes and remotes:FindFirstChild("RaidRemotes")
+    end
+    local deadline=os.clock()+120
+    while not loaded() do
+        assert(os.clock()<deadline,"Animon data is still loading; run the loader again after joining")
+        task.wait(.5)
+    end
+    task.wait(2)
+end
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local Gui = game:GetService("GuiService")
@@ -69,10 +90,11 @@ local function currentMap()
     return at(world,"Maps",player:GetAttribute("CurrentMap") or "")
 end
 local function battleUI() return at(pg,"Battle","Battle UI","Battle UI") end
+local raidInCombat
 local function inBattle()
     local battling=player:GetAttribute("InBattle")==true
     -- The raid keeps the battle screen mounted between lobby, fight and ceremony.
-    if player:GetAttribute("InRaid")==true then return battling end
+    if player:GetAttribute("InRaid")==true then return battling or (raidInCombat~=nil and raidInCombat()) end
     return battling or visible(battleUI())
 end
 local function mainUI(name) return at(pg,"Menus","MenuGui","MainGui",name) end
@@ -80,7 +102,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.16",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.25",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -286,6 +308,19 @@ function trainers.raidLineupMatches(lobby,refs)
     if type(lobby)~="table" or type(lobby.lineup)~="table" or #lobby.lineup~=#refs then return false end
     for i,ref in ipairs(refs) do if lobby.lineup[i]~=ref then return false end end
     return true
+end
+function trainers.remoteRaidAvailability(packet)
+    if type(packet)~="table" or packet.noticeOnly then return "unknown" end
+    if packet.result=="win" or packet.result=="lost" or packet.result=="timeout" then return "unavailable" end
+    if packet.active==false or (packet.active==true and packet.kind=="event") then return "unavailable" end
+    return packet.active==true and "available" or "unknown"
+end
+function trainers.raidPacketFighting(packet,userId)
+    if type(packet)~="table" or packet.finished~=true or packet.battling~=true or type(packet.members)~="table" then return false end
+    for _,member in ipairs(packet.members) do
+        if type(member)=="table" and tonumber(member.userId)==userId then return member.fighting==true end
+    end
+    return false
 end
 local loaded,loadError=pcall(loadConfig)
 if not loaded then warn("[Aqua] "..tostring(loadError)) end
@@ -676,6 +711,26 @@ function recovery.checkParty()
     if not remote then return nil end
     local ok,party=pcall(function() return remote:InvokeServer() end)
     if ok and type(party)=="table" then return recovery.needs(party,opt.healSlot) end
+end
+function recovery.full(party)
+    if type(party)~="table" or #party<1 or #party>5 then return false end
+    for _,unit in ipairs(party) do
+        if type(unit)~="table" then return false end
+        local hp,maxHp=tonumber(unit.hp),tonumber(unit.maxHp)
+        if not hp or not maxHp or maxHp<=0 or hp~=maxHp or type(unit.moves)~="table" or #unit.moves<1 then return false end
+        for _,move in ipairs(unit.moves) do
+            if type(move)~="table" then return false end
+            local pp,maxPp=tonumber(move.pp),tonumber(move.maxPp)
+            if not pp or not maxPp or maxPp<0 or pp~=maxPp then return false end
+        end
+    end
+    return true
+end
+function recovery.confirmed(huntCheck)
+    local remote=at(game:GetService("ReplicatedStorage"),"Remotes","AniCenterRemotes","AniCenter_GetParty")
+    if not remote then return false end
+    local ok,party=pcall(function() return remote:InvokeServer() end)
+    return ok and recovery.full(party) and (not huntCheck or huntCheck()==true)
 end
 function recovery.preflight()
     if not recovery.enabled() or inBattle() or player:GetAttribute("InRaid") then return false end
@@ -1213,7 +1268,7 @@ local function battleStep()
         say("Using "..tostring(move:GetAttribute("MoveId")))
         if click(move,function() return safe() and (movePP(move) or 0)>0 end) and sent then sent() end
     else
-        say("Waiting for Fight")
+        say(kind=="raid" and "Raid • waiting for next turn" or "Waiting for Fight")
         click(dualFight or at(b,"Buttons","Fight"),safe)
     end
 end
@@ -1979,6 +2034,12 @@ local function restoreMove()
     if attach then attach:Destroy(); attach=nil end
 end
 local function movement()
+    if recovery.running then
+        restoreMove()
+        local _,h=rig()
+        if h and h.WalkSpeed>16 then h.WalkSpeed=16 end
+        return
+    end
     if not (opt.fly or opt.noclip or opt.speed or savedHum or drive or next(collisions)) then return end
     local root,h=rig()
     if not root or not h or not ready() or inBattle() or h.Health<=0 then restoreMove(); return end
@@ -4743,10 +4804,34 @@ function trainers.queueLoader()
     if trainers.hunt.queued then return true end
     local queue=queue_on_teleport or queue_on_tp
     if type(queue)~="function" then return false end
-    local ok,result=pcall(queue,[[repeat task.wait(1) until game:IsLoaded() and game.Players.LocalPlayer
-if game.GameId==9936837729 and not getgenv().AquaAnimonStatus then
+    local queued=([[repeat task.wait(1) until game:IsLoaded() and game.Players.LocalPlayer
+    and game:GetService("ReplicatedStorage"):FindFirstChild("Data")
+    and game:GetService("ReplicatedStorage"):FindFirstChild("Modules")
+    and game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+local expected=%q
+local env=getgenv()
+local ok,status=pcall(function() return env.AquaAnimonStatus and env.AquaAnimonStatus() end)
+local current={}
+local wanted={}
+if ok and type(status)=="table" and type(status.build)=="string" then
+    for n in status.build:gmatch("%%d+") do table.insert(current,tonumber(n)) end
+end
+for n in expected:gmatch("%%d+") do table.insert(wanted,tonumber(n)) end
+local atLeast=#current==3 and #wanted==3
+if atLeast then
+    for i=1,3 do
+        if current[i]~=wanted[i] then atLeast=current[i]>wanted[i]; break end
+    end
+end
+if game.GameId==9936837729 and not atLeast then
+    local path="AquaAnimon-hopfix-"..expected..".luau"
+    if type(isfile)=="function" and isfile(path) then
+        loadstring(readfile(path))()
+    else
     loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaAnimon/main/AquaAnimon.luau"))()
-end]])
+    end
+end]]):format(trainers.version)
+    local ok,result=pcall(queue,queued)
     if ok and result~=false then trainers.hunt.queued=true; return true end
     return false
 end
@@ -5102,85 +5187,194 @@ end
 button(travelPage,"Teleport to Ancient Giant","Dawn Island • Stops farming, quests and collection.",function() trainers.bossTravel(true) end)
 button(travelPage,"Teleport to Dabura","Meteor Crash • Secret Lair via Sukuna Cave. Stops farming, quests and collection.",function() trainers.bossTravel(false) end)
 
-function recovery.run(huntValid,huntCheck)
+function recovery.directNurse(allowed,huntCheck)
+    local room=at(world,"SharedRooms","Room(AniCenter)")
+    local nurse=at(room,"Nurse","HumanoidRootPart")
+    local detector=at(room,"Nurse","ClickDetector")
+    if not nurse or not detector then return false end
+    for attempt=1,3 do
+        if not allowed() then return false end
+        local pos=nurse.Position+nurse.CFrame.LookVector*math.min(5,detector.MaxActivationDistance-1)
+        player.Character:PivotTo(CFrame.lookAt(pos,nurse.Position))
+        task.wait(.1)
+        if not allowed() then return false end
+        local r,h=rig()
+        if not r or not h then return false end
+        local sent=false
+        if (r.Position-nurse.Position).Magnitude<=detector.MaxActivationDistance then sent=pcall(fireclickdetector,detector) end
+        trainers.debug("Heal","direct-nurse"..attempt,"Direct nurse visit "..attempt.."/3",not sent)
+        local deadline=os.clock()+50
+        local nextClick,nextCheck=0,0
+        local fullAt
+        repeat
+            if not allowed() then return false end
+            local now=os.clock()
+            local bubble=at(pg,"World","DialogueBubble","Bubble")
+            if now>=nextCheck then
+                nextCheck=now+1
+                if recovery.confirmed(huntCheck) then fullAt=fullAt or now else fullAt=nil end
+            end
+            if visible(bubble) and now>=nextClick then trainers.continueText(bubble); nextClick=now+1.25 end
+            if fullAt and now-fullAt>=1 and not visible(bubble) and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") then return true end
+            if not visible(bubble) and not fullAt and (r.Position-nurse.Position).Magnitude>30 then break end
+            task.wait(.1)
+        until os.clock()>deadline
+    end
+    return false
+end
+function recovery.perform(huntValid,huntCheck)
     local origin=currentMap()
     local root=rig()
-    local home=recovery.home
+    local home=huntValid and recovery.visit and recovery.visit.home or (not huntValid and recovery.home)
+    local label=huntValid and "Raid Heal" or "Auto Heal"
+    local function phase(text)
+        recovery.phase=label.." • "..text
+        say(recovery.phase)
+    end
     local function allowed()
         return active and not paused and ((huntValid and huntValid()) or (not huntValid and recovery.enabled())) and not inBattle() and not player:GetAttribute("InRaid")
     end
-    local function waitFor(check,seconds)
+    local function waitFor(check,seconds,interval)
         local deadline=os.clock()+seconds
         repeat
             if not allowed() then return false end
             if check() then return true end
-            task.wait(.2)
+            task.wait(interval or .2)
         until os.clock()>deadline
         return false
     end
     if not origin or not root or not allowed() then return end
-    if huntCheck and huntCheck() then
+    local alreadyFull=recovery.confirmed(huntCheck)
+    if alreadyFull and not player:GetAttribute("InIndoorArea") then
         trainers.debug("Heal","full","Party already recovered")
+        if not huntCheck then recovery.pending=false; recovery.checkAt=nil; recovery.last=os.clock() end
         return true
     end
-    local room=at(world,"SharedRooms","Room(AniCenter)")
-    local nurse=at(room,"Nurse","HumanoidRootPart")
-    local detector=at(room,"Nurse","ClickDetector")
-    local door=at(room,"AniDoor")
-    local remotes=at(game:GetService("ReplicatedStorage"),"Remotes","AniCenterRemotes")
-    local healRequest=remotes and remotes:FindFirstChild("AniCenter_HealRequest")
-    local healPlain=remotes and remotes:FindFirstChild("AniCenter_Heal")
-    local function directHeal()
-        if healRequest and healRequest:IsA("RemoteFunction") then
-            local ok,result=pcall(function() return healRequest:InvokeServer() end)
-            if ok and result==true then return true end
-        end
-        if healPlain and healPlain:IsA("RemoteEvent") then
-            return pcall(function() healPlain:FireServer() end)
-        end
-        return false
+    halt()
+    local function roomParts()
+        local room=at(world,"SharedRooms","Room(AniCenter)")
+        return at(room,"Nurse","HumanoidRootPart"),at(room,"Nurse","ClickDetector"),at(room,"AniDoor")
     end
-    if not nurse or not detector then
-        trainers.debug("Heal","missing","AniCenter nurse or detector is not loaded",true)
-        return
+    local function inside()
+        local r=rig()
+        local nurse=roomParts()
+        return player:GetAttribute("InIndoorArea")==true and r and nurse and (r.Position-nurse.Position).Magnitude<160
     end
-    local r,h=rig()
-    if not r or not h or h.WalkSpeed<=0 or r.Anchored or player:GetAttribute("InCutscene") then return end
-    local nursePos=nurse.Position+nurse.CFrame.LookVector*5
-    trainers.debug("Heal","direct","Teleporting directly to AniCenter nurse")
-    player.Character:PivotTo(CFrame.lookAt(nursePos,nurse.Position))
+    -- Caves have no streamed outdoor AniCenter. Keep the original shared-nurse
+    -- visit there; requiring a door in an unloaded map can never succeed.
+    if not inside() and not healDoor(origin) then
+        phase("direct nurse recovery")
+        if not recovery.directNurse(allowed,huntCheck) then return false,"Direct nurse heal not yet confirmed" end
+        trainers.debug("Heal","ok","Full party HP and PP confirmed (direct nurse)")
+        if home and home.cf then
+            if not allowed() then return false end
+            phase("returning directly")
+            player.Character:PivotTo(home.cf)
+            if not waitFor(function() local r=rig(); return r and (r.Position-home.cf.Position).Magnitude<15 end,8) then return false end
+        end
+        if not huntValid then
+            recovery.checkAt,recovery.home=nil,nil
+            recovery.pending,recovery.locked=false,false
+            recovery.last=os.clock()
+        end
+        return true
+    end
+    local function walkTo(pos,arrived,seconds)
+        local r,h=rig()
+        if not r or not h or not inside() or not allowed() then return false end
+        local path=Paths:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=4})
+        local ok=pcall(function() path:ComputeAsync(r.Position,pos) end)
+        local points=ok and path.Status==Enum.PathStatus.Success and path:GetWaypoints() or {{Position=pos}}
+        path:Destroy()
+        if #points>64 then return false end
+        local deadline=os.clock()+seconds
+        for index,point in ipairs(points) do
+            if not allowed() or not inside() then return false end
+            if point.Action==Enum.PathWaypointAction.Jump then h.Jump=true end
+            local nextMove=0
+            local reached=waitFor(function()
+                local current,hum=rig()
+                if arrived and arrived() then return true end
+                if not current or not hum or current~=r or not inside() then return false end
+                if (not arrived or index<#points) and flat(current.Position,point.Position)<2 and math.abs(current.Position.Y-point.Position.Y)<6 then return true end
+                if hum.WalkSpeed>0 and not current.Anchored and not player:GetAttribute("InCutscene") and os.clock()>=nextMove then
+                    if hum.WalkSpeed>16 then hum.WalkSpeed=16 end
+                    nextMove=os.clock()+.75
+                    hum:MoveTo(point.Position)
+                end
+                return false
+            end,math.max(0,math.min(8,deadline-os.clock())),.05)
+            if not reached or os.clock()>deadline then h:MoveTo(r.Position); return false end
+            if arrived and arrived() then h:MoveTo(r.Position); return true end
+        end
+        h:MoveTo(r.Position)
+        return not arrived or arrived()
+    end
+    if not inside() then
+        if player:GetAttribute("InIndoorArea") then
+            trainers.debug("Heal","other-room","Exit the current room before healing",true)
+            return false
+        end
+        phase("finding entrance")
+        local m=currentMap()
+        local entrance=m and healDoor(m)
+        local entryCF=entrance and entrance.CFrame
+        if not entryCF then return false,"Loaded heal map has no AniCenter entrance" end
+        phase("entering AniCenter")
+        trainers.debug("Heal","entrance","Teleporting to AniCenter entrance")
+        for attempt=1,3 do
+            if not allowed() then return false end
+            if inside() then break end
+            player.Character:PivotTo(entryCF*CFrame.new(0,1,attempt==1 and 0 or 5))
+            local r,h=rig()
+            if r then r.AssemblyLinearVelocity=Vector3.zero end
+            if h and attempt>1 then h:MoveTo(entryCF.Position) end
+            if waitFor(inside,12) then break end
+        end
+        if not inside() then trainers.debug("Heal","enter-failed","AniCenter entry not confirmed; nurse untouched",true); return false end
+    end
+    phase("waiting for indoor movement")
     if not waitFor(function()
-        local current,hum=rig()
-        return current and hum and hum.WalkSpeed>0 and not current.Anchored and (current.Position-nurse.Position).Magnitude<=15
-    end,12) then
-        trainers.debug("Heal","direct-failed","Direct nurse teleport did not reach AniCenter",true)
-        return
-    end
-    local healed=false
-    for attempt=1,3 do
+        local r,h=rig()
+        local nurse,detector=roomParts()
+        return inside() and nurse and detector and r and h and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene")
+    end,20) then return false end
+    local nurse,detector,door=roomParts()
+    local healed=alreadyFull
+    for attempt=1,alreadyFull and 0 or 3 do
         if not allowed() then return end
-        local pos=nurse.Position+nurse.CFrame.LookVector*(attempt==1 and 4 or 7)
+        phase("walking to nurse")
+        local distanceLimit=math.min(7,detector.MaxActivationDistance-1)
+        if distanceLimit<2 then return false end
+        local pos=nurse.Position+nurse.CFrame.LookVector*math.min(5,distanceLimit)
         local r,h=rig()
         if not r or not h then return end
-        h:MoveTo(pos)
-        if not waitFor(function() return (r.Position-pos).Magnitude<2 end,4) then
-            if not allowed() then return end
-            player.Character:PivotTo(CFrame.lookAt(pos,nurse.Position))
+        if not walkTo(pos,function() local current=rig(); return current and (current.Position-nurse.Position).Magnitude<=distanceLimit end,30) then
+            trainers.debug("Heal","walk-failed","Nurse walking path blocked; staying inside",true)
+            return false
         end
-        task.wait(2)
+        task.wait(.5)
         if not allowed() then return end
-        say("Auto Heal • nurse "..attempt.."/3")
+        phase("nurse "..attempt.."/3")
         local distance=(r.Position-nurse.Position).Magnitude
         local ok,result=false,"out of range"
-        if distance<=detector.MaxActivationDistance then ok,result=pcall(fireclickdetector,detector) end
+        if inside() and distance<=detector.MaxActivationDistance then ok,result=pcall(fireclickdetector,detector) end
         local sent=ok and result~=false
         trainers.debug("Heal","nurse"..attempt,string.format("Nurse %d/3 • %.1f studs • ",attempt,distance)..(sent and "waiting for dialogue" or tostring(result)),not sent)
         local started=false
         local quiet=os.clock()
         local nextClick=quiet+1
+        local nextCheck=quiet+1
+        local confirmedAt
         waitFor(function()
             local bubble=at(pg,"World","DialogueBubble","Bubble")
             local now=os.clock()
+            if not inside() then return true end
+            if now>=nextCheck then
+                nextCheck=now+1
+                if recovery.confirmed(huntCheck) then confirmedAt=confirmedAt or now else confirmedAt=nil end
+            end
+            if confirmedAt and now-confirmedAt>=1 and not visible(bubble) and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") then return true end
             if visible(bubble) then
                 started=true
                 if now>=nextClick then
@@ -5190,85 +5384,68 @@ function recovery.run(huntValid,huntCheck)
                 quiet=now
             elseif h.WalkSpeed<=0 or r.Anchored or player:GetAttribute("InCutscene") then
                 quiet=now
-            elseif now-quiet>(started and 4 or 8) then return true end
+            elseif not started and now-quiet>10 then return true end
             return false
-        end,sent and 35 or 1)
+        end,sent and 55 or 1)
         if not allowed() then return end
-        if (huntCheck and huntCheck()) or (not huntCheck and recovery.checkParty()==false) then trainers.debug("Heal","ok","Party recovery confirmed"); healed=true; break end
-        if not started then
-            local directOk=directHeal()
-            trainers.debug("Heal","direct"..attempt,directOk and "Nurse dialogue stalled, used AniCenter remotes" or "Direct heal remote refused",not directOk)
-            task.wait(1)
-            if not allowed() then return end
-            if (huntCheck and huntCheck()) or (not huntCheck and recovery.checkParty()==false) then trainers.debug("Heal","ok","Party recovery confirmed (direct)"); healed=true; break end
-        end
+        if inside() and confirmedAt and os.clock()-confirmedAt>=1 and recovery.confirmed(huntCheck) and not visible(at(pg,"World","DialogueBubble","Bubble"))
+            and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") then trainers.debug("Heal","ok","Full party HP and PP confirmed"); healed=true; break end
         trainers.debug("Heal","retry"..attempt,started and "Party recovery not confirmed" or "No nurse dialogue",true)
         task.wait(3)
     end
-    if huntCheck then return healed end
     if not healed then
-        recovery.failed=true
-        say("Auto Heal • nurse failed, farming paused")
-        notify("Healing not confirmed. Check the nurse and toggle Auto Heal to retry.")
-        return
+        return false,"Full HP/PP not confirmed; retrying nurse inside"
     end
     if not allowed() then return end
+    if inside() then
+        if not door then return false end
+        phase("leaving AniCenter")
+        if not walkTo(door.Position,function() return not player:GetAttribute("InIndoorArea") end,30) then
+            if player:GetAttribute("InIndoorArea") then return false end
+        end
+        if not waitFor(function() return not player:GetAttribute("InIndoorArea") end,20) then return false end
+        if not waitFor(function() local r,h=rig(); return r and h and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") end,15) then return false end
+    end
     if not home then
-        trainers.debug("Heal","no-return","Heal complete • no farm return point saved")
+        trainers.debug("Heal","no-return","Heal complete • visit began inside, no outside return point")
+        if huntValid then return recovery.confirmed(huntCheck) end
         recovery.checkAt=nil
         recovery.pending,recovery.locked=false,false
         recovery.last=os.clock()
-        return
+        return true
     end
-    if player:GetAttribute("CurrentMap")~=home.zone then
-        if door and player:GetAttribute("InIndoorArea") then
-            player.Character:PivotTo(door.CFrame+Vector3.new(0,3,0))
-            if not waitFor(function() return not player:GetAttribute("InIndoorArea") end,30) then return end
-        end
-        local back=mapPath(home.zone)
-        if not back or not followMaps(back,home.zone,"Returning to farm",false,allowed) or not allowed() then return end
-    end
+    phase("returning directly")
     trainers.debug("Heal","back","Returning to "..home.zone)
-    if home.zone=="Map1(Route1Cave)" and trainers.caveSelected() then
-        local previous=trainers.caveState
-        trainers.caveState=nil
-        anchor,bush,avoid,lockedArea=nil,nil,nil,nil
-        halt()
-        if waitFor(function()
-            updateMap()
-            local r,h=rig()
-            return map and map.Name==home.zone and r and h and not r.Anchored and h.WalkSpeed>0 and not player:GetAttribute("InCutscene")
-        end,12) and allowed() and trainers.caveSelected() then
-            if previous and previous.area==opt.area and previous.confirmed then
-                player.Character:PivotTo(previous.confirmed)
-            else
-                trainers.caveStep(rig())
-            end
-        end
-    elseif home.sea then
-        trainers.shoreTries=0
-        trainers.shoreClick=nil
-        trainers.sailing=nil
-    else
-        local arrived=false
-        for attempt=1,3 do
-            if not allowed() then return end
-            player.Character:PivotTo(home.cf)
-            task.wait(.8)
-            local r=rig()
-            if r and (r.Position-home.cf.Position).Magnitude<15 then arrived=true; break end
-        end
-        if not arrived then
-            trainers.debug("Heal","returnFail","Farm position not confirmed",true)
-            recovery.failed=true
-            return
-        end
-    end
+    if not home.cf or not allowed() then return false end
+    player.Character:PivotTo(home.cf)
+    if not waitFor(function() local r=rig(); return r and (r.Position-home.cf.Position).Magnitude<15 and not player:GetAttribute("InIndoorArea") end,8) then return false,"Direct return position not confirmed" end
+    if huntValid then return recovery.confirmed(huntCheck) end
     recovery.checkAt=nil
     recovery.home=nil
     trainers.nextAt=os.clock()+2
     recovery.pending,recovery.locked=false,false
     recovery.last=os.clock()
+    return true
+end
+function recovery.run(huntValid,huntCheck)
+    if recovery.running then return false end
+    local owner=huntValid and "raid" or "farm"
+    if not recovery.visit or recovery.visit.owner~=owner then
+        local home=not player:GetAttribute("InIndoorArea") and {cf=player.Character:GetPivot(),zone=player:GetAttribute("CurrentMap")} or nil
+        recovery.visit={owner=owner,home=home}
+    end
+    recovery.running=true
+    recovery.phase=(huntValid and "Raid Heal" or "Auto Heal").." • starting"
+    local ok,result,reason=pcall(recovery.perform,huntValid,huntCheck)
+    recovery.running=nil
+    if ok and result==true then
+        recovery.failed,recovery.retry,recovery.visit=nil,nil,nil
+    elseif active and not paused then
+        recovery.failed=nil
+        recovery.retry={owner=owner,valid=huntValid,check=huntCheck,at=os.clock()+5}
+        trainers.debug("Heal","retry",tostring(reason or (ok and recovery.phase or result)).." • retry in 5s",true)
+    end
+    return result==true
 end
 function drops.watch()
     local now=os.clock()
@@ -5493,6 +5670,64 @@ function trainers.hunt.setup()
     local function inspectButton(name)
         return at(pg,"World","RaidInspect_Ui",name or "Battle")
     end
+    local function raidClientState(name,accept)
+        local event=at(rs,"RaidRemotes",name)
+        if not event or type(getconnections)~="function" or type(debug)~="table" or type(debug.getupvalue)~="function"
+            or type(debug.getupvalues)~="function" or type(debug.getinfo)~="function" then return end
+        H.stateReaders=H.stateReaders or {}
+        local reader=H.stateReaders[name]
+        if reader and reader.event==event then
+            local ok,packet=pcall(debug.getupvalue,reader.fn,reader.index)
+            if ok and accept(packet) then return packet end
+        end
+        -- Read the game's current state cell: a new listener misses the initial packet.
+        local ok,list=pcall(getconnections,event.OnClientEvent)
+        if not ok or type(list)~="table" then return end
+        for n,connection in ipairs(list) do
+            if n>32 then break end
+            local fn=connection.Function
+            if type(fn)=="function" then
+                local good,info=pcall(debug.getinfo,fn)
+                if good and type(info)=="table" and type(info.source)=="string" and info.source:match("%.Raids%.RaidClient$") then
+                    local read,values=pcall(debug.getupvalues,fn)
+                    if read and type(values)=="table" then
+                        for index,packet in pairs(values) do
+                            if type(index)=="number" and index>=1 and index<=64 and accept(packet) then
+                                H.stateReaders[name]={event=event,fn=fn,index=index}
+                                return packet
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local function normalRaidState(packet)
+        return trainers.remoteRaidAvailability(packet)~="unknown"
+    end
+    local function arenaRaidState(arena)
+        return type(arena)=="table" and type(arena.lastTick)=="table"
+    end
+    local function remoteRaidState()
+        return raidClientState("Raid_State",normalRaidState)
+    end
+    raidInCombat=function()
+        -- Lobby ticks may stop at finished=true before fighting becomes true.
+        -- RaidFx owns the actual battle lifetime for normal and event raids.
+        if not H.combatFx then
+            local module=at(game:GetService("ReplicatedStorage"),"Modules","BattleGuiModules","RaidFx")
+            if module then
+                local ok,fx=pcall(require,module)
+                if ok and type(fx)=="table" and type(fx.active)=="function" and type(fx.spectating)=="function" then H.combatFx=fx end
+            end
+        end
+        if H.combatFx then
+            local ok,activeFx,spectating=pcall(function() return H.combatFx.active(),H.combatFx.spectating() end)
+            if ok then return activeFx==true and spectating~=true end
+        end
+        local arena=raidClientState("Raid_LobbyTick",arenaRaidState)
+        return arena~=nil and trainers.raidPacketFighting(arena.lastTick,player.UserId)
+    end
     local function remoteBossKey()
         local arena=workspace:FindFirstChild("RaidArenaOverlay")
         local boss=arena and arena:FindFirstChild("RaidArenaBoss")
@@ -5503,16 +5738,22 @@ function trainers.hunt.setup()
     end
     local function openRemote(valid)
         if not valid() then return nil,"Stopped" end
-        if not visible(inspectButton()) then
+        local function probe()
+            if trainers.remoteRaidAvailability(remoteRaidState())=="unavailable" then return {unavailable=true} end
+            local key=visible(inspectButton()) and remoteBossKey()
+            if key then return {key=key} end
+        end
+        local result=probe()
+        if not result and not visible(inspectButton()) then
             local use=game:GetService("ReplicatedStorage"):FindFirstChild("UseRemoteRaid")
             if not use or not use:IsA("BindableEvent") then return nil,"Remote Raid Pass UI unavailable" end
             use:Fire()
         end
-        local targetKey=waitUntil(function()
-            if visible(inspectButton()) then return remoteBossKey() end
-        end,35,valid)
-        if not targetKey then return nil,"Current raid boss not revealed; retrying" end
-        return targetKey
+        result=result or waitUntil(probe,35,valid)
+        if not valid() then return nil,"Stopped" end
+        if result and result.unavailable then return nil,"No raid right now","unavailable" end
+        if not result then return nil,"Current raid boss not revealed; retrying" end
+        return result.key
     end
     local function closeRemote(valid)
         if not visible(inspectButton("Exit")) then return true end
@@ -5524,6 +5765,30 @@ function trainers.hunt.setup()
                 click(inspectButton("Exit"),valid)
             end
         end,12,valid)
+    end
+    local function raidTarget(valid)
+        if not valid() then return nil,"Stopped" end
+        local result=waitUntil(function()
+            local packet=remoteRaidState()
+            local state=trainers.remoteRaidAvailability(packet)
+            if state=="unavailable" then return {unavailable=true} end
+            if state~="available" then return end
+            if not H.raidData then
+                local module=at(game:GetService("ReplicatedStorage"),"Data","AnimonData")
+                if not module then return end
+                local ok,data=pcall(require,module)
+                if ok and type(data)=="table" then H.raidData=data end
+            end
+            local anidex=H.raidData and H.raidData.Anidex
+            local id=tonumber(packet.speciesId)
+            local mon=type(anidex)=="table" and id and anidex[id]
+            local targetKey=type(mon)=="table" and trainers.raidBossKey(mon.name)
+            if targetKey then return {key=targetKey} end
+        end,8,valid)
+        if not valid() then return nil,"Stopped" end
+        if result and result.unavailable then return nil,"No raid right now","unavailable" end
+        if not result then return nil,"Raid state or boss ID not ready; retrying" end
+        return result.key
     end
     local timer=page:Paragraph({Title="Ancient Giant",Desc="Waiting for Dawn Island"})
     local info=page:Paragraph({Title="Hunt status",Desc="Idle"})
@@ -5716,10 +5981,8 @@ function trainers.hunt.setup()
         if matches(profile,party(),true) then
             log(b.." - HP and PP full, skipping nurse")
         else
-            local home=player.Character:GetPivot()
             log(b.." - healing party")
             local ok=recovery.run(valid,function() return matches(profile,party(),true) end)
-            if active and not inBattle() and currentMap() and currentMap().Name==defs[b].map and player.Character then player.Character:PivotTo(home) end
             if not ok or not valid() or not same(ids(),profile.ids) then return "Heal or team not confirmed" end
         end
         local spot
@@ -5959,18 +6222,23 @@ function trainers.hunt.setup()
                 if not valid() or player:GetAttribute("InRaid") then return end
                 local profile=opt.raidProfiles[key(b)]
                 if d.remote then
-                    log("Raid • revealing current boss")
-                    local targetKey,reason=openRemote(valid)
-                    if not targetKey then log(reason,true); return end
-                    local bossProfile=opt.raidProfiles[targetKey]
-                    if not bossProfile then closeRemote(valid); log("Save "..targetKey.." party first"); return end
-                    log(targetKey.." • saved team selected")
-                    entering=true
-                    local err=prepare(b,bossProfile,valid,targetKey)
-                    if err then log(b.." • "..err,true) end
-                    return
+                    log("Raid • reading current server boss")
+                    local targetKey,reason,state=raidTarget(valid)
+                    if not targetKey then
+                        if state~="unavailable" then log(reason,true); return end
+                        if not closeRemote(valid) then log("Remote preview did not close; hop withheld",true); return end
+                        log("Raid • absent or already completed, checking remaining bosses")
+                    else
+                        local bossProfile=opt.raidProfiles[targetKey]
+                        if not bossProfile then closeRemote(valid); log("Save "..targetKey.." party first"); return end
+                        log(targetKey.." • saved team selected")
+                        entering=true
+                        local err=prepare(b,bossProfile,valid,targetKey)
+                        if err then log(b.." • "..err,true) end
+                        return
+                    end
                 end
-                do
+                if not d.remote then
                     log("Checking "..b)
                     local path=mapPath(d.map)
                     local found
@@ -6084,7 +6352,10 @@ function trainers.hunt.setup()
         if trainers.raidDrop then return not inBattle() end
         if H.session then
             local s=H.session
-            if inBattle() then s.seen=true; s.exit=nil; return false end
+            if inBattle() then
+                if not s.combatLogged then s.combatLogged=true; log(s.boss.." • battle active") end
+                s.seen=true; s.exit=nil; return false
+            end
             if player:GetAttribute("InRaid") then return true end
             s.exit=s.exit or now
             if (s.seen and now-s.exit>4) or now-s.start>90 then
@@ -7360,6 +7631,50 @@ function trainers.eventAlert(message,ping,test,ctx)
         end
     end)
 end
+function trainers.receivedReward(raw,username)
+    if type(raw)~="string" or #raw>2048 or type(username)~="string" or username=="" then return end
+    local line=raw:gsub("<.->",""):gsub("%s+"," "):match("^%s*(.-)%s*$")
+    local recipient,item=line:match("^([%w_]+) [Rr]eceived (.+)[!%.]$")
+    if not recipient or recipient:lower()~=username:lower() or not item:find("%a") or #item>140 then return end
+    return username.." received "..item.."!"
+end
+function trainers.recordReward(ctx,line)
+    if not ctx or ctx.sentRewards or type(line)~="string" or line=="" then return end
+    ctx.rewards=ctx.rewards or {}
+    for i,old in ipairs(ctx.rewards) do
+        if old==line or old:sub(1,#line)==line then return end
+        if line:sub(1,#old)==old then ctx.rewards[i]=line; return end
+    end
+    if #ctx.rewards<8 then table.insert(ctx.rewards,line); return true end
+end
+function trainers.captureRewardActions(actions)
+    local ctx=trainers.hunt.session or trainers.eventLoot
+    if not active or not ctx or type(actions)~="table" then return end
+    for i,action in ipairs(actions) do
+        if i>256 then break end
+        local message=type(action)=="table" and action.message
+        if type(message)=="string" and #message<=2048 then
+            local count=0
+            for line in message:gmatch("[^\r\n]+") do
+                count=count+1
+                if count>32 then break end
+                local reward=trainers.receivedReward(line,player.Name)
+                if reward and trainers.recordReward(ctx,reward) then trainers.debug("Webhook","reward-received","Captured "..reward) end
+            end
+        end
+    end
+end
+function trainers.captureRewardEnd(outcome,actions)
+    -- Battle_End carries final item/EXP action messages in its SECOND argument.
+    trainers.captureRewardActions(actions)
+end
+do
+    local remotes=at(game:GetService("ReplicatedStorage"),"Remotes","BattleRemotes")
+    local event=at(remotes,"Battle_TurnResult")
+    if event then connect(event.OnClientEvent,trainers.captureRewardActions) end
+    local ending=at(remotes,"Battle_End")
+    if ending then connect(ending.OnClientEvent,trainers.captureRewardEnd) end
+end
 function trainers.readRewards(ctx,root)
     if not root or not visible(root) or not ctx or ctx.sentRewards or ctx.sending then return end
     for _,v in ipairs(root:GetDescendants()) do
@@ -7368,6 +7683,8 @@ function trainers.readRewards(ctx,root)
             local line=tostring(raw):gsub("<.->",""):gsub("%s+"," "):match("^%s*(.-)%s*$")
             local t=line:lower()
             local explicit=t:match("^you received ") or t:match("^you obtained ") or t:match("^you earned ") or t:match("^you got ") or t:match("^rewards?:%s*%S")
+            local received=trainers.receivedReward(line,player.Name)
+            if received then line=received; t=line:lower(); explicit=true end
             local count=t:match("^x%d+%s+%a") or t:match("%a%s+x%d+$") or t:match("^%+?%d[%d,]*%s+jewels?") or t:match("^%+?%d[%d,]*%s+berries")
             local rewardPanel=false
             local parent=v.Parent
@@ -7392,14 +7709,7 @@ function trainers.readRewards(ctx,root)
             explicit=explicit or t:match("^received:?%s+%S") or t:match("^obtained:?%s+%S") or t:match("^you have received %S")
             count=count or t:match("^%+%s*%d[%d,]*%s+berries") or t:match("^%+%s*%d[%d,]*%s+jewels?") or (rewardPanel and (t:match("^%d+%s*x%s*%a") or t:match("%a%s*[x×]%s*%d+$")))
             if (explicit or count) and not t:find(" exp") and not t:match("^exp") and #line<=180 and not t:find("knocked out") and not t:find("experience") and not t:find("damage") then
-                ctx.rewards=ctx.rewards or {}
-                local list=ctx.rewards
-                local duplicate=false
-                for i,old in ipairs(list) do
-                    if old==line or old:sub(1,#line)==line then duplicate=true; break end
-                    if line:sub(1,#old)==old then list[i]=line; duplicate=true; break end
-                end
-                if not duplicate and #list<8 then table.insert(list,line) end
+                trainers.recordReward(ctx,line)
             end
         end
     end
@@ -7408,7 +7718,7 @@ function trainers.flushRewards(ctx)
     if ctx and not ctx.sentRewards and ctx.rewards and #ctx.rewards>0 then
         if ctx.sending or os.clock()<(ctx.retryAt or 0) then return end
         ctx.retryAt=os.clock()+15
-        trainers.eventAlert(ctx.boss.." • "..table.concat(ctx.rewards," | "),false,false,ctx)
+        trainers.eventAlert((ctx.profileKey or ctx.boss).." • "..table.concat(ctx.rewards," | "),false,false,ctx)
     elseif ctx and not ctx.sentRewards and not ctx.emptyLogged then
         ctx.emptyLogged=true
         warn("[Aqua][Webhook] "..tostring(ctx.boss).." - no reward text detected")
@@ -7528,6 +7838,24 @@ local function update()
         return
     end
     trainers.playMiss=0
+    if recovery.running then return end
+    local healRetry=recovery.retry
+    if healRetry and not inBattle() and not player:GetAttribute("InRaid") then
+        if paused then say("Paused • F8"); return end
+        local valid=true
+        if healRetry.valid then local ok,value=pcall(healRetry.valid); valid=ok and value==true
+        else valid=recovery.enabled() end
+        if not valid then recovery.retry,recovery.visit=nil,nil
+        else
+            say((healRetry.owner=="raid" and "Raid Heal" or "Auto Heal").." • retrying current visit")
+            if not travelling and os.clock()>=healRetry.at then
+                travelTask(function()
+                    if recovery.run(healRetry.valid,healRetry.check) and healRetry.owner=="raid" then trainers.hunt.next=0 end
+                end)
+            end
+            return
+        end
+    end
     trainers.hunt.releaseDisabled()
     local levelRaid=trainers.hunt.session
     local capture=levelRaid or trainers.eventLoot
@@ -7720,11 +8048,13 @@ local function update()
                     return
                 end
             end
-            if not recovery.home or (not recovery.home.inTransit and recovery.home.zone~=m.Name) then
+            if not player:GetAttribute("InIndoorArea") and (not recovery.home or (not recovery.home.inTransit and recovery.home.zone~=m.Name)) then
                 recovery.home={cf=player.Character:GetPivot(),zone=m.Name}
             end
-            if player.Character:GetAttribute("Surfing") then recovery.home.sea=true end
-            recovery.home.inTransit=true
+            if recovery.home then
+                if player.Character:GetAttribute("Surfing") then recovery.home.sea=true end
+                recovery.home.inTransit=true
+            end
             recovery.locked=true
             trainers.target=nil
             travelTask(function()

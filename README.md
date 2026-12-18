@@ -1,5 +1,41 @@
 # AquaAnimon
 
+## Usage
+
+Join **Anímon**, then run this loader in a compatible executor:
+
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaAnimon/main/AquaAnimon.luau"))()
+```
+
+The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
+
+**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.25**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+Each player configures their own saved teams and optional Discord webhook. Personal configuration files and webhook URLs are not included in this repository.
+
+## Discord boss drops
+
+In **Boss Hunt**, paste a channel webhook into **Discord Webhook • Rewards Only**. **Test Event Webhook** checks delivery without pinging anyone. Keep that URL private. **Ping Drop Targets** applies to caught Animon, not every item receipt.
+
+Raid item loot is collected from authoritative `Battle_TurnResult` actions and the final actions in the **second argument of `Battle_End`**, such as `<your username> received Soul Essence!`, with the exact local username required. The same receipt is also recognized in reward UI, deduplicated, and included in the existing end-of-raid reward webhook. This avoids missing post-battle item drops or mistaking another player's loot, faint messages, EXP, or “dropped an item?” for a confirmed receipt. No test item drop is fabricated or sent. A successful connection test (`HTTP 204`) verifies delivery to the configured channel, not the capture of a new random loot drop.
+
+## Healing visits
+
+On maps with a loaded AniCenter, healing jumps to its entrance and walks to the nurse at normal speed after indoor entry. Caves such as Dabura's Secret Lair do not load an outdoor AniCenter: there the original direct shared-nurse visit is restored, with immediate nurse interaction and full HP/PP verification before a direct jump back to the saved cave position. It does not attempt a cached entrance in an unloaded map, chain map gates, or repeatedly request an arbitrary map change.
+
+The entire party's HP and every move's PP must match their maximum values, the dialogue must close, and movement must be unlocked before returning. Ordinary indoor visits walk to the exit first; direct cave visits return straight to the saved raid position. A single recovery owner prevents farming/hunting and speed boosts from interrupting the visit. Raid Heal is independent of the farm/NPC Auto Heal toggle: a failed raid visit retains its own retry and return snapshot, rather than asking for that unrelated toggle.
+
+## Raid detection and automatic hopping
+
+The hunt reads the game's current `Raid_State` to resolve `speciesId` through `AnimonData.Anidex`. It does not open Remote Raid Pass just to identify the server's boss. The pass is still used when actually entering a saved boss's raid.
+
+An explicit inactive normal raid lets the scheduler check the other enabled bosses and then use **Auto Hop Server**. Missing/loading state or an unknown boss ID instead retries without hopping. An active Meteor Crash retains Dabura priority; Member still follows Host rather than hopping independently.
+
+Personal raid outcomes (`result = "win"`, `"lost"` or `"timeout"`) also make the raid unavailable to this account even when its world totem still says `active=true`. Completed raids are skipped before healing or opening Remote Raid Pass. The teleport loader waits for replicated game data, prefers its matching local build, and upgrades an older loaded build. Version comparison is numeric across all three version components: an older queued loader must never replace a newer AutoExec build merely because their version strings differ.
+
+Raid combat uses `RaidFx.active()` and excludes spectators because `InBattle` can be absent and lobby ticks can stop with `fighting=false` before the actual battle opens. This applies to normal raids, Dabura and Giant. If RaidFx cannot be read, the local member's current `Raid_LobbyTick` fighting state is a fallback. A mounted battle screen alone does not count as combat. Reading server raid availability from the original RaidClient handlers requires the executor's connection/upvalue inspection APIs.
+
 ## Co-op raids over Roblox friends
 
 Run the same loader on both computers. No external relay is required.

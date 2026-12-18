@@ -21,6 +21,9 @@ return function(source)
         check(not lineup({lineup=extra},refs),"unsaved recommended units cannot enter the actual lineup")
     end
     check(not lineup({lineup={"p2","p1"}},{"p1","p2"}),"server lineup order must match saved party")
+    local availabilityFirst=assert(source:find("function trainers.remoteRaidAvailability(",1,true))
+    local availabilityLast=assert(source:find("\nend",availabilityFirst,true))
+    helpers.remoteRaidAvailability=assert(loadstring("local trainers={}\n"..source:sub(availabilityFirst,availabilityLast+3).."\nreturn trainers.remoteRaidAvailability"))()
     first=assert(source:find("    local function remoteBossKey()",1,true))
     last=assert(source:find("\n    local function closeRemote",first,true))
     local factory=assert(loadstring([[return function(ctx,trainers)
@@ -29,6 +32,7 @@ return function(source)
         local storage={FindFirstChild=function() if not ctx.missingUse then return use end end}
         local game={GetService=function() return storage end}
         local function inspectButton() return {} end
+        local function remoteRaidState() return ctx.state end
         local function visible() return ctx.visible end
         local function waitUntil(test) return test() end
         ]]..source:sub(first,last-1)..[[
@@ -50,6 +54,15 @@ return function(source)
     check(api.open(function() return true end)==nil,"unknown scene fails closed without using another saved boss")
     ctx.visible=false;ctx.missingUse=true
     check(api.open(function() return true end)==nil and ctx.opens==1,"missing pass UI cannot look like successful entry")
+    ctx.state={active=false}
+    local key,reason,state=api.open(function() return true end)
+    check(key==nil and state=="unavailable" and reason=="No raid right now" and ctx.opens==1,"confirmed absent raid skips preview even when UI is unavailable")
+    ctx.state={active=true,kind="event"}
+    key,reason,state=api.open(function() return true end)
+    check(key==nil and state=="unavailable","event raid alone is not a Remote Raid Pass target")
+    ctx.state={noticeOnly=true,active=false}
+    key,reason,state=api.open(function() return true end)
+    check(key==nil and state==nil,"notice-only packet cannot authorize hopping")
     local prepareFirst=assert(source:find("local function prepare(b,profile,valid",1,true))
     local prepareLast=assert(source:find("function H.pick",prepareFirst,true))
     local prepare=source:sub(prepareFirst,prepareLast-1)
