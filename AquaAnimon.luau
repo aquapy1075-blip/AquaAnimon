@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.32" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.32",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.33" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.33",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,13 +108,14 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.32",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.33",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
 trainers.coop={generation=0}
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false, fastBattle=true, wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0,
+    pawnAuto=false,pawnMode="Remote",pawnItems={},pawnRarities={"common","uncommon","rare","epic","legendary"},pawnQuantity=1,pawnReserve=0,pawnDone={},pawnLedger={},pawnRetryAfter=0,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
     esp=false, names=true, health=true, dist=true, limit=350, custom=nil, color="Mint",
@@ -314,8 +315,8 @@ function trainers.prepareConfigImport(document,current,userId)
         end
         if clean.custom~=nil then assert(type(clean.custom)=="string" and clean.custom:match("^%x%x%x%x%x%x$"),"Invalid custom color") end
         merged.custom=clean.custom
-        for _,key in ipairs({"rollAbilities","wildModes","raidTargets","dropTargets"}) do
-            assert(type(merged[key])=="table" and strings(merged[key]),"Invalid list: "..key)
+        for _,key in ipairs({"rollAbilities","wildModes","raidTargets","dropTargets","pawnItems","pawnRarities"}) do
+            if merged[key]~=nil then assert(type(merged[key])=="table" and strings(merged[key]),"Invalid list: "..key) end
         end
         for _,key in ipairs({"npcChoices","targets"}) do
             for zone,list in pairs(merged[key]) do assert(type(zone)=="string" and type(list)=="table" and strings(list),"Invalid selections: "..key) end
@@ -338,6 +339,15 @@ function trainers.prepareConfigImport(document,current,userId)
         assert(merged.coopRole=="Off" or merged.coopRole=="Host" or merged.coopRole=="Member","Invalid co-op role")
         assert(finite(merged.coopPeerId) and merged.coopPeerId>=0 and merged.coopPeerId%1==0,"Invalid partner ID")
         assert(finite(merged.healSlot) and merged.healSlot>=1 and merged.healSlot<=5 and merged.healSlot%1==0,"Invalid healing slot")
+        if merged.pawnMode~=nil then
+            assert(merged.pawnMode=="Remote" or merged.pawnMode=="Visit Pawn Shop","Invalid Pawn Shop mode")
+            assert(finite(merged.pawnQuantity) and merged.pawnQuantity>=1 and merged.pawnQuantity<=99 and merged.pawnQuantity%1==0,"Invalid purchase quantity")
+            assert(finite(merged.pawnReserve) and merged.pawnReserve>=0,"Invalid Berry reserve")
+            for kind,stamp in pairs(merged.pawnDone) do assert((kind=="rare" or kind=="quick") and finite(stamp),"Invalid shop rotation") end
+            for key,receipt in pairs(merged.pawnLedger) do
+                assert(type(key)=="string" and type(receipt)=="table" and finite(receipt.endsAt) and finite(receipt.bought) and receipt.bought>=0 and receipt.bought%1==0 and type(receipt.pending)=="boolean","Invalid shop receipt")
+            end
+        end
         merged.wildModes=trainers.normalizeWildModes(merged.wildModes)
         merged.raidTargets=trainers.normalizeRaidTargets(merged.raidTargets)
         merged.paused=true
@@ -422,6 +432,49 @@ function trainers.normalizeRaidTargets(value)
         if table.find(value,boss) or value[boss]==true then table.insert(selected,boss) end
     end
     return selected
+end
+function trainers.pawnDue(done,now)
+    for kind,period in pairs({rare=86400,quick=3600}) do
+        if (tonumber(done[kind]) or 0)<(math.floor(now/period)+1)*period then return true end
+    end
+    return false
+end
+function trainers.pawnPlan(state,options,definitions,inventory,money,now)
+    local plan={}
+    local seen={}
+    if type(state)~="table" or type(inventory)~="table" then return plan end
+    local budget=math.max(0,(tonumber(money) or 0)-(tonumber(options.pawnReserve) or 0))
+    local quantity=math.clamp(math.floor(tonumber(options.pawnQuantity) or 1),1,99)
+    local owned=table.clone(inventory)
+    for _,kind in ipairs({"rare","quick"}) do
+        local section=state[kind]
+        local endsAt=type(section)=="table" and tonumber(section.endsAt)
+        if endsAt and endsAt>now and (tonumber(options.pawnDone[kind]) or 0)<endsAt then
+            for i,item in ipairs(type(section.items)=="table" and section.items or {}) do
+                if i>64 then break end
+                local id=type(item)=="table" and item.id
+                local definition=type(id)=="string" and definitions[id]
+                local price=type(item)=="table" and tonumber(item.price)
+                local left=type(item)=="table" and tonumber(item.left)
+                if definition and table.find(options.pawnItems,id) and table.find(options.pawnRarities,definition.rarity)
+                    and price and price>0 and left and left>0 then
+                    local key=kind..":"..math.floor(endsAt)..":"..id
+                    local receipt=options.pawnLedger[key]
+                    if not seen[key] and not (receipt and receipt.pending) then
+                        local remaining=math.max(0,math.floor(quantity-(receipt and tonumber(receipt.bought) or 0)))
+                        local count=math.min(remaining,math.floor(left),math.floor(budget/price),99-(tonumber(owned[id]) or 0))
+                        if count>0 then
+                            seen[key]=true
+                            table.insert(plan,{kind=kind,id=id,quantity=count,price=price,key=key,endsAt=endsAt})
+                            budget=budget-count*price
+                            owned[id]=(tonumber(owned[id]) or 0)+count
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return plan
 end
 function trainers.raidBossAllowed(selected,key)
     if type(key)~="string" then return false end
@@ -2176,7 +2229,7 @@ local function restoreMove()
     if attach then attach:Destroy(); attach=nil end
 end
 local function movement()
-    if recovery.running then
+    if recovery.running or (trainers.pawn and trainers.pawn.busy) then
         restoreMove()
         local _,h=rig()
         if h and h.WalkSpeed>16 then h.WalkSpeed=16 end
@@ -4017,6 +4070,11 @@ function drops.step(root,h)
 end
 local function stop()
     if trainers.cancelHop then trainers.cancelHop(true) end
+    if trainers.pawn and trainers.pawn.request and type(task.cancel)=="function" then pcall(task.cancel,trainers.pawn.request) end
+    if trainers.pawn and trainers.pawn.opened then
+        local close=at(game:GetService("ReplicatedStorage"),"PawnShop_Open")
+        if close then pcall(function() close:Fire("close") end) end
+    end
     if drops.listening then drops.listening:Disconnect(); drops.removing:Disconnect() end
     drops.clear()
     if not active then return end
@@ -4063,6 +4121,7 @@ local function toggle(page,title,k,desc)
             trainers.hunt.releaseDisabled()
         end
         if k=="autoHeal" and not v then recovery.failed=nil; recovery.pending,recovery.locked,recovery.swap=false,false,false end
+        if k=="pawnAuto" and trainers.pawnNote then trainers.pawnNote(v and "Enabled • bosses/events first, then selected stock, then hop" or "Disabled");pcall(saveConfig) end
         if k=="farm" then trainers.wild.session=nil; trainers.weed=nil; trainers.seaFarm=nil; trainers.shoreTries=0; trainers.shoreClick=nil; anchor,bush,avoid,lockedArea=nil,nil,nil,nil end
     end})
 end
@@ -6643,6 +6702,20 @@ function trainers.hunt.setup()
         if valid() and not unknown then
             if opt.huntGiant and H.due and H.due<=os.time()+10 then return end
             log("No enabled boss available")
+            if opt.pawnAuto and trainers.pawnPurchase then
+                local function shopAllowed()
+                    if not valid() or player:GetAttribute("InRaid") or (opt.huntGiant and H.due and H.due<=os.time()+10) then return false end
+                    if opt.coopRole=="Member" and not Players:GetPlayerByUserId(opt.coopPeerId) then return false end
+                    if opt.huntRaid and (not opt.raidTargets or #opt.raidTargets>0) then
+                        local target,_,state=raidTarget(valid)
+                        if target and trainers.raidBossAllowed(opt.raidTargets,target) then return false end
+                        if not target and state~="unavailable" then return false end
+                    end
+                    return true
+                end
+                local result=trainers.pawnPurchase(shopAllowed)
+                if result=="interrupted" or not shopAllowed() then H.recheck=true;return end
+            end
             if opt.huntHop then H.wantHop=sig; H.hopMeteor=opt.huntDabura and meteorActive() end
         end
     end
@@ -6837,6 +6910,240 @@ button(travelPage,"Teleport to Pawn Shop","Shibuya only. Waits up to 15 seconds 
         notify("Pawn Shop NPC not found in loaded Shibuya.")
     end)
 end)
+function trainers.pawnNote(message)
+    local p=trainers.pawn
+    if p then p.message=message;if p.ui then pcall(function() p.ui:SetDesc(message) end) end end
+    trainers.debug("PawnShop",message,message)
+end
+function trainers.pawnCall(remote,allowed,...)
+    if not remote then return false,"Shop remote unavailable" end
+    local args=table.pack(...)
+    local done,ok,result=false,false,nil
+    local thread=task.spawn(function() ok,result=pcall(remote.InvokeServer,remote,table.unpack(args,1,args.n));done=true end)
+    trainers.pawn.request=thread
+    local deadline=os.clock()+12
+    while active and not done and os.clock()<deadline do
+        if remote.Name~="PawnShop_Buy" and not allowed() then break end
+        task.wait(.1)
+    end
+    trainers.pawn.request=nil
+    if not done and type(task.cancel)=="function" then pcall(task.cancel,thread) end
+    if not done then return false,"No reply; any pending purchase is blocked until reset" end
+    return ok,result
+end
+function trainers.pawnWalk(position,arrived,allowed,seconds)
+    local root,hum=rig()
+    if not root or not hum then return false end
+    local path=Paths:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=4})
+    local ok=pcall(function() path:ComputeAsync(root.Position,position) end)
+    local points=ok and path.Status==Enum.PathStatus.Success and path:GetWaypoints() or {{Position=position}}
+    path:Destroy()
+    if #points>64 then return false end
+    local deadline=os.clock()+seconds
+    for index,point in ipairs(points) do
+        local nextMove=0
+        repeat
+            if not allowed() then hum:MoveTo(root.Position);return false end
+            if arrived() then hum:MoveTo(root.Position);return true end
+            if index<#points and (root.Position-point.Position).Magnitude<3 then break end
+            if hum.WalkSpeed>0 and not root.Anchored and os.clock()>=nextMove then
+                nextMove=os.clock()+.5
+                if point.Action==Enum.PathWaypointAction.Jump then hum.Jump=true end
+                hum:MoveTo(point.Position)
+            end
+            task.wait(.1)
+        until os.clock()>=deadline
+        if os.clock()>=deadline then break end
+    end
+    hum:MoveTo(root.Position)
+    return arrived()
+end
+function trainers.pawnVisit(allowed)
+    local function inside() return player:GetAttribute("CurrentMap")=="Map2(Shibuya)" and player:GetAttribute("CurrentRoom")=="Room(PawnShop)" and player:GetAttribute("InIndoorArea")==true end
+    if player:GetAttribute("InIndoorArea") and not inside() then
+        local m=currentMap()
+        local name=player:GetAttribute("CurrentRoom")
+        local room=at(m,"Rooms",name or "") or at(world,"SharedRooms",name or "")
+        local exit=side.exit(room)
+        if not exit or not trainers.pawnWalk(exit.Position,function() return not player:GetAttribute("InIndoorArea") end,allowed,25) then return false,"Exit the current room first" end
+    end
+    if not currentMap() or currentMap().Name~="Map2(Shibuya)" then
+        trainers.pawnNote("Travelling to Shibuya before Pawn Shop")
+        local route=mapPath("Map2(Shibuya)")
+        if not route or not followMaps(route,"Map2(Shibuya)","Shibuya",false,allowed) then return false,"Shibuya travel not confirmed" end
+    end
+    if not inside() then
+        local door=side.door(currentMap(),"PawnShop")
+        if not door or not allowed() then return false,"Pawn Shop entrance unavailable" end
+        trainers.pawnNote("Entering Pawn Shop through its Shibuya gate")
+        player.Character:PivotTo(door.CFrame*CFrame.new(0,1,6))
+        if not trainers.pawnWalk(door.Position,inside,allowed,25) then return false,"Pawn Shop indoor entry not confirmed" end
+    end
+    local room=at(currentMap(),"Rooms","Room(PawnShop)")
+    local npc
+    for _,model in ipairs(room and room:GetDescendants() or {}) do
+        if model:IsA("Model") and model:GetAttribute("PawnShopNPC") then npc=model;break end
+    end
+    local target=npc and npc:FindFirstChild("HumanoidRootPart")
+    if not target then return false,"Pawn Shop NPC not loaded" end
+    trainers.pawnNote("Walking to the Pawn Shop NPC")
+    if not trainers.pawnWalk(target.Position+target.CFrame.LookVector*2,function()
+        local root=rig();return inside() and root and (root.Position-target.Position).Magnitude<=4.5
+    end,allowed,30) then return false,"Could not walk close enough to the shopkeeper" end
+    if not allowed() then return false,"Shop interrupted by a priority target" end
+    local open=at(game:GetService("ReplicatedStorage"),"PawnShop_Open")
+    if open and open:IsA("BindableEvent") then open:Fire("open");trainers.pawn.opened=true end
+    task.wait(.5)
+    return true
+end
+function trainers.pawnPurchase(priorityAllowed)
+    local p=trainers.pawn
+    if not p or p.busy or not opt.pawnAuto or #opt.pawnItems==0 or #opt.pawnRarities==0 then return end
+    local now=world:GetServerTimeNow()
+    if (tonumber(opt.pawnRetryAfter) or 0)>now or not trainers.pawnDue(opt.pawnDone,now) then return end
+    local signature=table.concat(opt.pawnItems,",").."|"..table.concat(opt.pawnRarities,",").."|"..opt.pawnMode.."|"..opt.pawnQuantity.."|"..opt.pawnReserve
+    local function allowed()
+        return active and not paused and opt.pawnAuto and not inBattle() and not player:GetAttribute("InRaid") and not recovery.running and not trainers.raidDrop
+            and signature==table.concat(opt.pawnItems,",").."|"..table.concat(opt.pawnRarities,",").."|"..opt.pawnMode.."|"..opt.pawnQuantity.."|"..opt.pawnReserve
+            and priorityAllowed()
+    end
+    if not allowed() then return end
+    p.busy=true
+    local ok,reason=pcall(function()
+        if not next(p.definitions) then error("Item catalog unavailable; no purchase sent") end
+        if opt.pawnMode=="Visit Pawn Shop" then
+            local arrived,message=trainers.pawnVisit(allowed)
+            if not arrived then error(message) end
+        end
+        if not allowed() then return end
+        local remotes=at(game:GetService("ReplicatedStorage"),"Remotes")
+        local success,state=trainers.pawnCall(at(remotes,"PawnShopRemotes","PawnShop_Get"),allowed)
+        if not success or type(state)~="table" or type(state.rare)~="table" or type(state.quick)~="table" then error(type(state)=="table" and tostring(state.message or "Pawn Shop stock unavailable") or "Pawn Shop stock unavailable") end
+        if not allowed() then return end
+        local gotInventory,inventory=trainers.pawnCall(at(remotes,"MenuRemotes","Menu_GetInventory"),allowed)
+        if not gotInventory or type(inventory)~="table" then error("Inventory unavailable; no purchase sent") end
+        local owned={}
+        for _,item in ipairs(inventory) do if type(item)=="table" and type(item.id)=="string" then owned[item.id]=(owned[item.id] or 0)+(tonumber(item.quantity) or 0) end end
+        now=tonumber(state.now) or world:GetServerTimeNow()
+        for key,receipt in pairs(opt.pawnLedger) do if receipt.endsAt<now then opt.pawnLedger[key]=nil end end
+        local plan=trainers.pawnPlan(state,opt,p.definitions,owned,player:GetAttribute("Money"),now)
+        for _,item in ipairs(plan) do
+            if not allowed() or world:GetServerTimeNow()>=item.endsAt then return end
+            if (tonumber(player:GetAttribute("Money")) or 0)-item.price*item.quantity<opt.pawnReserve then error("Berry reserve reached") end
+            local receipt=opt.pawnLedger[item.key] or {bought=0,endsAt=item.endsAt,pending=false}
+            opt.pawnLedger[item.key]=receipt
+            receipt.pending=true
+            local saved=pcall(function()
+                saveConfig()
+                local stored=http:JSONDecode(readfile(file))
+                assert(stored.pawnLedger and stored.pawnLedger[item.key] and stored.pawnLedger[item.key].pending==true,"Receipt read-back failed")
+            end)
+            if not saved then receipt.pending=false;error("Cannot verify saved purchase receipt; no purchase sent") end
+            if not allowed() then receipt.pending=false;pcall(saveConfig);return end
+            local answered,response=trainers.pawnCall(at(remotes,"PawnShopRemotes","PawnShop_Buy"),allowed,item.kind,item.id,item.quantity)
+            if not active then return end
+            if not answered or type(response)~="table" then error("Purchase reply unknown; item blocked until reset to prevent double buying") end
+            receipt.pending=false
+            if response.ok~=true then pcall(saveConfig);error(tostring(response.message or "Purchase rejected by server")) end
+            receipt.bought=receipt.bought+item.quantity
+            if not pcall(saveConfig) then receipt.pending=true;error("Bought item; receipt save failed, stopping purchases") end
+            trainers.pawnNote("Bought "..p.definitions[item.id].name.." x"..item.quantity)
+            task.wait(.5)
+        end
+        if not allowed() then return end
+        for _,kind in ipairs({"rare","quick"}) do
+            local section=state[kind]
+            local endsAt=tonumber(section.endsAt)
+            if not endsAt or endsAt<=now then error("Stock reset during check; retry later") end
+            opt.pawnDone[kind]=endsAt
+        end
+        opt.pawnRetryAfter=0
+        assert(pcall(saveConfig),"Could not persist shop rotation flags")
+        trainers.pawnNote("Stock processed; waiting for next reset • no repeat buys after hopping")
+    end)
+    if not active then p.busy=false;return end
+    if not ok then
+        opt.pawnRetryAfter=world:GetServerTimeNow()+60
+        pcall(saveConfig)
+        trainers.pawnNote(tostring(reason):sub(1,220).." • retry later; bosses remain first")
+    end
+    if p.opened then
+        local close=at(game:GetService("ReplicatedStorage"),"PawnShop_Open")
+        if close then pcall(function() close:Fire("close") end) end
+        p.opened=nil
+    end
+    pcall(function()
+        if opt.pawnMode=="Visit Pawn Shop" and active and not paused and not inBattle() and not player:GetAttribute("InRaid") and player:GetAttribute("CurrentRoom")=="Room(PawnShop)" then
+            local exit=side.exit(at(currentMap(),"Rooms","Room(PawnShop)"))
+            if exit then trainers.pawnWalk(exit.Position,function() return not player:GetAttribute("InIndoorArea") end,function() return active and not paused and not inBattle() and not player:GetAttribute("InRaid") end,25) end
+        end
+    end)
+    halt()
+    p.busy=false
+    if not allowed() then return "interrupted" end
+end
+function trainers.pawnIdle()
+    local p=trainers.pawn
+    if not p or not opt.pawnAuto or p.busy or travelling or paused or recovery.running or trainers.hunt.busy or inBattle() or player:GetAttribute("InRaid") or trainers.raidDrop or trainers.hopPending then return false end
+    if opt.huntGiant or opt.huntRaid or (opt.huntDabura and trainers.hunt.meteorPending()) or drops.watch() then return false end
+    if not trainers.pawnDue(opt.pawnDone,world:GetServerTimeNow()) or (tonumber(opt.pawnRetryAfter) or 0)>world:GetServerTimeNow() or #opt.pawnItems==0 or #opt.pawnRarities==0 then return false end
+    travelTask(function() trainers.pawnPurchase(function() return not drops.watch() and not opt.huntGiant and not opt.huntRaid and not (opt.huntDabura and trainers.hunt.meteorPending()) end) end)
+    return true
+end
+function trainers.pawnSetup()
+    local p={definitions={},labels={},byLabel={}}
+    trainers.pawn=p
+    local ok,definitions=pcall(function() return require(game:GetService("ReplicatedStorage").Data.AnimonData).Items end)
+    if ok and type(definitions)=="table" then
+        for id,item in pairs(definitions) do
+            if type(id)=="string" and type(item)=="table" and type(item.name)=="string" and table.find({"common","uncommon","rare","epic","legendary"},item.rarity) then
+                local label="["..item.rarity.."] "..item.name.." ("..id..")"
+                p.definitions[id]={name=item.name,rarity=item.rarity,label=label}
+                p.byLabel[label]=id
+                table.insert(p.labels,label)
+            end
+        end
+    end
+    table.sort(p.labels)
+    p.ui=travelPage:Paragraph({Title="Pawn Shop status",Desc=opt.pawnAuto and "Enabled • waiting for bosses/events to finish; processed stock waits for reset" or "Disabled • selected purchases only; Deals are never sold"})
+    toggle(travelPage,"Auto Buy Pawn Shop","pawnAuto","Only after enabled bosses/events are unavailable, before Auto Hop. Purchases cost Berry.")
+    travelPage:Dropdown({Title="Pawn Shop Buy Mode",Values={"Remote","Visit Pawn Shop"},Value=opt.pawnMode,Multi=false,Callback=function(value)
+        local mode=type(value)=="table" and value[1] or value
+        if (mode=="Remote" or mode=="Visit Pawn Shop") and mode~=opt.pawnMode then opt.pawnMode=mode;opt.pawnRetryAfter=0;pcall(saveConfig) end
+    end})
+    local picker
+    local function refresh()
+        if not picker then return end
+        local values,selected={},{}
+        for _,label in ipairs(p.labels) do
+            local id=p.byLabel[label]
+            if table.find(opt.pawnRarities,p.definitions[id].rarity) then
+                table.insert(values,label)
+                if table.find(opt.pawnItems,id) then table.insert(selected,label) end
+            end
+        end
+        p.refreshing=true;picker:Refresh(values);picker:Select(selected);p.refreshing=nil
+    end
+    travelPage:Dropdown({Title="Pawn Item Rarities",Values={"common","uncommon","rare","epic","legendary"},Value=table.clone(opt.pawnRarities),Multi=true,AllowNone=true,Callback=function(value)
+        local selected={}
+        for _,rarity in ipairs({"common","uncommon","rare","epic","legendary"}) do if type(value)=="table" and (table.find(value,rarity) or value[rarity]==true) then table.insert(selected,rarity) end end
+        opt.pawnRarities=selected;refresh();pcall(saveConfig)
+    end})
+    picker=travelPage:Dropdown({Title="Pawn Items To Buy",Desc="Rarity filters both this list and purchases. Hidden selections are kept. Empty = buy nothing.",Values={},Value={},Multi=true,AllowNone=true,Callback=function(value)
+        if p.refreshing then return end
+        local selected={}
+        for _,id in ipairs(opt.pawnItems) do local item=p.definitions[id];if item and not table.find(opt.pawnRarities,item.rarity) then table.insert(selected,id) end end
+        for label,id in pairs(p.byLabel) do if type(value)=="table" and (table.find(value,label) or value[label]==true) and table.find(opt.pawnRarities,p.definitions[id].rarity) then table.insert(selected,id) end end
+        table.sort(selected);opt.pawnItems=selected;pcall(saveConfig)
+    end})
+    refresh()
+    slider(travelPage,"Pawn Quantity Per Item / Reset","pawnQuantity",1,99)
+    travelPage:Input({Title="Pawn Keep Berry",Value=tostring(opt.pawnReserve),Placeholder="0",Callback=function(value)
+        local reserve=tonumber(value)
+        if reserve and reserve==reserve and reserve>=0 and reserve<1e12 then opt.pawnReserve=math.floor(reserve);pcall(saveConfig) else notify("Enter a nonnegative Berry reserve") end
+    end})
+end
+trainers.pawnSetup()
 button(travelPage,"Teleport to AniCenter","Route 1 leads to Timber Town. Stops farming, quests, flight and collection.",function()
     travelTask(travelHeal)
 end)
@@ -8242,6 +8549,7 @@ local function update()
     trainers.playMiss=0
     if trainers.hopTick() then return end
     if recovery.running then return end
+    if trainers.pawn and trainers.pawn.busy then return end
     local healRetry=recovery.retry
     if healRetry and not inBattle() and not player:GetAttribute("InRaid") then
         if paused then say("Paused • F8"); return end
@@ -8356,6 +8664,7 @@ local function update()
     if drops.runPriority() then halt(); return end
     if trainers.coopTick() then halt(); return end
     if trainers.hunt.tick() then halt(); return end
+    if trainers.pawnIdle() then return end
     drops.scan(rig())
     if not opt.eventAuto or paused or inBattle() or travelling then drops.pending=nil end
     if travelling then halt(); return end

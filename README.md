@@ -10,7 +10,19 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.32**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.33**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Pawn Shop auto-buy
+
+In **Travel**, choose **Pawn Item Rarities**, select **Pawn Items To Buy**, set **Pawn Quantity Per Item / Reset** and an optional **Pawn Keep Berry** reserve, then enable **Auto Buy Pawn Shop**. Nothing is selected by default. Both the selected item and its rarity must match; hiding a rarity preserves its selections but prevents those purchases.
+
+**Pawn Shop Buy Mode** has two choices:
+- **Remote** sends the native stock/purchase requests from the current location. The server may refuse remote access; the refusal is shown and backed off, not silently retried as a success.
+- **Visit Pawn Shop** travels to Shibuya through the existing map routes, enters the real Pawn Shop entrance, confirms `Room(PawnShop)`, and walks to the shopkeeper before opening the shop and buying. It does not teleport into the room or directly to the NPC. It closes the shop and walks out afterward.
+
+Enabled events and selected raid/Giant/Dabura hunts come first. Only when the hunt scheduler confirms no enabled boss is available does it run the shop phase, then Auto Hop. New priority targets interrupt shopping before the next buy. A Member also stops shopping when its Host leaves. With no active boss hunt, buying runs during idle time after event checks.
+
+Only **Rare/Quick** purchase stock is processed; **Deals** is a sell-to-shop section and is never auto-sold. Completed stock periods and confirmed purchase quantities are saved per account, so hopping or reloading does not buy the same rotation again. Hourly Quick and daily Rare resets become eligible independently. Sold-out, unselected or unaffordable stock is considered processed for that rotation. Purchase receipts are saved before dispatch; an unknown/timeout reply blocks that transaction until reset rather than risking another charge. The feature defaults off and has simulated transaction, priority and visit-order tests; real remote-buy acceptance and purchases have not been live-verified.
 
 ## Clipboard config transfer (same account)
 

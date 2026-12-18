@@ -14,7 +14,9 @@ return function(source)
         return {battle=true,healSlot=1,coopRole='Member',coopPeerId=555,coopPeerName='Partner',paused=false,
             dropWebhook='private-channel-secret',rollAbilities={},wildModes={'Shiny Mode'},raidTargets={'Ant King'},dropTargets={'Ant King'},
             npcChoices={Town={'Trainer'}},targets={Town={'Unit'}},huntVisited={server=123},healLocations={Town={1,2,3}},
-            raidProfiles={['Raid/Ant King']={ids={987},units={{name='Unit',moves={'Move1'},order='11111'}}}},custom='ABCDEF'}
+            raidProfiles={['Raid/Ant King']={ids={987},units={{name='Unit',moves={'Move1'},order='11111'}}}},custom='ABCDEF',
+            pawnAuto=false,pawnMode='Remote',pawnItems={'Potion'},pawnRarities={'common'},pawnQuantity=1,pawnReserve=100,
+            pawnDone={quick=7200},pawnLedger={receipt={endsAt=7200,bought=1,pending=false}},pawnRetryAfter=0}
     end
     local current=config()
     local document=helpers.exportConfigData(current,123,'v2.2.31')
@@ -25,6 +27,7 @@ return function(source)
     check(imported.paused==true and imported.battle==true,'import keeps settings but starts paused')
     check(imported.dropWebhook=='private-channel-secret','import preserves the destination webhook privately')
     check(imported.raidProfiles['Raid/Ant King'].ids[1]==987 and imported.raidProfiles['Raid/Ant King'].units[1].order=='11111','same-account import preserves Animon IDs and macro sequence')
+    check(imported.pawnDone.quick==7200 and imported.pawnLedger.receipt.bought==1,'config transfer preserves processed shop rotations and receipts to prevent duplicate purchases')
     imported.raidProfiles['Raid/Ant King'].units[1].order='2'
     check(current.raidProfiles['Raid/Ant King'].units[1].order=='11111','imported nested data cannot mutate original settings')
     check(not helpers.prepareConfigImport(document,current,999),'another Roblox account cannot import account-bound team IDs')
@@ -41,6 +44,9 @@ return function(source)
     check(not helpers.prepareConfigImport(documentWith('healSlot',0),current,123),'invalid party slot is rejected')
     check(not helpers.prepareConfigImport(documentWith('coopRole','Unknown'),current,123),'invalid co-op role is rejected')
     check(not helpers.prepareConfigImport(documentWith('coopPeerId',-1),current,123),'invalid partner ID is rejected')
+    check(not helpers.prepareConfigImport(documentWith('pawnQuantity',0),current,123),'invalid shop quantity is rejected')
+    check(not helpers.prepareConfigImport(documentWith('pawnMode','unknown'),current,123),'invalid purchase mode is rejected')
+    check(not helpers.prepareConfigImport(documentWith('pawnLedger',{bad={endsAt=7200,bought=1,pending='yes'}}),current,123),'malformed pending purchase records are rejected')
     local bad=config().raidProfiles
     bad['Raid/Ant King'].units[1].order='15'
     check(not helpers.prepareConfigImport(documentWith('raidProfiles',bad),current,123),'invalid macro digit is rejected without changing teams')

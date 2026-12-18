@@ -113,9 +113,15 @@ return function(source)
         local opt=ctx.opt
         local H={meteorRound=0}
         local trainers={raidBossAllowed=rules.raidBossAllowed}
+        trainers.pawnPurchase=function(allowed)
+            ctx.shops=(ctx.shops or 0)+1
+            ctx.shopBeforeHop=H.wantHop==nil
+            if ctx.shopInterrupted then return 'interrupted' end
+            assert(allowed(),'shop priority must be checked before buying')
+        end
         local active,paused=true,false
         local defs={Dabura={flag='huntDabura',map='lair'},Raid={flag='huntRaid',remote=true},Giant={flag='huntGiant',map='island'}}
-        local drops={watch=function() return false end}
+        local drops={watch=function() return ctx.event or false end}
         local player={GetAttribute=function() return nil end}
         local function inBattle() return false end
         local function signature() return 'test' end
@@ -176,6 +182,20 @@ return function(source)
     check(h.wantHop==nil and #c.prepared==0,'filtered raid waits when Auto Hop is disabled')
     c,h=run('available',false,{opt={huntRaid=true,huntHop=true,raidTargets={'saved'},raidProfiles={['Raid/saved']={}}}})
     check(c.prepared[1]=='Raid','selected raid continues with its own saved profile')
+    c,h=run('unavailable',false,{opt={huntRaid=true,huntHop=true,pawnAuto=true,raidProfiles={}}})
+    check(c.shops==1 and c.shopBeforeHop and h.wantHop=='test','idle Pawn Shop phase runs only after bosses are absent and before Auto Hop')
+    c,h=run('available',false,{opt={huntRaid=true,huntHop=true,pawnAuto=true,raidProfiles={['Raid/saved']={}}}})
+    check(not c.shops and c.prepared[1]=='Raid','available selected raid suppresses Pawn Shop buying')
+    c,h=run('unavailable',true,{spots={Giant={}},opt={huntRaid=true,huntGiant=true,huntHop=true,pawnAuto=true,raidProfiles={['Giant/saved']={}}}})
+    check(not c.shops and c.prepared[1]=='Giant','available Giant suppresses Pawn Shop buying')
+    c,h=run('available',false,{meteor=true,spots={Dabura={}},opt={huntDabura=true,huntRaid=true,huntHop=true,pawnAuto=true,raidProfiles={['Dabura/saved']={}}}})
+    check(not c.shops and c.prepared[1]=='Dabura','active Dabura is prepared before any shop purchase')
+    c,h=run('unavailable',false,{event=true,opt={huntRaid=true,huntHop=true,pawnAuto=true,raidProfiles={}}})
+    check(not c.shops and h.recheck and not h.wantHop,'enabled event interrupts the hunt cycle before shop buying and hopping')
+    c,h=run('unknown',false,{opt={huntRaid=true,huntHop=true,pawnAuto=true,raidProfiles={}}})
+    check(not c.shops and not h.wantHop,'unknown raid state cannot authorize shopping or hopping')
+    c,h=run('unavailable',false,{shopInterrupted=true,opt={huntRaid=true,huntHop=true,pawnAuto=true,raidProfiles={}}})
+    check(c.shops==1 and h.recheck and not h.wantHop,'priority interruption during shop phase rechecks bosses instead of hopping')
     local queueSource=section('function trainers.queueLoader(','function trainers.coopNote(')
     local queueTest=assert(loadstring([[local trainers={version='v2.2.22',hunt={}}
         local calls=0
