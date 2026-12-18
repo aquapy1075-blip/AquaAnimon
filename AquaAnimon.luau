@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.31" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.31",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.32" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.32",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.31",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.32",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -4016,6 +4016,7 @@ function drops.step(root,h)
     return true
 end
 local function stop()
+    if trainers.cancelHop then trainers.cancelHop(true) end
     if drops.listening then drops.listening:Disconnect(); drops.removing:Disconnect() end
     drops.clear()
     if not active then return end
@@ -5220,7 +5221,98 @@ function trainers.coopTick()
     trainers.coopNote("Together in server • "..opt.coopRole.." • @"..opt.coopPeerName)
     return false
 end
+function trainers.hopRetryDelay(failures)
+    return math.min(60,10*2^math.min(3,math.max(0,failures-1)))
+end
+function trainers.hopNote(message)
+    say(message)
+    trainers.hunt.message=message
+    if trainers.hunt.recoveryStatus then trainers.hunt.recoveryStatus(message) end
+end
+function trainers.scheduleHopRetry(auto,reason)
+    if not active then return end
+    trainers.hopFailures=(trainers.hopFailures or 0)+1
+    local delay=trainers.hopRetryDelay(trainers.hopFailures)
+    trainers.hopRetry={auto=auto,at=os.clock()+delay,reason=reason}
+    if auto then trainers.hunt.next=os.clock()+delay;trainers.hunt.wantHop=nil end
+    trainers.hopNote("Hop • "..tostring(reason).." • retry in "..delay.."s")
+    trainers.debug("Travel","retry",tostring(reason).." • retry in "..delay.."s",true)
+    notify(tostring(reason):sub(1,180).." • retry in "..delay.."s")
+end
+function trainers.cancelHop(quiet)
+    trainers.hopSerial=(trainers.hopSerial or 0)+1
+    trainers.hopRetry=nil
+    trainers.hopFailures=0
+    if trainers.hopPending and trainers.hopPending.conn then trainers.hopPending.conn:Disconnect() end
+    trainers.hopPending=nil
+    if trainers.hopFetch and type(task.cancel)=="function" then pcall(task.cancel,trainers.hopFetch) end
+    trainers.hopFetch=nil
+    if not quiet then notify("Current hop retry cancelled. Disable Auto Hop to stop future hunt requests. A Roblox teleport already processing may still complete.") end
+end
+function trainers.fetchHopServers(url,serial)
+    local done,ok,data=false,false,nil
+    local thread=task.spawn(function()
+        ok,data=pcall(function() return http:JSONDecode(game:HttpGet(url)) end)
+        done=true
+    end)
+    trainers.hopFetch=thread
+    local deadline=os.clock()+15
+    while not done and active and (trainers.hopSerial or 0)==serial and os.clock()<deadline do task.wait(.25) end
+    if trainers.hopFetch==thread then trainers.hopFetch=nil end
+    if not done and type(task.cancel)=="function" then pcall(task.cancel,thread) end
+    if not active or (trainers.hopSerial or 0)~=serial then return nil,"cancelled" end
+    if not done then return nil,"Server list request timed out" end
+    if not ok or type(data)~="table" or type(data.data)~="table" then return nil,"Server list unavailable" end
+    return data
+end
+function trainers.collectHopCandidates(servers,current,visited,now,slots,seen,fresh,recent)
+    for _,server in ipairs(servers) do
+        local id=type(server)=="table" and server.id
+        local playing=type(server)=="table" and tonumber(server.playing)
+        local capacity=type(server)=="table" and tonumber(server.maxPlayers)
+        if type(id)=="string" and id~="" and id~=current and not seen[id] and playing and capacity and capacity-playing>=slots then
+            seen[id]=true
+            if (tonumber(visited[id]) or 0)<now-1200 then table.insert(fresh,id)
+            else table.insert(recent,id) end
+        end
+    end
+end
+function trainers.hopTick()
+    local pending=trainers.hopPending
+    if pending and travelling then return true end
+    if pending then
+        if pending.origin~=game.JobId then trainers.cancelHop(true);return false end
+        if pending.failed or os.clock()>=pending.deadline then
+            if pending.conn then pending.conn:Disconnect() end
+            trainers.hopPending=nil
+            trainers.scheduleHopRetry(pending.auto,pending.failed or "Teleport not confirmed; still in the same server")
+        else
+            trainers.hopNote("Hop • waiting for Roblox • "..math.max(0,math.ceil(pending.deadline-os.clock())).."s")
+            return true
+        end
+    end
+    local retry=trainers.hopRetry
+    if not retry then return false end
+    if opt.coopRole=="Member" then trainers.hopRetry=nil;return false end
+    if retry.auto then
+        if not opt.huntHop or paused or not trainers.hunt.signature or trainers.hunt.signature()~=retry.auto then trainers.hopRetry=nil;return false end
+        if os.clock()>=retry.at then trainers.hopRetry=nil;trainers.hunt.next=0;trainers.hunt.wantHop=nil end
+        return false
+    end
+    if inBattle() or player:GetAttribute("InRaid") or recovery.running then return false end
+    trainers.hopNote("Hop • retry in "..math.max(0,math.ceil(retry.at-os.clock())).."s")
+    if not travelling and os.clock()>=retry.at then
+        trainers.hopRetry=nil
+        if not trainers.hop(false) then retry.at=os.clock()+5;trainers.hopRetry=retry end
+    end
+    return true
+end
 function trainers.hop(auto)
+    if trainers.hopPending then return false end
+    if trainers.hopRetry and os.clock()<trainers.hopRetry.at then
+        if auto then trainers.hunt.next=trainers.hopRetry.at end
+        return false
+    end
     local peer=opt.coopPeerId>0 and Players:GetPlayerByUserId(opt.coopPeerId)
     local peerBusy=peer and (peer:GetAttribute("InRaid")==true or peer:GetAttribute("InBattle")==true)
     if not trainers.coopHopAllowed(opt.coopRole,peer~=nil and peer~=false,peerBusy,auto) then
@@ -5228,34 +5320,35 @@ function trainers.hop(auto)
         return
     end
     if travelling or inBattle() or player:GetAttribute("InRaid") then notify("Finish travel or battle first."); return end
+    local serial=trainers.hopSerial or 0
+    trainers.hopRetry=nil
     travelTask(function()
         halt()
         local cursor=nil
         local ids={}
+        local recent={}
         local seen={}
         for page=1,5 do
             local url=("https://games.roblox.com/v1/games/%s/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100"):format(tostring(game.PlaceId))
             if cursor then url=url.."&cursor="..http:UrlEncode(cursor) end
-            local ok,data=pcall(function() return http:JSONDecode(game:HttpGet(url)) end)
-            if not active then return end
-            if not ok or type(data)~="table" or type(data.data)~="table" then
-                trainers.debug("Travel","servers","Server list unavailable • "..tostring(data),true)
-                notify("Server list unavailable. Try again later."); return
+            local data,reason=trainers.fetchHopServers(url,serial)
+            if not data then
+                if reason~="cancelled" then trainers.scheduleHopRetry(auto,reason) end
+                return
             end
-            for _,server in ipairs(data.data) do
-                local id=server.id
-                if type(id)=="string" and id~="" and id~=game.JobId and (opt.huntVisited[id] or 0)<os.time()-1200 and not seen[id] and tonumber(server.playing) and tonumber(server.maxPlayers)
-                    and tonumber(server.maxPlayers)-tonumber(server.playing)>=(opt.coopRole=="Host" and 2 or 1) then
-                    seen[id]=true
-                    table.insert(ids,id)
-                end
-            end
-            cursor=data.nextPageCursor
+            trainers.collectHopCandidates(data.data,game.JobId,opt.huntVisited,os.time(),opt.coopRole=="Host" and 2 or 1,seen,ids,recent)
+            cursor=type(data.nextPageCursor)=="string" and data.nextPageCursor or nil
             if #ids>0 or not cursor or cursor=="" then break end
         end
-        if #ids==0 then notify("No other open server found."); return end
+        if #ids==0 and #recent>0 then
+            table.sort(recent,function(a,b) return (tonumber(opt.huntVisited[a]) or 0)<(tonumber(opt.huntVisited[b]) or 0) end)
+            for i=1,math.min(6,#recent) do table.insert(ids,recent[i]) end
+            trainers.debug("Travel","recent","No fresh server; retrying the oldest visited open servers")
+        end
+        if #ids==0 then trainers.scheduleHopRetry(auto,"No other open server found"); return end
         local service=game:GetService("TeleportService")
         local function valid()
+            if not active or (trainers.hopSerial or 0)~=serial then return false end
             local buddy=opt.coopPeerId>0 and Players:GetPlayerByUserId(opt.coopPeerId)
             local busy=buddy and (buddy:GetAttribute("InRaid")==true or buddy:GetAttribute("InBattle")==true)
             if not trainers.coopHopAllowed(opt.coopRole,buddy~=nil and buddy~=false,busy,auto) then return false end
@@ -5264,9 +5357,9 @@ function trainers.hop(auto)
         if not valid() then return end
         for id,t in pairs(opt.huntVisited) do if t<os.time()-1200 then opt.huntVisited[id]=nil end end
         opt.huntVisited[game.JobId]=os.time()
-        if not pcall(saveConfig) then notify("Cannot save hunt settings"); if auto then return end end
+        if not pcall(saveConfig) then notify("Cannot save hunt settings"); if auto then trainers.scheduleHopRetry(auto,"Cannot save hunt settings"); return end end
         if auto or opt.coopRole~="Off" or queue_on_teleport or queue_on_tp then
-            if not trainers.queueLoader() then notify("Teleport queue unavailable"); if auto or opt.coopRole~="Off" then return end end
+            if not trainers.queueLoader() then notify("Teleport queue unavailable"); if auto or opt.coopRole~="Off" then trainers.scheduleHopRetry(auto,"Teleport queue unavailable"); return end end
         end
         for attempt=1,math.min(6,#ids) do
             if not valid() then return end
@@ -5274,26 +5367,43 @@ function trainers.hop(auto)
             local id=table.remove(ids,math.random(#ids))
             trainers.debug("Travel","pick"..attempt,"Server "..string.sub(id,1,8).." • attempt "..attempt)
             local failed=false
+            local processing=false
+            local pending={auto=auto,origin=game.JobId,deadline=os.clock()+60}
             local conn=service.TeleportInitFailed:Connect(function(who,result,msg,place,options)
                 if who==player and place==game.PlaceId and (not options or options.ServerInstanceId=="" or options.ServerInstanceId==id) then
-                    failed=true
+                    if tostring(result):find("IsTeleporting",1,true) then processing=true
+                    else failed=true;pending.failed=tostring(msg) end
                     trainers.debug("Travel","hop"..attempt,tostring(result).." • "..tostring(msg),true)
                 end
             end)
             say("Joining another server • attempt "..attempt)
+            pending.conn=conn
+            trainers.hopPending=pending
             local ok,err=pcall(function() service:TeleportToPlaceInstance(game.PlaceId,id,player) end)
-            local deadline=os.clock()+15
-            while active and ok and not failed and os.clock()<deadline do task.wait(.25) end
+            if not ok and tostring(err):lower():find("previous teleport",1,true) then processing=true end
+            local deadline=os.clock()+3
+            while active and ok and not failed and not processing and os.clock()<deadline do task.wait(.25) end
+            if not active or (trainers.hopSerial or 0)~=serial then
+                conn:Disconnect()
+                if trainers.hopPending==pending then trainers.hopPending=nil end
+                return
+            end
+            if processing or (ok and not failed) then
+                trainers.hopNote("Hop • waiting for Roblox teleport confirmation")
+                return
+            end
             conn:Disconnect()
-            if not active then return end
-            if ok and not failed then notify("Server change requested. If still here, retry Hop Server."); return end
+            if trainers.hopPending==pending then trainers.hopPending=nil end
+            opt.huntVisited[id]=os.time()
             if not ok then trainers.debug("Travel","hop"..attempt,tostring(err),true) end
             task.wait(1)
         end
-        notify("Could not join another server.")
+        trainers.scheduleHopRetry(auto,"Could not join another server")
     end)
+    return true
 end
-button(travelPage,"Hop Server","Join a different public server. Run the loader again after joining.",function() trainers.hop(false) end)
+button(travelPage,"Hop Server","Join a different public server. Automatically retries temporary failures with backoff.",function() trainers.hop(false) end)
+button(travelPage,"Cancel Hop Retry","Stop scheduled hop retries. A teleport already processing in Roblox may still complete.",function() trainers.cancelHop() end)
 function trainers.bossTravel(giant)
     if paused or opt.fly or inBattle() or player:GetAttribute("InRaid") then notify("Resume, turn off Fly and finish battle first."); return end
     local zone=giant and "Map3(DawnIsland)" or "Map1(SecretLair)"
@@ -7114,7 +7224,7 @@ do
     end})
     button(perf,"Import Config","Validate and save pasted JSON, back up the old config, then reload paused. F8 resumes.",function()
         if trainers.importing then notify("Config import is already running"); return end
-        if travelling or recovery.running or trainers.hunt.busy or inBattle() or player:GetAttribute("InRaid")==true then
+        if travelling or trainers.hopPending or recovery.running or trainers.hunt.busy or inBattle() or player:GetAttribute("InRaid")==true then
             notify("Finish travel, healing or raid before importing config"); return
         end
         local text=trainers.configImportText or ""
@@ -7132,6 +7242,7 @@ do
         local wasPaused=paused
         trainers.importing=true
         paused=true
+        if trainers.cancelHop then trainers.cancelHop(true) end
         halt()
         local saved,errorMessage=trainers.writeConfigImport(payload,file,backup,{exists=isfile,read=readfile,write=writefile},oldPayload)
         if not saved then trainers.importing=nil;paused=wasPaused;notify(errorMessage);return end
@@ -8129,6 +8240,7 @@ local function update()
         return
     end
     trainers.playMiss=0
+    if trainers.hopTick() then return end
     if recovery.running then return end
     local healRetry=recovery.retry
     if healRetry and not inBattle() and not player:GetAttribute("InRaid") then
