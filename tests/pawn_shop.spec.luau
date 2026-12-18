@@ -149,5 +149,10 @@ return function(source)
     local setupLast=assert(source:find('\nend',setupFirst,true))
     local setup=source:sub(setupFirst,setupLast)
     check(not setup:find('travelPage',1,true) and setup:find('trainers.pawnPage',1,true)~=nil,'all Pawn Shop controls are routed to the dedicated tab')
+    local rail=assert(source:match('rail%.ScrollingDirection=Enum%.ScrollingDirection%.Y\nlocal groups=%b{}'))
+    local iconList=assert(source:match('local icons=%b{}'))
+    check(rail:find('"Pawn Shop"',1,true)~=nil,'the sidebar tab rail links the dedicated Pawn Shop page')
+    check(select(2,iconList:gsub('"[^"]+"',''))==select(2,rail:gsub('"[^"]+"',''))-3,'sidebar icon slots align with every tab link after group headers')
+    check(source:find('["Pawn Shop"]={{"Shop",1}',1,true)~=nil,'Pawn Shop controls have a section routing entry')
     return {passed=checks}
 end

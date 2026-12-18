@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.34" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.34",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.35" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.35",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.34",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.35",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -3452,10 +3452,10 @@ rail.ScrollBarImageColor3=line
 rail.ScrollingDirection=Enum.ScrollingDirection.Y
 local groups={
  {"Player",{"Movement","Player ESP"}},
- {"Anímon",{"Farming","Trainers","Battle","Catching","Quests & Items","Travel","Events","Arcade","Auto Roll","Boss Hunt"}},
+ {"Anímon",{"Farming","Trainers","Battle","Catching","Quests & Items","Travel","Pawn Shop","Events","Arcade","Auto Roll","Boss Hunt"}},
  {"Preferences",{"Settings"}},
 }
-local icons={"person","eye","leaf","person","crossed","spark","bars","compass","spark","keys","pulse","crossed","gear"}
+local icons={"person","eye","leaf","person","crossed","spark","bars","compass","spark","spark","keys","pulse","crossed","gear"}
 local function arrange()
  local y=6
  for _,g in ipairs(groups) do
@@ -3511,6 +3511,7 @@ local sections={
  Catching={{"Catch settings",1},{"Targets",2,"Catch Area"},{"Shinies",2,"Auto Catch Shinies"}},
  ["Quests & Items"]={{"Rewards",1},{"Items",1,"Auto Collect"},{"Side quests",2,"Side Quest"}},
  Travel={{"Location",1},{"Destinations",2,"Teleport to Pawn"},{"Routes",2,"Destination"}},
+ ["Pawn Shop"]={{"Shop",1},{"Purchase",2,"Auto Buy"},{"Stock",2,"Pawn Item"},{"Limits",2,"Pawn Quantity"}},
  Movement={{"Movement",1},{"Walk speed",2,"Custom Walk Speed"}},
  Events={{"Display",1},{"Collection",2,"Auto Collect"}},
  Arcade={{"AniDance",1},{"Karoo Run",2,"Teleport to Karoo"}},
