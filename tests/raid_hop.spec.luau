@@ -109,10 +109,10 @@ return function(source)
     check(not target:find('UseRemoteRaid',1,true) and not target:find('openRemote(',1,true),"boss detection never opens the pass")
 
     local cycle=section("    local function cycle(sig)","    function H.releaseDisabled()")
-    local cycleFactory=assert(loadstring([[return function(ctx)
+    local cycleFactory=assert(loadstring([[return function(ctx,rules)
         local opt=ctx.opt
         local H={meteorRound=0}
-        local trainers={}
+        local trainers={raidBossAllowed=rules.raidBossAllowed}
         local active,paused=true,false
         local defs={Dabura={flag='huntDabura',map='lair'},Raid={flag='huntRaid',remote=true},Giant={flag='huntGiant',map='island'}}
         local drops={watch=function() return false end}
@@ -138,7 +138,7 @@ return function(source)
         local ctx={remote=remote,opt={huntRaid=true,huntDabura=true,huntGiant=giant,huntHop=true,raidProfiles={['Raid/saved']={},['Giant/saved']={}}},
             meteor=false,logs={},opens=0,closes=0,prepared={},spots={}}
         for k,v in pairs(extra or {}) do ctx[k]=v end
-        local api=cycleFactory(ctx);api.run();return ctx,api.hunt
+        local api=cycleFactory(ctx,rules);api.run();return ctx,api.hunt
     end
     local c,h=run('unavailable',false)
     check(h.wantHop=='test' and h.hopMeteor==false and c.closes==1,"no raid and no meteor reaches hop scheduling")
@@ -156,6 +156,26 @@ return function(source)
     check(h.wantHop==nil,"Auto Hop off remains respected")
     c,h=run('unavailable',false,{meteor=true,spots={Dabura={}},opt={huntRaid=true,huntDabura=true,huntHop=true,raidProfiles={['Dabura/saved']={}}}})
     check(h.wantHop==nil and c.prepared[1]=='Dabura' and c.opens==0,"active meteor keeps Dabura priority")
+    check(rules.raidBossAllowed({'Ant King'},'Raid/Ant King'),'selected raid is allowed')
+    check(not rules.raidBossAllowed({'Ant King'},'Raid/Blood Commander'),'non-selected raid is rejected')
+    check(not rules.raidBossAllowed({},'Raid/Ant King'),'empty targets reject all normal raids')
+    check(not rules.raidBossAllowed({'Ant King'},'Dabura/1'),'normal raid filter cannot identify event bosses as normal raids')
+    rules.raidBosses={'Blood Commander','Ant King','Beast King',"China's Strongest",'Goliath','King of Dragons'}
+    local selected=rules.normalizeRaidTargets({'Goliath','Ant King','Goliath','Unknown'})
+    check(#selected==2 and selected[1]=='Ant King' and selected[2]=='Goliath','saved targets use known bosses with stable order and no duplicates')
+    selected=rules.normalizeRaidTargets({['Ant King']=true,Goliath=false})
+    check(#selected==1 and selected[1]=='Ant King','dictionary-style multi-select callback is normalized')
+    check(#rules.normalizeRaidTargets({})==0,'explicit empty saved selection remains empty')
+    check(source:find('raidTargets=table.clone(trainers.raidBosses)',1,true)~=nil,'older configs default to all bosses without changing existing hunt behavior')
+    c,h=run('available',false,{opt={huntRaid=true,huntHop=true,raidTargets={},raidProfiles={}}})
+    check(h.wantHop=='test' and #c.prepared==0,'filtered raid hops without party preparation or requiring a saved team')
+    check(c.opens==0,'empty target list does not wait for raid discovery or open the pass')
+    c,h=run('available',true,{spots={Giant={}},opt={huntRaid=true,huntGiant=true,huntHop=true,raidTargets={'Ant King'},raidProfiles={['Giant/saved']={}}}})
+    check(h.wantHop==nil and c.prepared[1]=='Giant','filtered normal raid still checks an enabled Giant before hopping')
+    c,h=run('available',false,{opt={huntRaid=true,huntHop=false,raidTargets={},raidProfiles={}}})
+    check(h.wantHop==nil and #c.prepared==0,'filtered raid waits when Auto Hop is disabled')
+    c,h=run('available',false,{opt={huntRaid=true,huntHop=true,raidTargets={'saved'},raidProfiles={['Raid/saved']={}}}})
+    check(c.prepared[1]=='Raid','selected raid continues with its own saved profile')
     local queueSource=section('function trainers.queueLoader(','function trainers.coopNote(')
     local queueTest=assert(loadstring([[local trainers={version='v2.2.22',hunt={}}
         local calls=0

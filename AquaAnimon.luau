@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.28" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.28",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.29" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.29",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,13 +108,13 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.28",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.29",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
 trainers.coop={generation=0}
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
-    showDamage=true, catchOnce=false, fastBattle=true, wildModes={}, coopRole="Off", coopPeerName="", coopPeerId=0,
+    showDamage=true, catchOnce=false, fastBattle=true, wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
     esp=false, names=true, health=true, dist=true, limit=350, custom=nil, color="Mint",
@@ -319,6 +319,21 @@ function trainers.remoteRaidAvailability(packet)
     if packet.active==false or (packet.active==true and packet.kind=="event") then return "unavailable" end
     return packet.active==true and "available" or "unknown"
 end
+function trainers.normalizeRaidTargets(value)
+    local selected={}
+    if type(value)~="table" then return selected end
+    for _,boss in ipairs(trainers.raidBosses) do
+        if table.find(value,boss) or value[boss]==true then table.insert(selected,boss) end
+    end
+    return selected
+end
+function trainers.raidBossAllowed(selected,key)
+    if type(key)~="string" then return false end
+    local boss=key:match("^Raid/(.+)$")
+    if not boss then return false end
+    if selected==nil then return true end
+    return type(selected)=="table" and table.find(selected,boss)~=nil
+end
 function trainers.raidPacketFighting(packet,userId)
     if type(packet)~="table" or packet.finished~=true or packet.battling~=true or type(packet.members)~="table" then return false end
     for _,member in ipairs(packet.members) do
@@ -329,6 +344,7 @@ end
 local loaded,loadError=pcall(loadConfig)
 if not loaded then warn("[Aqua] "..tostring(loadError)) end
 opt.wildModes=trainers.normalizeWildModes(opt.wildModes)
+opt.raidTargets=trainers.normalizeRaidTargets(opt.raidTargets)
 if opt.coopRole~="Host" and opt.coopRole~="Member" then opt.coopRole="Off" end
 if opt.coopPeerId<0 or opt.coopPeerId%1~=0 or opt.coopPeerId==player.UserId then opt.coopPeerId=0 end
 local status,prevStatus="Ready",""
@@ -5890,6 +5906,15 @@ function trainers.hunt.setup()
         local b=boss
         local d=defs[b]
         toggle(page,"Auto Hunt "..b,d.flag,"Equip saved party, heal and join this raid.")
+        if b=="Raid" then
+            page:Dropdown({Title="Raid Boss Targets",Desc="Only hunt selected normal raid bosses. Empty = skip all normal raids. Auto Hop checks other enabled bosses first. Use the same targets on Host and Member.",Values=trainers.raidBosses,Value=table.clone(opt.raidTargets),Multi=true,AllowNone=true,Callback=function(value)
+                opt.raidTargets=trainers.normalizeRaidTargets(value)
+                H.next=0
+                H.wantHop=nil
+                H.lastSig=nil
+                saveConfig()
+            end})
+        end
         if b=="Dabura" then
             H.meteorRound=0
             local function eventText()
@@ -6269,7 +6294,7 @@ function trainers.hunt.setup()
         log(u.name.." • macro out of PP")
     end
     local function signature()
-        return (opt.huntDabura and key("Dabura") or "-").."|"..(opt.huntRaid and key("Raid") or "-").."|"..(opt.huntGiant and key("Giant") or "-")
+        return (opt.huntDabura and key("Dabura") or "-").."|"..(opt.huntRaid and key("Raid") or "-").."|"..(opt.huntGiant and key("Giant") or "-").."|"..table.concat(opt.raidTargets,",")
     end
     local function meteorActive()
         local map=workspace:GetAttribute("MeteorCrashMap")
@@ -6299,11 +6324,17 @@ function trainers.hunt.setup()
                 local profile=opt.raidProfiles[key(b)]
                 if d.remote then
                     log("Raid • reading current server boss")
-                    local targetKey,reason,state=raidTarget(valid)
+                    local targetKey,reason,state
+                    if opt.raidTargets and #opt.raidTargets==0 then
+                        state="unavailable"
+                    else targetKey,reason,state=raidTarget(valid) end
                     if not targetKey then
                         if state~="unavailable" then log(reason,true); return end
                         if not closeRemote(valid) then log("Remote preview did not close; hop withheld",true); return end
                         log("Raid • absent or already completed, checking remaining bosses")
+                    elseif not trainers.raidBossAllowed(opt.raidTargets,targetKey) then
+                        if not closeRemote(valid) then log("Remote preview did not close; hop withheld",true); return end
+                        log(targetKey.." • filtered out, checking remaining bosses")
                     else
                         local bossProfile=opt.raidProfiles[targetKey]
                         if not bossProfile then closeRemote(valid); log("Save "..targetKey.." party first"); return end
@@ -6418,7 +6449,7 @@ function trainers.hunt.setup()
                 if d.remote then profileKey=remoteBossKey()
                 elseif map==d.map and not workspace:FindFirstChild("RaidArenaOverlay") then profileKey=key(b) end
                 local profile=profileKey and opt.raidProfiles[profileKey]
-                if opt[d.flag] and profile then
+                if opt[d.flag] and profile and (not d.remote or trainers.raidBossAllowed(opt.raidTargets,profileKey)) then
                     H.session={boss=b,round=H.meteorRound,profile=profile,profileKey=profileKey,steps={},start=now,recovered=true}
                     log(b.." - resumed active raid")
                     break

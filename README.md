@@ -10,7 +10,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.28**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.29**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
 
 Each player configures their own saved teams and optional Discord webhook. Personal configuration files and webhook URLs are not included in this repository.
 
@@ -31,6 +31,8 @@ Nurse interaction requires a distance of at most 4.5 studs, not merely ClickDete
 **v2.2.28** fixes the v2.2.27 recovery-status callback calling `describe` before its local declaration (the repeated `loadstring:5839: attempt to call a nil value` error). Regression tests execute the actual status setup and callback, including a destroyed status widget. Party verification now waits up to eight seconds for PC/party replication to agree instead of treating a short replication delay as changed moves. A genuine move mismatch identifies its party slot, move slot and saved/current move IDs without overwriting saved teams or macros. This does not change PC access requirements.
 
 ## Raid detection and automatic hopping
+
+In **Boss Hunt → Raid Boss Targets**, select the normal raid bosses to hunt. Unselected bosses are skipped before changing teams, healing or opening Remote Raid Pass; the scheduler checks other enabled bosses before Auto Hop. With Auto Hop off it waits instead. An empty selection skips all normal raids, not Dabura or Giant. Targets are saved per account, and existing configurations initially select all six bosses. Host and Member should select the same targets. **Raid Loader** still selects which boss's saved party/macro to edit; it is separate from this filter. An already-running fight is not interrupted when targets change.
 
 The hunt reads the game's current `Raid_State` to resolve `speciesId` through `AnimonData.Anidex`. It does not open Remote Raid Pass just to identify the server's boss. The pass is still used when actually entering a saved boss's raid.
 
