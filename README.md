@@ -10,7 +10,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.35**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.36**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
 
 ## Pawn Shop auto-buy
 
@@ -18,7 +18,7 @@ In the dedicated **Pawn Shop** tab, choose **Pawn Item Rarities**, select **Pawn
 
 **Pawn Shop Buy Mode** has two choices:
 - **Remote** sends the native stock/purchase requests from the current location. The server may refuse remote access; the refusal is shown and backed off, not silently retried as a success.
-- **Visit Pawn Shop** travels to Shibuya through the existing map routes, enters the real Pawn Shop entrance, confirms `Room(PawnShop)`, and walks to the shopkeeper before opening the shop and buying. It does not teleport into the room or directly to the NPC. It closes the shop and walks out afterward.
+- **Visit Pawn Shop** travels to Shibuya through the existing map routes, then teleports onto the real Pawn Shop entrance pad so the native door transition enters `Room(PawnShop)`, teleports next to the shopkeeper, and opens the shop before buying. It does not walk to the gate or the NPC. It closes the shop and teleports to the room exit afterward. Auto Hop is held while a selected purchase is still pending for the current stock rotation, and resumes only after the stock is processed or otherwise handled.
 
 Enabled events and selected raid/Giant/Dabura hunts come first. Only when the hunt scheduler confirms no enabled boss is available does it run the shop phase, then Auto Hop. New priority targets interrupt shopping before the next buy. A Member also stops shopping when its Host leaves. With no active boss hunt, buying runs during idle time after event checks.
 

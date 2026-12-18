@@ -36,13 +36,28 @@ return function(source)
     local duplicate=state();table.insert(duplicate.rare.items,duplicate.rare.items[1])
     check(#helpers.pawnPlan(duplicate,options(),definitions,{},1000,5000)==1,'duplicate stock rows cannot cause double buying')
 
+    local pendingTest=assert(loadstring([[return function(opt,now,pawnDue)
+        local world={GetServerTimeNow=function() return now end}
+        local trainers={pawnDue=pawnDue}
+        ]]..extract('pawnPending')..[[
+        return trainers.pawnPending()
+    end]]))()
+    check(pendingTest(options(),5000,helpers.pawnDue),'pending shop work is detected before a hop')
+    local handled=options();handled.pawnDone={rare=86400,quick=7200}
+    check(not pendingTest(handled,5000,helpers.pawnDue),'processed stock clears pending shop work')
+    check(pendingTest(handled,7201,helpers.pawnDue),'a new hourly reset makes shop work pending again')
+    local empty=options();empty.pawnItems={}
+    check(not pendingTest(empty,5000,helpers.pawnDue),'no selected items means no pending shop work')
+    local off=options();off.pawnAuto=false
+    check(not pendingTest(off,5000,helpers.pawnDue),'disabled Auto Buy never holds the server hop')
+
     local runtime=assert(loadstring([[return function(ctx,helpers)
         local opt=ctx.opt
         local active,paused=true,false
         local recovery={}
         local trainers={pawn={definitions=ctx.definitions},pawnDue=helpers.pawnDue,pawnPlan=helpers.pawnPlan}
         local world={GetServerTimeNow=function() return ctx.now or 5000 end}
-        local player={GetAttribute=function(_,key) if key=='Money' then return 1000 end end}
+        local player={GetAttribute=function(_,key) if key=='Money' then return 1000 elseif key=='CurrentRoom' then return ctx.room end end}
         local function inBattle() return false end
         local function currentMap() return nil end
         local side={exit=function() return nil end}
@@ -60,6 +75,7 @@ return function(source)
         local task={wait=function() end}
         trainers.pawnNote=function(message) ctx.message=message end
         trainers.pawnVisit=function(allowed) ctx.visits=(ctx.visits or 0)+1;return allowed(),'interrupted' end
+        trainers.pawnLeave=function(allowed,seconds) ctx.leaves=(ctx.leaves or 0)+1;return true end
         trainers.pawnCall=function(remote,allowed,kind,id,quantity)
             if remote=='get' then ctx.gets=(ctx.gets or 0)+1;if ctx.interruptAfterGet then ctx.allowed=false end;return true,ctx.stock end
             if remote=='inventory' then return true,{} end
@@ -82,8 +98,8 @@ return function(source)
     check(ctx.opt.pawnLedger['rare:86400:A'].bought==2 and not ctx.opt.pawnLedger['rare:86400:A'].pending,'server confirmation commits the purchase quantity')
     api.run();check(ctx.gets==1 and ctx.buys==1,'repeated scheduler passes do not even fetch processed stock')
     api=runtime(ctx,helpers);api.run();check(ctx.buys==1,'new controller with persisted flags cannot repeat the purchase')
-    ctx=context();ctx.opt.pawnMode='Visit Pawn Shop';api=runtime(ctx,helpers);api.run()
-    check(ctx.visits==1 and ctx.buys==1 and not api.p.busy,'Visit mode completes the visit before buying and releases ownership')
+    ctx=context();ctx.opt.pawnMode='Visit Pawn Shop';ctx.room='Room(PawnShop)';api=runtime(ctx,helpers);api.run()
+    check(ctx.visits==1 and ctx.buys==1 and ctx.leaves==1 and not api.p.busy,'Visit mode teleports in, buys and exits before releasing ownership')
     ctx=context();ctx.reject=true;api=runtime(ctx,helpers);api.run()
     check(ctx.buys==1 and not ctx.opt.pawnDone.rare and not ctx.opt.pawnLedger['rare:86400:A'].pending,'explicit refusal is not marked as purchased')
     check(ctx.opt.pawnRetryAfter==5060 and ctx.message:find('far',1,true)~=nil,'remote distance rejection is visible and backs off')
@@ -104,45 +120,75 @@ return function(source)
 
     local visitFactory=assert(loadstring([[return function(ctx)
         local trainers={pawn={}}
-        local mt={};local function v(n) return setmetatable({n=n},mt) end
-        mt.__add=function(a,b) return v(a.n+b.n) end
-        mt.__sub=function(a,b) return v(a.n-b.n) end
-        mt.__mul=function(a,b) return v(a.n*b) end
-        mt.__index=function(a,key) if key=='Magnitude' then return math.abs(a.n) end end
-        local root={Position=v(0)}
-        local target={Position=v(50),CFrame={LookVector=v(1)}}
+        local V={}
+        local function vec(x,y,z) return setmetatable({x=x or 0,y=y or 0,z=z or 0},V) end
+        V.__index=function(self,key)
+            if key=='X' then return self.x end
+            if key=='Y' then return self.y end
+            if key=='Z' then return self.z end
+        end
+        V.__add=function(a,b) return vec(a.x+b.x,a.y+b.y,a.z+b.z) end
+        V.__sub=function(a,b) return vec(a.x-b.x,a.y-b.y,a.z-b.z) end
+        V.__mul=function(a,b)
+            if type(a)=='number' then return vec(a*b.x,a*b.y,a*b.z) end
+            if type(b)=='number' then return vec(a.x*b,a.y*b,a.z*b) end
+            return vec(a.x*b.x,a.y*b.y,a.z*b.z)
+        end
+        local Vector3={new=function(x,y,z) return vec(x,y,z) end,zero=vec(0,0,0)}
+        local CFrame={lookAt=function(pos,at) return {Position=pos,Target=at} end,new=function(pos) return {Position=pos} end}
+        local root={Position=vec(0,0,0),CFrame={LookVector=vec(0,0,1)},AssemblyLinearVelocity=vec(0,0,0),AssemblyAngularVelocity=vec(0,0,0)}
+        local target={Position=vec(50,3,0),CFrame={LookVector=vec(0,0,1)}}
         local npc={IsA=function(_,kind) return kind=='Model' end,GetAttribute=function() return true end,FindFirstChild=function() return target end}
         local room={GetDescendants=function() return {npc} end}
         local map={Name='other',Rooms={['Room(PawnShop)']=room}}
-        local door={Position=v(10),CFrame=setmetatable({}, {__mul=function() return 'outside' end})}
-        local player={Character={PivotTo=function(_,cf) assert(cf=='outside');table.insert(ctx.events,'outside-door') end},GetAttribute=function(_,key)
-            if key=='CurrentMap' then return map.Name end
-            if key=='CurrentRoom' then return ctx.inside and 'Room(PawnShop)' end
-            if key=='InIndoorArea' then return ctx.inside end
-        end}
+        local door={Position=vec(10,3,0),CFrame={LookVector=vec(0,0,1)}}
+        local player={Character={PivotTo=function(_,pose)
+                assert(type(pose)=='table' and pose.Position,'teleport must use a CFrame, not old door multiplication')
+                local p=pose.Position
+                if not ctx.inside and math.abs(p.x-door.Position.x)<0.01 and math.abs(p.z-door.Position.z)<0.01 then
+                    ctx.inside=true
+                    table.insert(ctx.events,'teleport-gate')
+                elseif ctx.inside then
+                    root.Position=p
+                    table.insert(ctx.events,'teleport-npc')
+                end
+            end},
+            GetAttribute=function(_,key)
+                if key=='CurrentMap' then return map.Name end
+                if key=='CurrentRoom' then if ctx.inside then return 'Room(PawnShop)' end return ctx.room or '' end
+                if key=='InIndoorArea' then return ctx.inside==true end
+                if key=='Money' then return 1000 end
+            end}
         local function currentMap() return map end
         local function rig() return root end
         local function at(x,...) for i=1,select('#',...) do x=x and x[select(i,...)];end;return x end
         local side={exit=function() return nil end,door=function() assert(map.Name=='Map2(Shibuya)');return door end}
         local function mapPath() table.insert(ctx.events,'route-shibuya');return {} end
         local function followMaps() if ctx.failTravel then return false end;map.Name='Map2(Shibuya)';table.insert(ctx.events,'shibuya');return true end
-        local CFrame={new=function() return {} end}
-        local game={GetService=function() return {PawnShop_Open={IsA=function() return true end,Fire=function() table.insert(ctx.events,'npc-shop-open') end}} end}
-        local task={wait=function() end}
+        local game={GetService=function() return {PawnShop_Open={IsA=function(_,kind) return kind=='BindableEvent' end,Fire=function() table.insert(ctx.events,'npc-shop-open') end}} end}
+        local task={wait=function(dt) ctx.clock=(ctx.clock or 0)+(dt or 0.15) end}
+        local os={clock=function() return ctx.clock or 0 end}
+        local world={SharedRooms={}}
+        local function halt() end
         trainers.pawnNote=function() end
-        trainers.pawnWalk=function(position,arrived)
-            if position==door.Position then ctx.inside=true;table.insert(ctx.events,'gate-entered')
-            else assert(ctx.inside);root.Position=position;table.insert(ctx.events,'walk-npc') end
-            return arrived()
-        end
-        ]]..extract('pawnVisit')..[[
-        return trainers.pawnVisit
+        ]]..extract('pawnInside')..'\n'..extract('pawnPlace')..'\n'..extract('pawnEnterGate')..'\n'..extract('pawnApproach')..'\n'..extract('pawnVisit')..[[
+        return trainers.pawnVisit,Vector3,CFrame
     end]]))()
     ctx={events={}}
-    check(visitFactory(ctx)(function() return true end),'actual visit orchestration completes using the Shibuya room gate')
-    check(table.concat(ctx.events,',')=='route-shibuya,shibuya,outside-door,gate-entered,walk-npc,npc-shop-open','Visit order is Shibuya -> outside gate -> native room entry -> walk to NPC -> shop, never teleport into room')
+    local visit=visitFactory(ctx)
+    local visitOk,visitMessage=visit(function() return true end)
+    check(visitOk,'visit teleports to the Shibuya gate then to the NPC: '..tostring(visitMessage))
+    check(table.concat(ctx.events,',')=='route-shibuya,shibuya,teleport-gate,teleport-npc,npc-shop-open','visit order is Shibuya route -> gate teleport -> native room entry -> NPC teleport -> shop UI, without walking')
     ctx={events={},failTravel=true}
-    check(not visitFactory(ctx)(function() return true end) and #ctx.events==1,'failed Shibuya travel cannot interact with an unloaded entrance or NPC')
+    check(not visitFactory(ctx)(function() return true end) and #ctx.events==1,'failed Shibuya travel never teleports to an unloaded entrance or NPC')
+    local gateSection=extract('pawnEnterGate')
+    local npcSection=extract('pawnApproach')
+    check(not gateSection:find('pawnWalk',1,true) and gateSection:find('pawnPlace',1,true)~=nil,'Pawn Shop gate uses direct teleport, not pathfinding')
+    check(not npcSection:find('pawnWalk',1,true) and npcSection:find('pawnPlace',1,true)~=nil,'Pawn Shop NPC approach uses direct teleport, not pathfinding')
+    local buttonFirst=assert(source:find('button(trainers.pawnPage,"Teleport to Pawn Shop"',1,true))
+    local buttonLast=assert(source:find('function trainers.pawnNote(',buttonFirst,true))
+    local teleportButton=source:sub(buttonFirst,buttonLast)
+    check(teleportButton:find('trainers.pawnVisit',1,true)~=nil and not teleportButton:find('PawnShopNPC',1,true),'Pawn Shop button uses the teleport visit flow instead of searching outdoors for the NPC')
     check(source:find('trainers.pawnPage=win:Tab({Title="Pawn Shop"',1,true)~=nil,'Pawn Shop has its own dedicated tab')
     check(source:find('button(trainers.pawnPage,"Teleport to Pawn Shop"',1,true)~=nil and not source:find('button(travelPage,"Teleport to Pawn Shop"',1,true),'Pawn Shop teleport is moved out of Travel')
     local setupFirst=assert(source:find('function trainers.pawnSetup()',1,true))

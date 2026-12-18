@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.35" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.35",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.36" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.36",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.35",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.36",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -6717,6 +6717,10 @@ function trainers.hunt.setup()
                 end
                 local result=trainers.pawnPurchase(shopAllowed)
                 if result=="interrupted" or not shopAllowed() then H.recheck=true;return end
+                if trainers.pawnPending and trainers.pawnPending() then
+                    log("Pawn Shop purchase pending - holding server hop")
+                    return
+                end
             end
             if opt.huntHop then H.wantHop=sig; H.hopMeteor=opt.huntDabura and meteorActive() end
         end
@@ -6878,38 +6882,16 @@ local function travelHeal()
     pcall(saveConfig)
     followMaps(path,dest,zone,true)
 end
-button(trainers.pawnPage,"Teleport to Pawn Shop","Shibuya only. Waits up to 15 seconds for the shopkeeper.",function()
+button(trainers.pawnPage,"Teleport to Pawn Shop","Shibuya only. Teleports into the shop next to the shopkeeper.",function()
     if player:GetAttribute("CurrentMap")~="Map2(Shibuya)" then notify("Go to Shibuya first."); return end
-    if player:GetAttribute("InIndoorArea") then notify("Exit the building first."); return end
+    if player:GetAttribute("InIndoorArea") and player:GetAttribute("CurrentRoom")~="Room(PawnShop)" then notify("Exit the building first."); return end
     travelTask(function()
-        local deadline=os.clock()+15
-        repeat
-            if not active or paused or player:GetAttribute("CurrentMap")~="Map2(Shibuya)" then return end
-            if inBattle() or player:GetAttribute("InRaid") or player:GetAttribute("InIndoorArea") then notify("Travel unavailable here."); return end
-            local map=currentMap()
-            local root,h=rig()
-            if map and root and h and h.Health>0 and not root.Anchored and not player:GetAttribute("InCutscene") then
-                for _,obj in ipairs(map:GetDescendants()) do
-                    if obj:GetAttribute("PawnShopNPC") and not obj:FindFirstAncestor("Rooms") and not obj:FindFirstAncestor("BattleScenes") then
-                        local npc=obj:IsA("Model") and obj or obj:FindFirstAncestorOfClass("Model")
-                        local part=at(npc,"HumanoidRootPart") or (obj:IsA("BasePart") and obj)
-                        if part and part:IsA("BasePart") then
-                            local target=part.Position
-                            local pos=part.CFrame:PointToWorldSpace(Vector3.new(0,1,-4))
-                            halt()
-                            trainers.stop()
-                            opt.farm,opt.sideQuest,opt.fly,opt.collect=false,false,false,false
-                            restoreMove()
-                            player.Character:PivotTo(CFrame.lookAt(pos,Vector3.new(target.X,pos.Y,target.Z)))
-                            root.AssemblyLinearVelocity=Vector3.zero
-                            return
-                        end
-                    end
-                end
-            end
-            task.wait(.75)
-        until os.clock()>=deadline
-        notify("Pawn Shop NPC not found in loaded Shibuya.")
+        local function allowed()
+            return active and not paused and not inBattle() and not player:GetAttribute("InRaid") and not player:GetAttribute("InCutscene")
+        end
+        local ok,message=trainers.pawnVisit(allowed)
+        if trainers.pawn then trainers.pawn.opened=nil end
+        if not ok then notify(message or "Pawn Shop teleport failed.") end
     end)
 end)
 function trainers.pawnNote(message)
@@ -6960,27 +6942,57 @@ function trainers.pawnWalk(position,arrived,allowed,seconds)
     hum:MoveTo(root.Position)
     return arrived()
 end
-function trainers.pawnVisit(allowed)
-    local function inside() return player:GetAttribute("CurrentMap")=="Map2(Shibuya)" and player:GetAttribute("CurrentRoom")=="Room(PawnShop)" and player:GetAttribute("InIndoorArea")==true end
-    if player:GetAttribute("InIndoorArea") and not inside() then
-        local m=currentMap()
-        local name=player:GetAttribute("CurrentRoom")
-        local room=at(m,"Rooms",name or "") or at(world,"SharedRooms",name or "")
-        local exit=side.exit(room)
-        if not exit or not trainers.pawnWalk(exit.Position,function() return not player:GetAttribute("InIndoorArea") end,allowed,25) then return false,"Exit the current room first" end
+function trainers.pawnInside()
+    return player:GetAttribute("CurrentMap")=="Map2(Shibuya)" and player:GetAttribute("CurrentRoom")=="Room(PawnShop)" and player:GetAttribute("InIndoorArea")==true
+end
+function trainers.pawnPlace(position,lookAt)
+    local root=rig()
+    if not root or not player.Character then return false end
+    local target=lookAt and Vector3.new(lookAt.X,position.Y,lookAt.Z) or (position+Vector3.new(0,0,1))
+    player.Character:PivotTo(CFrame.lookAt(position,target))
+    root.AssemblyLinearVelocity=Vector3.zero
+    root.AssemblyAngularVelocity=Vector3.zero
+    return true
+end
+function trainers.pawnLeave(allowed,seconds)
+    if not player:GetAttribute("InIndoorArea") and (player:GetAttribute("CurrentRoom") or "")=="" then return true end
+    local m=currentMap()
+    local name=player:GetAttribute("CurrentRoom")
+    local room=at(m,"Rooms",name or "") or at(world,"SharedRooms",name or "")
+    local exit=side.exit(room)
+    local root=rig()
+    if not exit or not root then return false end
+    halt()
+    local pos=Vector3.new(exit.Position.X,root.Position.Y,exit.Position.Z)
+    if not trainers.pawnPlace(pos,root.Position+root.CFrame.LookVector*10) then return false end
+    local deadline=os.clock()+(seconds or 15)
+    repeat
+        if not player:GetAttribute("InIndoorArea") and (player:GetAttribute("CurrentRoom") or "")=="" then return true end
+        if not allowed() then return false end
+        task.wait(.15)
+    until os.clock()>=deadline
+    return false
+end
+function trainers.pawnEnterGate(allowed)
+    if not currentMap() or currentMap().Name~="Map2(Shibuya)" then return false,"Shibuya not loaded" end
+    local trigger=side.door(currentMap(),"PawnShop")
+    local root=rig()
+    if not trigger then return false,"Pawn Shop entrance unavailable" end
+    if not root then return false,"Character unavailable" end
+    if trainers.pawnInside() then return true end
+    trainers.pawnNote("Teleporting to the Pawn Shop entrance")
+    halt()
+    local pos=Vector3.new(trigger.Position.X,root.Position.Y,trigger.Position.Z)
+    if not trainers.pawnPlace(pos,pos+trigger.CFrame.LookVector*10) then return false,"Teleport unavailable" end
+    local deadline=os.clock()+20
+    while os.clock()<deadline do
+        if trainers.pawnInside() then return true end
+        if not allowed() then return false,"Shop interrupted by a priority target" end
+        task.wait(.15)
     end
-    if not currentMap() or currentMap().Name~="Map2(Shibuya)" then
-        trainers.pawnNote("Travelling to Shibuya before Pawn Shop")
-        local route=mapPath("Map2(Shibuya)")
-        if not route or not followMaps(route,"Map2(Shibuya)","Shibuya",false,allowed) then return false,"Shibuya travel not confirmed" end
-    end
-    if not inside() then
-        local door=side.door(currentMap(),"PawnShop")
-        if not door or not allowed() then return false,"Pawn Shop entrance unavailable" end
-        trainers.pawnNote("Entering Pawn Shop through its Shibuya gate")
-        player.Character:PivotTo(door.CFrame*CFrame.new(0,1,6))
-        if not trainers.pawnWalk(door.Position,inside,allowed,25) then return false,"Pawn Shop indoor entry not confirmed" end
-    end
+    return false,"Pawn Shop indoor entry not confirmed"
+end
+function trainers.pawnApproach(allowed)
     local room=at(currentMap(),"Rooms","Room(PawnShop)")
     local npc
     for _,model in ipairs(room and room:GetDescendants() or {}) do
@@ -6988,10 +7000,27 @@ function trainers.pawnVisit(allowed)
     end
     local target=npc and npc:FindFirstChild("HumanoidRootPart")
     if not target then return false,"Pawn Shop NPC not loaded" end
-    trainers.pawnNote("Walking to the Pawn Shop NPC")
-    if not trainers.pawnWalk(target.Position+target.CFrame.LookVector*2,function()
-        local root=rig();return inside() and root and (root.Position-target.Position).Magnitude<=4.5
-    end,allowed,30) then return false,"Could not walk close enough to the shopkeeper" end
+    if not allowed() then return false,"Shop interrupted by a priority target" end
+    trainers.pawnNote("Teleporting to the Pawn Shop NPC")
+    if not trainers.pawnPlace(target.Position+target.CFrame.LookVector*2,target.Position) then return false,"Teleport unavailable" end
+    task.wait(.3)
+    return true
+end
+function trainers.pawnVisit(allowed)
+    if player:GetAttribute("InIndoorArea") and not trainers.pawnInside() then
+        if not trainers.pawnLeave(allowed,15) then return false,"Exit the current room first" end
+    end
+    if not currentMap() or currentMap().Name~="Map2(Shibuya)" then
+        trainers.pawnNote("Travelling to Shibuya before Pawn Shop")
+        local route=mapPath("Map2(Shibuya)")
+        if not route or not followMaps(route,"Map2(Shibuya)","Shibuya",false,allowed) then return false,"Shibuya travel not confirmed" end
+    end
+    if not trainers.pawnInside() then
+        local ok,message=trainers.pawnEnterGate(allowed)
+        if not ok then return false,message end
+    end
+    local ok,message=trainers.pawnApproach(allowed)
+    if not ok then return false,message end
     if not allowed() then return false,"Shop interrupted by a priority target" end
     local open=at(game:GetService("ReplicatedStorage"),"PawnShop_Open")
     if open and open:IsA("BindableEvent") then open:Fire("open");trainers.pawn.opened=true end
@@ -7076,13 +7105,16 @@ function trainers.pawnPurchase(priorityAllowed)
     end
     pcall(function()
         if opt.pawnMode=="Visit Pawn Shop" and active and not paused and not inBattle() and not player:GetAttribute("InRaid") and player:GetAttribute("CurrentRoom")=="Room(PawnShop)" then
-            local exit=side.exit(at(currentMap(),"Rooms","Room(PawnShop)"))
-            if exit then trainers.pawnWalk(exit.Position,function() return not player:GetAttribute("InIndoorArea") end,function() return active and not paused and not inBattle() and not player:GetAttribute("InRaid") end,25) end
+            trainers.pawnLeave(function() return active and not paused and not inBattle() and not player:GetAttribute("InRaid") end,15)
         end
     end)
     halt()
     p.busy=false
     if not allowed() then return "interrupted" end
+end
+function trainers.pawnPending(now)
+    now=now or world:GetServerTimeNow()
+    return opt.pawnAuto==true and type(opt.pawnItems)=="table" and #opt.pawnItems>0 and type(opt.pawnRarities)=="table" and #opt.pawnRarities>0 and trainers.pawnDue(opt.pawnDone or {},now)
 end
 function trainers.pawnIdle()
     local p=trainers.pawn

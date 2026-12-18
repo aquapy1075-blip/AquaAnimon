@@ -119,6 +119,7 @@ return function(source)
             if ctx.shopInterrupted then return 'interrupted' end
             assert(allowed(),'shop priority must be checked before buying')
         end
+        trainers.pawnPending=function() return ctx.pending end
         local active,paused=true,false
         local defs={Dabura={flag='huntDabura',map='lair'},Raid={flag='huntRaid',remote=true},Giant={flag='huntGiant',map='island'}}
         local drops={watch=function() return ctx.event or false end}
@@ -196,6 +197,10 @@ return function(source)
     check(not c.shops and not h.wantHop,'unknown raid state cannot authorize shopping or hopping')
     c,h=run('unavailable',false,{shopInterrupted=true,opt={huntRaid=true,huntHop=true,pawnAuto=true,raidProfiles={}}})
     check(c.shops==1 and h.recheck and not h.wantHop,'priority interruption during shop phase rechecks bosses instead of hopping')
+    c,h=run('unavailable',false,{pending=true,opt={huntRaid=true,huntHop=true,pawnAuto=true,raidProfiles={}}})
+    check(c.shops==1 and not h.wantHop and table.find(c.logs,'Pawn Shop purchase pending - holding server hop')~=nil,'unhandled shop purchase holds Auto Hop instead of changing server')
+    c,h=run('unavailable',false,{pending=false,opt={huntRaid=true,huntHop=true,pawnAuto=true,raidProfiles={}}})
+    check(c.shops==1 and h.wantHop=='test','Auto Hop resumes after shop stock is processed')
     local queueSource=section('function trainers.queueLoader(','function trainers.coopNote(')
     local queueTest=assert(loadstring([[local trainers={version='v2.2.22',hunt={}}
         local calls=0
