@@ -10,7 +10,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.36**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.37**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
 
 ## Pawn Shop auto-buy
 
@@ -55,6 +55,8 @@ Nurse interaction requires a distance of at most 4.5 studs, not merely ClickDete
 ## Raid detection and automatic hopping
 
 Both **Travel → Hop Server** and automatic Boss Hunt hopping retry temporary server-list, empty-list and join failures with delays of **10 / 20 / 40 / 60 seconds**, capped at 60. Server-list requests have a 15-second timeout. Fresh servers are preferred; if all eligible servers were visited recently, the oldest visited open servers are considered instead of permanently exhausting a small server pool. Host still requires two free slots; Member never hops independently.
+
+**v2.2.37** fetches server lists with the executor's `request`/`http_request` first, falling back to `game:HttpGet`. This fixes a live case where HttpGet returned an error envelope while request returned HTTP 200 with valid servers. Failed requests now retain their HTTP status in the retry message.
 
 A teleport call being accepted does not mean the client changed server. The script retains the failure listener and waits up to 60 seconds before declaring an unconfirmed transfer and retrying. `IsTeleporting` waits for the existing request instead of sending more teleports. Automatic retries go through boss detection again; manual Travel retries continue until cancelled. **Travel → Cancel Hop Retry** stops scheduled retries (it cannot undo a teleport already being processed by Roblox). These paths are covered by simulated retry/timeout tests; real Roblox availability still determines whether a join succeeds.
 

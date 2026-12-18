@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.36" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.36",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.37" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.37",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.36",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.37",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -5313,7 +5313,24 @@ end
 function trainers.fetchHopServers(url,serial)
     local done,ok,data=false,false,nil
     local thread=task.spawn(function()
-        ok,data=pcall(function() return http:JSONDecode(game:HttpGet(url)) end)
+        ok,data=pcall(function()
+            local send=request or http_request
+            local failure
+            if type(send)=="function" then
+                local sent,response=pcall(send,{Url=url,Method="GET"})
+                if sent and type(response)=="table" then
+                    local status=tonumber(response.StatusCode or response.Status)
+                    if status==200 then
+                        local decoded,value=pcall(function() return http:JSONDecode(response.Body) end)
+                        if decoded and type(value)=="table" and type(value.data)=="table" then return value end
+                        failure="request returned invalid server data"
+                    else failure="HTTP "..tostring(status or "unknown") end
+                else failure=tostring(response):sub(1,120) end
+            end
+            local got,value=pcall(function() return http:JSONDecode(game:HttpGet(url)) end)
+            if got and type(value)=="table" and type(value.data)=="table" then return value end
+            error(failure or (got and "HttpGet returned invalid server data" or tostring(value):sub(1,120)),0)
+        end)
         done=true
     end)
     trainers.hopFetch=thread
@@ -5323,7 +5340,7 @@ function trainers.fetchHopServers(url,serial)
     if not done and type(task.cancel)=="function" then pcall(task.cancel,thread) end
     if not active or (trainers.hopSerial or 0)~=serial then return nil,"cancelled" end
     if not done then return nil,"Server list request timed out" end
-    if not ok or type(data)~="table" or type(data.data)~="table" then return nil,"Server list unavailable" end
+    if not ok or type(data)~="table" or type(data.data)~="table" then return nil,"Server list unavailable • "..tostring(data):sub(1,140) end
     return data
 end
 function trainers.collectHopCandidates(servers,current,visited,now,slots,seen,fresh,recent)

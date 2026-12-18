@@ -48,6 +48,10 @@ return function(source)
             return ctx.pages and (ctx.pages[ctx.requests] or ctx.pages[#ctx.pages]) or {data={}}
         end}
         local http={JSONDecode=function(_,data) return data end,UrlEncode=function(_,value) return tostring(value) end}
+        local request=ctx.requestResponse and function()
+            ctx.directRequests=(ctx.directRequests or 0)+1
+            return ctx.requestResponse
+        end
         ]]..extract('coopHopAllowed')..'\n'..source:sub(first,last-1)..[[
         return {t=trainers,opt=opt,busy=function() return travelling end,setPaused=function(v) paused=v end,
             fail=function() ctx.failure(player,'Enum.TeleportResult.GameFull','late server full',100,{ServerInstanceId=ctx.target}) end}
@@ -91,5 +95,13 @@ return function(source)
     ctx={role='Member',peer=true,pages=available()};api=factory(ctx);api.t.hop(false)
     check(ctx.requests==0 and ctx.teleports==0,'Member still cannot hop independently')
     check(api.t.hopRetryDelay(1)==10 and api.t.hopRetryDelay(2)==20 and api.t.hopRetryDelay(3)==40 and api.t.hopRetryDelay(20)==60,'retry backoff is capped at sixty seconds')
+    ctx={httpError=true,requestResponse={StatusCode=200,Body=available()[1]}};api=factory(ctx);api.t.hop(false)
+    check(ctx.teleports==1 and ctx.directRequests==1 and ctx.requests==0,'executor request succeeds even when HttpGet fails')
+    ctx={pages=available(),requestResponse={StatusCode=503,Body='unavailable'}};api=factory(ctx);api.t.hop(false)
+    check(ctx.teleports==1 and ctx.requests==1,'failed executor request falls back to HttpGet')
+    ctx={pages=available(),requestResponse={StatusCode=200,Body={errors={{code=0}}}}};api=factory(ctx);api.t.hop(false)
+    check(ctx.teleports==1 and ctx.requests==1,'JSON error envelope is not treated as a server list')
+    ctx={httpError=true,requestResponse={StatusCode=429,Body='rate limited'}};api=factory(ctx);api.t.hop(false)
+    check(api.t.hopRetry and ctx.notice:find('HTTP 429',1,true),'failed transports expose HTTP status and retain bounded retries')
     return {passed=checks}
 end
