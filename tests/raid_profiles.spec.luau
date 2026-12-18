@@ -111,5 +111,35 @@ return function(source)
     check(source:find('H.GiantRender(); H.DaburaRender(); H.RaidRender()',1,true)~=nil,"Raid participates in periodic selection refresh")
     check(source:find('opt.raidProfiles[targetKey] or profile',1,true)==nil,"detected bosses never fall back to another boss's selected team")
     check(source:find('opt.raidProfiles[profileKey]==profile',1,true)~=nil,"lineup verification uses the detected boss's actual saved key")
+    local firstParty=assert(source:find('    local function confirmParty(',1,true))
+    local endParty=assert(source:find('    local function key(b)',firstParty,true))
+    local confirmCode=source:sub(firstParty,endParty-1)
+    local confirmFactory=assert(loadstring([[return function(ctx)
+        local function ids() return ctx.poll<ctx.acceptAt and {'old'} or {'saved'} end
+        local function party() return {{name='PartnerUnit',moves={{id=ctx.move}}}} end
+        local function same(a,b) return a[1]==b[1] end
+        local function matches(profile,units) return profile.units[1].moves[1]==units[1].moves[1].id end
+        local function waitUntil(test,seconds,valid)
+            for i=0,seconds*4 do
+                if not valid() then return end
+                ctx.poll=i
+                local result=test()
+                if result then return result end
+            end
+        end
+        ]]..confirmCode..[[
+        return function(valid)
+            return confirmParty({ids={'saved'},units={{moves={'Mock'}}}},valid or function() return true end)
+        end
+    end]]))()
+    local pending={poll=0,acceptAt=8,move='Mock'}
+    check(confirmFactory(pending)()~=nil and pending.poll>=8,'party replication delayed two seconds is awaited instead of falsely reporting changed moves')
+    pending={poll=0,acceptAt=99,move='Mock'}
+    local confirmed,reason=confirmFactory(pending)()
+    check(not confirmed and reason:find('not acknowledged',1,true)~=nil and pending.poll==32,'party switch acknowledgement wait is bounded with a distinct error')
+    pending={poll=0,acceptAt=0,move='JudgementVoidSlash'}
+    confirmed,reason=confirmFactory(pending)()
+    check(not confirmed and reason:find('saved Mock, current JudgementVoidSlash',1,true)~=nil,'real move mismatch reports the precise saved/current values without overwriting team')
+    check(not confirmFactory({poll=0,acceptAt=0,move='Mock'})(function() return false end),'cancelled verification cannot confirm a party')
     return {passed=checks}
 end

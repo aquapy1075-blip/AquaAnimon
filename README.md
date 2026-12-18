@@ -10,7 +10,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.27**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.28**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
 
 Each player configures their own saved teams and optional Discord webhook. Personal configuration files and webhook URLs are not included in this repository.
 
@@ -27,6 +27,8 @@ On maps with a loaded AniCenter, healing jumps to its entrance and walks to the 
 The entire party's HP and every move's PP must match their maximum values, the dialogue must close, and movement must be unlocked before returning. Ordinary indoor visits walk to the exit first; direct cave visits return straight to the saved raid position. A single recovery owner prevents farming/hunting and speed boosts from interrupting the visit. Raid Heal is independent of the farm/NPC Auto Heal toggle: a failed raid visit retains its own retry and return snapshot, rather than asking for that unrelated toggle.
 
 Nurse interaction requires a distance of at most 4.5 studs, not merely ClickDetector range: a live request at roughly 6 studs was refused with `far`, while a closer request succeeded. Indoor visits walk toward a point two studs in front of the nurse and allow replication to settle before interacting. The nurse's explicit failure message is closed through the game's own dialogue-close event before retrying; it never counts as a successful heal. **Hunt status** now displays the recovery phase while healing instead of remaining on **checking team**. PC/team switching behavior is unchanged.
+
+**v2.2.28** fixes the v2.2.27 recovery-status callback calling `describe` before its local declaration (the repeated `loadstring:5839: attempt to call a nil value` error). Regression tests execute the actual status setup and callback, including a destroyed status widget. Party verification now waits up to eight seconds for PC/party replication to agree instead of treating a short replication delay as changed moves. A genuine move mismatch identifies its party slot, move slot and saved/current move IDs without overwriting saved teams or macros. This does not change PC access requirements.
 
 ## Raid detection and automatic hopping
 

@@ -172,5 +172,25 @@ return function(source)
     check(not extract('perform'):find('followMaps(',1,true),'healing outbound and return never visit a chain of map gates')
     check(not update:find('staying inside; toggle Auto Heal',1,true),'raid errors never demand the unrelated farm Auto Heal toggle')
     check(not extract('perform'):find('opt.healLocations[',1,true),'cached coordinates cannot substitute for a loaded and confirmed heal map')
+    local statusStart=assert(source:find('    local timer=page:Paragraph(',1,true))
+    local statusEnd=assert(source:find('    trainers.coop.roleUI=',statusStart,true))
+    local statusCode=source:sub(statusStart,statusEnd-1)
+    local statusFactory=assert(loadstring([[return function(ctx)
+        local H={}
+        local page={Paragraph=function(_,config)
+            return {SetDesc=function(_,message)
+                if ctx.destroyed then error('destroyed status widget') end
+                ctx[config.Title]=message
+            end}
+        end}
+        ]]..statusCode..[[
+        return H
+    end]]))()
+    local ui={}
+    local actualStatus=statusFactory(ui)
+    check(pcall(actualStatus.recoveryStatus,'Raid Heal • walking to nurse'),'real setup callback resolves local describe instead of a nil global')
+    check(ui['Hunt status']=='Raid Heal • walking to nurse' and actualStatus.message==ui['Hunt status'],'actual recovery callback updates both Hunt state and displayed paragraph')
+    ui.destroyed=true
+    check(pcall(actualStatus.recoveryStatus,'Raid Heal • retrying'),'destroyed UI cannot abort party healing')
     return {passed=checks}
 end

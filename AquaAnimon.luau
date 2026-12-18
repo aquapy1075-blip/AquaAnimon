@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.27" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.27",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.28" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.28",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.27",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.28",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -5701,6 +5701,32 @@ function trainers.hunt.setup()
         end
         return true
     end
+    local function confirmParty(profile,valid)
+        local reason="Party data unavailable; saved team kept"
+        local result=waitUntil(function()
+            local current=ids()
+            local units=party()
+            if not same(current,profile.ids) then
+                reason="Party switch not acknowledged; saved team kept"
+                return
+            end
+            if matches(profile,units,false,true) then return units end
+            reason="Party snapshot incomplete; saved team kept"
+            for i,saved in ipairs(profile.units) do
+                local unit=units and units[i]
+                if unit and type(unit.moves)=="table" then
+                    for j,move in ipairs(saved.moves) do
+                        local actual=unit.moves[j] and unit.moves[j].id
+                        if actual and actual~=move then
+                            reason=string.format("Slot %d %s • move %d: saved %s, current %s; restore move or resave this boss team",i,tostring(unit.name),j,tostring(move),tostring(actual))
+                            return
+                        end
+                    end
+                end
+            end
+        end,8,valid)
+        return result,reason
+    end
     local function key(b) return b.."/"..opt[b.."Loader"] end
     local function inspectButton(name)
         return at(pg,"World","RaidInspect_Ui",name or "Battle")
@@ -5834,11 +5860,11 @@ function trainers.hunt.setup()
     end
     local timer=page:Paragraph({Title="Ancient Giant",Desc="Waiting for Dawn Island"})
     local info=page:Paragraph({Title="Hunt status",Desc="Idle"})
+    local function describe(ui,msg) pcall(function() ui:SetDesc(msg) end) end
     function H.recoveryStatus(message)
         H.message=message
         describe(info,message)
     end
-    local function describe(ui,msg) pcall(function() ui:SetDesc(msg) end) end
     trainers.coop.roleUI=page:Dropdown({Title="Co-op Raid Role",Desc="Off = solo. Host chooses servers; Member follows its Roblox friend. Enable the same bosses and save each account's own party.",Values={"Off","Host","Member"},Value=opt.coopRole,Multi=false,Callback=function(value)
         local role=type(value)=="table" and value[1] or value
         if role==opt.coopRole or not table.find({"Off","Host","Member"},role) then return end
@@ -6021,8 +6047,9 @@ function trainers.hunt.setup()
             if not ok then return "PC switch unavailable" end
             task.wait(1)
         end
-        local units=party()
-        if not same(ids(),profile.ids) or not matches(profile,units,false,true) or not valid() then return "Party or moves changed. Save again." end
+        local units,problem=confirmParty(profile,valid)
+        if not valid() then return "Party verification cancelled" end
+        if not units then return problem end
         -- Same persistent IDs and identical move slots after evolution.
         for i,u in ipairs(units) do profile.units[i].name=u.name end
         if matches(profile,party(),true) then
