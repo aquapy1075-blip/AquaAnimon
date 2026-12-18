@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.33" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.33",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.34" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.34",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.33",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.34",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -4260,6 +4260,7 @@ local chat=win:Tab({Title="Battle",Icon="swords"})
 local shiny=win:Tab({Title="Catching",Icon="sparkles"})
 local story=win:Tab({Title="Quests & Items",Icon="backpack"})
 local travelPage=win:Tab({Title="Travel",Icon="map-pin"})
+trainers.pawnPage=win:Tab({Title="Pawn Shop",Icon="store"})
 local move=win:Tab({Title="Movement",Icon="navigation"})
 do
     local events=win:Tab({Title="Events",Icon="sparkles"})
@@ -6876,7 +6877,7 @@ local function travelHeal()
     pcall(saveConfig)
     followMaps(path,dest,zone,true)
 end
-button(travelPage,"Teleport to Pawn Shop","Shibuya only. Waits up to 15 seconds for the shopkeeper.",function()
+button(trainers.pawnPage,"Teleport to Pawn Shop","Shibuya only. Waits up to 15 seconds for the shopkeeper.",function()
     if player:GetAttribute("CurrentMap")~="Map2(Shibuya)" then notify("Go to Shibuya first."); return end
     if player:GetAttribute("InIndoorArea") then notify("Exit the building first."); return end
     travelTask(function()
@@ -7105,9 +7106,9 @@ function trainers.pawnSetup()
         end
     end
     table.sort(p.labels)
-    p.ui=travelPage:Paragraph({Title="Pawn Shop status",Desc=opt.pawnAuto and "Enabled • waiting for bosses/events to finish; processed stock waits for reset" or "Disabled • selected purchases only; Deals are never sold"})
-    toggle(travelPage,"Auto Buy Pawn Shop","pawnAuto","Only after enabled bosses/events are unavailable, before Auto Hop. Purchases cost Berry.")
-    travelPage:Dropdown({Title="Pawn Shop Buy Mode",Values={"Remote","Visit Pawn Shop"},Value=opt.pawnMode,Multi=false,Callback=function(value)
+    p.ui=trainers.pawnPage:Paragraph({Title="Pawn Shop status",Desc=opt.pawnAuto and "Enabled • waiting for bosses/events to finish; processed stock waits for reset" or "Disabled • selected purchases only; Deals are never sold"})
+    toggle(trainers.pawnPage,"Auto Buy Pawn Shop","pawnAuto","Only after enabled bosses/events are unavailable, before Auto Hop. Purchases cost Berry.")
+    trainers.pawnPage:Dropdown({Title="Pawn Shop Buy Mode",Values={"Remote","Visit Pawn Shop"},Value=opt.pawnMode,Multi=false,Callback=function(value)
         local mode=type(value)=="table" and value[1] or value
         if (mode=="Remote" or mode=="Visit Pawn Shop") and mode~=opt.pawnMode then opt.pawnMode=mode;opt.pawnRetryAfter=0;pcall(saveConfig) end
     end})
@@ -7124,12 +7125,12 @@ function trainers.pawnSetup()
         end
         p.refreshing=true;picker:Refresh(values);picker:Select(selected);p.refreshing=nil
     end
-    travelPage:Dropdown({Title="Pawn Item Rarities",Values={"common","uncommon","rare","epic","legendary"},Value=table.clone(opt.pawnRarities),Multi=true,AllowNone=true,Callback=function(value)
+    trainers.pawnPage:Dropdown({Title="Pawn Item Rarities",Values={"common","uncommon","rare","epic","legendary"},Value=table.clone(opt.pawnRarities),Multi=true,AllowNone=true,Callback=function(value)
         local selected={}
         for _,rarity in ipairs({"common","uncommon","rare","epic","legendary"}) do if type(value)=="table" and (table.find(value,rarity) or value[rarity]==true) then table.insert(selected,rarity) end end
         opt.pawnRarities=selected;refresh();pcall(saveConfig)
     end})
-    picker=travelPage:Dropdown({Title="Pawn Items To Buy",Desc="Rarity filters both this list and purchases. Hidden selections are kept. Empty = buy nothing.",Values={},Value={},Multi=true,AllowNone=true,Callback=function(value)
+    picker=trainers.pawnPage:Dropdown({Title="Pawn Items To Buy",Desc="Rarity filters both this list and purchases. Hidden selections are kept. Empty = buy nothing.",Values={},Value={},Multi=true,AllowNone=true,Callback=function(value)
         if p.refreshing then return end
         local selected={}
         for _,id in ipairs(opt.pawnItems) do local item=p.definitions[id];if item and not table.find(opt.pawnRarities,item.rarity) then table.insert(selected,id) end end
@@ -7137,8 +7138,8 @@ function trainers.pawnSetup()
         table.sort(selected);opt.pawnItems=selected;pcall(saveConfig)
     end})
     refresh()
-    slider(travelPage,"Pawn Quantity Per Item / Reset","pawnQuantity",1,99)
-    travelPage:Input({Title="Pawn Keep Berry",Value=tostring(opt.pawnReserve),Placeholder="0",Callback=function(value)
+    slider(trainers.pawnPage,"Pawn Quantity Per Item / Reset","pawnQuantity",1,99)
+    trainers.pawnPage:Input({Title="Pawn Keep Berry",Value=tostring(opt.pawnReserve),Placeholder="0",Callback=function(value)
         local reserve=tonumber(value)
         if reserve and reserve==reserve and reserve>=0 and reserve<1e12 then opt.pawnReserve=math.floor(reserve);pcall(saveConfig) else notify("Enter a nonnegative Berry reserve") end
     end})
@@ -8857,5 +8858,5 @@ connect(Run.Heartbeat,function()
     running=false
 end)
 env.AquaAnimonBoot=nil
-print("[Aqua] "..trainers.version.." • 13 tabs ready • Boss Hunt",opt.zone,table.concat(species(opt.zone),", "),table.concat(picks(),", "))
+print("[Aqua] "..trainers.version.." • 14 tabs ready • Boss Hunt",opt.zone,table.concat(species(opt.zone),", "),table.concat(picks(),", "))
 

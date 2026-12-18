@@ -143,5 +143,11 @@ return function(source)
     check(table.concat(ctx.events,',')=='route-shibuya,shibuya,outside-door,gate-entered,walk-npc,npc-shop-open','Visit order is Shibuya -> outside gate -> native room entry -> walk to NPC -> shop, never teleport into room')
     ctx={events={},failTravel=true}
     check(not visitFactory(ctx)(function() return true end) and #ctx.events==1,'failed Shibuya travel cannot interact with an unloaded entrance or NPC')
+    check(source:find('trainers.pawnPage=win:Tab({Title="Pawn Shop"',1,true)~=nil,'Pawn Shop has its own dedicated tab')
+    check(source:find('button(trainers.pawnPage,"Teleport to Pawn Shop"',1,true)~=nil and not source:find('button(travelPage,"Teleport to Pawn Shop"',1,true),'Pawn Shop teleport is moved out of Travel')
+    local setupFirst=assert(source:find('function trainers.pawnSetup()',1,true))
+    local setupLast=assert(source:find('\nend',setupFirst,true))
+    local setup=source:sub(setupFirst,setupLast)
+    check(not setup:find('travelPage',1,true) and setup:find('trainers.pawnPage',1,true)~=nil,'all Pawn Shop controls are routed to the dedicated tab')
     return {passed=checks}
 end
