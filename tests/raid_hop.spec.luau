@@ -40,7 +40,7 @@ return function(source)
             getupvalue=function(fn,index) return ctx.values[fn][index] end,
         }
         ]]..reader..[[
-        return {read=remoteRaidState,combat=raidInCombat}
+        return {read=remoteRaidState,combat=raidInCombat,snapshot=H.coopSnapshot}
     end]]))()
     local own,foreign=function() end,function() end
     local state={active=false}
@@ -55,10 +55,12 @@ return function(source)
     ctx.values[own][5]={noticeOnly=true,active=false}
     check(read()==nil,"invalid packet does not borrow another script's active flag")
     ctx.values[own][7]={lastTick={finished=true,battling=true,members={{userId=1,fighting=true}}}}
+    check(readerApi.snapshot()==ctx.values[own][7].lastTick,'co-op bootstraps current native lobby snapshot after a missed event or reload')
     check(readerApi.combat(),"bootstrap an already running raid even if no new lobby ticks arrive")
     ctx.values[own][7]={lastTick={finished=true,battling=true,members={{userId=1,fighting=false},{userId=2,fighting=true}}}}
     check(not readerApi.combat(),"local finish is observed through the game's current arena cell")
     ctx.values[own][7]=nil
+    check(readerApi.snapshot()==nil,'cleared native raid arena cannot resurrect an old co-op lobby')
     check(not readerApi.combat(),"cleared arena cell cannot keep an old fight alive")
     ctx.fx={active=function() return true end,spectating=function() return false end}
     check(readerApi.combat(),"active RaidFx proves combat even when lobby finished before any fighting tick")

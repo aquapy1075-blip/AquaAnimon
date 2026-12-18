@@ -10,7 +10,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.25**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.26**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
 
 Each player configures their own saved teams and optional Discord webhook. Personal configuration files and webhook URLs are not included in this repository.
 
@@ -50,7 +50,9 @@ Host waits for the partner to be in its server before hunting. In the raid lobby
 
 The friend-location API has an approximately 30-second cache. A full server or hidden join permission can delay following. Host selects servers with at least two free slots, but Roblox does not reserve the second slot.
 
-If the partner is missing or not ready near the game's automatic lobby timeout, the script leaves the lobby and retries instead of intentionally starting alone. Host waits for the partner's raid/catch phase to finish before auto-hopping. **Off** keeps solo behavior.
+Lobby membership snapshots remain valid between state-change events; silence is not treated as a failed five-second heartbeat. A matched pair can finish the normal ten-second Ready countdown without an automatic leave. A missing partner still triggers a retry in the final three seconds. A battle-start event never triggers a lobby leave. Host waits for the partner's raid/catch phase to finish before auto-hopping. **Off** keeps solo behavior.
+
+Party HP/PP is verified again immediately before raid entry. Healing cannot start or schedule a retry while already in a raid lobby, and a completed healing retry restores its saved outside position even if the party was already healed. Concurrent AutoExec/teleport startup attempts are deduplicated while initialization is in progress.
 
 ## Tests
 

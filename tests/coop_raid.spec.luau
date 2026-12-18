@@ -44,25 +44,33 @@ return function(source)
     check(rules.coopLobbyDecision("Unknown",1,2,packet,0,1000)=="wait","invalid role fails closed")
     check(rules.coopLobbyDecision("Off",1,0,nil,100,1000)=="ready","solo mode is unchanged")
     check(rules.coopLobbyDecision("Host",1,2,nil,0,1000)=="wait","no lobby snapshot")
-    check(rules.coopLobbyDecision("Host",1,2,packet,6,1000)=="wait","stale lobby snapshot")
+    check(rules.coopLobbyDecision("Host",1,2,packet,6,1000)=="ready","state-change snapshot stays authoritative without heartbeat events")
     check(rules.coopLobbyDecision("Host",1,2,packet,-1,1000)=="wait","invalid snapshot age")
     local missing={endsAt=1120,roster={{partyIndex=1,ref="P1"},{partyIndex=2,ref="P2"}}}
     check(rules.coopLobbyDecision("Host",1,2,missing,0,1000)=="wait","Animon roster is not a player list")
     check(rules.coopLobbyDecision("Host",1,2,{endsAt=1120,members="unknown"},0,1000)=="wait","malformed lobby membership fails closed")
     for _,field in ipairs({"finished","battling"}) do
         packet[field]=true
-        check(rules.coopLobbyDecision("Host",1,2,packet,0,1000)=="leave","do not Ready an already-started raid")
+        check(rules.coopLobbyDecision("Host",1,2,packet,0,1000)=="started","battle transition is not an instruction to leave")
         packet[field]=nil
     end
     packet.endsAt=nil
     check(rules.coopLobbyDecision("Host",1,2,packet,0,1000)=="wait","require an authoritative timer")
     packet.endsAt=1012
-    check(rules.coopLobbyDecision("Host",1,2,packet,0,1000)=="leave","leave before the automatic lobby timeout")
-    check(rules.coopLobbyDecision("Host",1,2,packet,10,1000)=="leave","stale updates cannot hide an approaching automatic start")
+    check(rules.coopLobbyDecision("Host",1,2,packet,0,1000)=="ready","Host may commit Ready near countdown when Member is ready")
+    check(rules.coopLobbyDecision("Host",1,2,packet,10,1000)=="ready","event silence does not eject a matched pair near countdown")
     packet.members[1].ready=true
     check(rules.coopLobbyDecision("Host",1,2,packet,0,1000,true)=="ready","do not leave the normal all-ready 10-second countdown")
     packet.members[2].ready=false
-    check(rules.coopLobbyDecision("Member",1,2,packet,0,1000,true)=="leave","not all ready near timeout")
+    check(rules.coopLobbyDecision("Member",1,2,packet,0,1000,true)=="ready","Member can ready while Host catches up without leaving at ten seconds")
+    packet.members[2].ready=true
+    for _,age in ipairs({0,6,30}) do
+        for _,left in ipairs({10,5,1,0}) do
+            packet.endsAt=1000+left
+            check(rules.coopLobbyDecision("Host",1,2,packet,age,1000,true)=="ready","all-ready countdown never exits because of time or silent events")
+        end
+    end
+    check(rules.coopLobbyDecision("Host",1,3,packet,30,1000)=="leave","missing exact partner still leaves at final timeout")
     packet.endsAt=1120;packet.members[2].ready=true
     packet.members[2].slot="1"
     check(rules.coopLobbyDecision("Host",1,2,packet,0,1000)=="wait","string/numeric duplicate slots")
@@ -78,7 +86,7 @@ return function(source)
             for _,finished in ipairs({false,true}) do
                 for _,age in ipairs({0,5,6}) do
                     packet.members[2].ready=ready;packet.finished=finished
-                    local expected=age>5 and "wait" or (finished and "leave" or ((role=="Member" or ready) and "ready" or "wait"))
+                    local expected=finished and "started" or ((role=="Member" or ready) and "ready" or "wait")
                     check(rules.coopLobbyDecision(role,1,2,packet,age,1000)==expected,"role/ready/finished/freshness combination")
                 end
             end
@@ -174,11 +182,15 @@ return function(source)
     check(ctx.leaves==1,"leave if partner disconnects before raid start")
     ctx.peer=peer;t.coop.readySent=true;t.coop.packetAt=990
     t.coopMonitor()
-    check(ctx.calls[#ctx.calls]==false,"stale lobby updates cannot keep Ready enabled")
+    check(t.coop.readySent and ctx.leaves==1,"silent state-change events do not withdraw Ready")
+    packet.endsAt=1010;t.coop.packetAt=950
+    t.coopMonitor()
+    check(t.coop.readySent and ctx.leaves==1,"runtime monitor retains Ready throughout silent ten-second countdown")
     local first=assert(source:find("local function prepare(b,profile,valid",1,true))
     local prepare=source:sub(first)
     prepare=prepare:sub(1,assert(prepare:find("function H.pick",1,true))-1)
     check(prepare:find("trainers.coopAwaitReady",1,true)<prepare:find("Raid_Lineup:FireServer(refs,true)",1,true),"wait gate precedes Ready remote")
+    check(prepare:find('Full HP/PP verification failed before raid entry',1,true)<prepare:find('local spot',1,true),'full-party preflight confirmation precedes any raid entry')
     check(source:find('opt.coopRole~="Member" and wanted==sig',1,true)~=nil,"Member does not perform independent auto-hops")
     check(source:find('opt.coopRole=="Host" and 2 or 1',1,true)~=nil,"Host selects servers with space for both players")
     local awaitFactory=assert(loadstring([[return function(ctx)

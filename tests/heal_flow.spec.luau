@@ -37,6 +37,7 @@ return function(source)
         mt.__mul=function(a,b) return type(a)=='number' and vec(a*b.X) or vec(a.X*b) end
         mt.__index=function(a,k) if k=='Magnitude' then return math.abs(a.X) end end
         local function cf(n) return setmetatable({Position=vec(n)},{__mul=function(a,b) return cf(a.Position.X+b.Position.X) end}) end
+        if ctx.savedReturn then recovery.visit={owner='raid',home={cf=cf(ctx.savedReturn),zone='origin'}} end
         local CFrame={new=function(x) return cf(x) end,lookAt=function(pos) return cf(pos.X) end}
         local Vector3={zero=vec(0)}
         local function flat(a,b) return math.abs(a.X-b.X) end
@@ -143,6 +144,9 @@ return function(source)
     check(not api.run() and not api.recovery.running and api.recovery.retry.owner=='raid','path exceptions release the owner and schedule raid retry')
     ctx={hunt=true,raid=true};api=factory(ctx)
     check(not api.run() and #ctx.events==0 and not api.recovery.running,'cannot enter a healing flow during a raid')
+    check(not api.recovery.visit and not api.recovery.retry,'lobby heal rejection does not capture the arena or schedule a post-lobby heal')
+    ctx={hunt=true,full=true,savedReturn=500};api=factory(ctx)
+    check(api.run() and index(ctx.events,'home') and not api.recovery.visit,'already healed retry restores original saved return instead of stranding at nurse')
     ctx={hunt=true,full=true};api=factory(ctx)
     check(api.run() and #ctx.events==0,'already full outdoors does not enter nurse house unnecessarily')
     ctx={hunt=true,enabled=false,walkSpeed=60};api=factory(ctx)

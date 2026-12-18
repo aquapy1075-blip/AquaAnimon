@@ -36,6 +36,12 @@ end
 if not game:IsLoaded() then game.Loaded:Wait() end
 assert(game.GameId == 9936837729, "Only available in Anímon")
 do
+    local env=getgenv()
+    local boot=env.AquaAnimonBoot
+    if type(boot)=="table" and boot.build=="v2.2.26" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.26",at=os.clock()}
+end
+do
     local players=game:GetService("Players")
     local storage=game:GetService("ReplicatedStorage")
     local function loaded()
@@ -102,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.25",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.26",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -201,12 +207,10 @@ function trainers.coopLobbyDecision(role,selfId,peerId,packet,age,now,committed)
     if role=="Off" then return "ready" end
     if (role~="Host" and role~="Member") or peerId<=0 or peerId==selfId then return "wait","Apply a different raid partner" end
     if type(packet)~="table" then return "wait","Waiting for a fresh lobby update" end
-    if age<0 or age>5 then
-        local expiry=tonumber(packet.endsAt)
-        if expiry and expiry-now<=12 then return "leave","Lobby updates stale near timeout" end
-        return "wait","Waiting for a fresh lobby update"
-    end
-    if packet.finished==true or packet.battling==true then return "leave","Lobby already started" end
+    if age<0 then return "wait","Waiting for a lobby update" end
+    -- LobbyTick is state-change driven, not a five-second heartbeat.
+    -- The snapshot remains valid until the next event or InRaid reset.
+    if packet.finished==true or packet.battling==true then return "started","Raid starting" end
     local endsAt=tonumber(packet.endsAt)
     if not endsAt then return "wait","Waiting for the lobby timer" end
     local own,peer
@@ -216,10 +220,10 @@ function trainers.coopLobbyDecision(role,selfId,peerId,packet,age,now,committed)
             if tonumber(member.userId)==peerId then peer=member end
         end
     end
-    if endsAt-now<=12 and not (committed and own and own.ready==true and peer and peer.ready==true) then
-        return "leave","Lobby timer nearly expired; retrying together"
+    if not own or not peer then
+        if endsAt-now<=3 then return "leave","Partner missing at lobby timeout" end
+        return "wait","Waiting for partner in the same raid lobby"
     end
-    if not own or not peer then return "wait","Waiting for partner in the same raid lobby" end
     local ownSlot,peerSlot=tonumber(own.slot),tonumber(peer.slot)
     if not ownSlot or not peerSlot or ownSlot<0 or peerSlot<0 or ownSlot==peerSlot then return "wait","Waiting for distinct raid slots" end
     if peer.fighting==true then return "wait","Partner is still fighting" end
@@ -4971,9 +4975,13 @@ function trainers.coopLeave(reason)
 end
 function trainers.coopReadyState(committed)
     local c=trainers.coop
+    if player:GetAttribute("InRaid")==true and trainers.hunt.coopSnapshot then
+        local packet=trainers.hunt.coopSnapshot()
+        if packet then c.packet,c.packetAt=packet,os.clock() end
+    end
     if not Players:GetPlayerByUserId(opt.coopPeerId) then
         local endsAt=c.packet and tonumber(c.packet.endsAt)
-        if endsAt and endsAt-world:GetServerTimeNow()<=12 then
+        if endsAt and endsAt-world:GetServerTimeNow()<=3 then
             return "leave","Partner missing near lobby timeout"
         end
         return "wait","Waiting for partner in this server"
@@ -4991,7 +4999,7 @@ function trainers.coopAwaitReady(refs,valid,check)
         while active and not paused and valid() and check() and not inBattle() and os.clock()<deadline do
             if signature~=trainers.coopSignature() or not trainers.coopConfigured() then break end
             local decision,reason=trainers.coopReadyState(false)
-            if decision=="ready" then return true end
+            if decision=="ready" or decision=="started" then return true end
             trainers.coopNote(reason)
             say("Co-op • "..reason)
             if decision=="leave" then break end
@@ -5001,7 +5009,9 @@ function trainers.coopAwaitReady(refs,valid,check)
     end)
     c.awaitingGate=nil
     if ok and ready then return true end
-    if active then trainers.coopLeave("Co-op Ready withheld • settings, lineup, partner or lobby changed; retrying") end
+    if active and not inBattle() and not (c.packet and (c.packet.finished==true or c.packet.battling==true)) then
+        trainers.coopLeave("Co-op Ready withheld • settings, lineup, partner or lobby changed; retrying")
+    end
     return false
 end
 function trainers.coopMarkReady(refs,check)
@@ -5015,6 +5025,7 @@ function trainers.coopMonitor()
     if c.awaitingGate or not c.refs or not c.check or inBattle() or player:GetAttribute("InRaid")~=true then return end
     if c.packet and (c.packet.finished==true or c.packet.battling==true) then return end
     local decision,reason=trainers.coopReadyState(c.readySent==true)
+    if decision=="started" then return end
     if not Players:GetPlayerByUserId(opt.coopPeerId) and c.readySent then decision,reason="leave","Partner disconnected before raid start" end
     local ok,matched=pcall(c.check)
     matched=ok and matched
@@ -5247,6 +5258,12 @@ function recovery.perform(huntValid,huntCheck)
     local alreadyFull=recovery.confirmed(huntCheck)
     if alreadyFull and not player:GetAttribute("InIndoorArea") then
         trainers.debug("Heal","full","Party already recovered")
+        if home and home.cf and (root.Position-home.cf.Position).Magnitude>15 then
+            if not allowed() then return false end
+            phase("restoring saved return point")
+            player.Character:PivotTo(home.cf)
+            if not waitFor(function() local r=rig(); return r and (r.Position-home.cf.Position).Magnitude<15 end,8) then return false end
+        end
         if not huntCheck then recovery.pending=false; recovery.checkAt=nil; recovery.last=os.clock() end
         return true
     end
@@ -5428,7 +5445,7 @@ function recovery.perform(huntValid,huntCheck)
     return true
 end
 function recovery.run(huntValid,huntCheck)
-    if recovery.running then return false end
+    if recovery.running or inBattle() or player:GetAttribute("InRaid")==true then return false end
     local owner=huntValid and "raid" or "farm"
     if not recovery.visit or recovery.visit.owner~=owner then
         local home=not player:GetAttribute("InIndoorArea") and {cf=player.Character:GetPivot(),zone=player:GetAttribute("CurrentMap")} or nil
@@ -5708,6 +5725,13 @@ function trainers.hunt.setup()
     local function arenaRaidState(arena)
         return type(arena)=="table" and type(arena.lastTick)=="table"
     end
+    function H.coopSnapshot()
+        local arena=raidClientState("Raid_LobbyTick",arenaRaidState)
+        local packet=arena and arena.lastTick
+        for _,member in ipairs(packet and type(packet.members)=="table" and packet.members or {}) do
+            if type(member)=="table" and tonumber(member.userId)==player.UserId then return packet end
+        end
+    end
     local function remoteRaidState()
         return raidClientState("Raid_State",normalRaidState)
     end
@@ -5960,6 +5984,7 @@ function trainers.hunt.setup()
         end
     end
     local function prepare(b,profile,valid,selectedKey)
+        if not valid() or inBattle() or player:GetAttribute("InRaid")==true then return "Already in raid; team preparation deferred" end
         local profileKey=selectedKey or key(b)
         if opt.coopRole~="Off" then trainers.coop.boss=b end
         if defs[b].remote and not closeRemote(valid) then return "Remote preview did not close before team preparation" end
@@ -5985,6 +6010,8 @@ function trainers.hunt.setup()
             local ok=recovery.run(valid,function() return matches(profile,party(),true) end)
             if not ok or not valid() or not same(ids(),profile.ids) then return "Heal or team not confirmed" end
         end
+        if not valid() or inBattle() or player:GetAttribute("InRaid")==true then return "Raid entered during preparation" end
+        if not matches(profile,party(),true) or not same(ids(),profile.ids) then return "Full HP/PP verification failed before raid entry" end
         local spot
         if defs[b].remote then
             log(b.." • opening Remote Raid Pass")
@@ -8144,5 +8171,6 @@ connect(Run.Heartbeat,function()
     task.wait(moving and 0.1 or 0.32)
     running=false
 end)
+env.AquaAnimonBoot=nil
 print("[Aqua] "..trainers.version.." • 13 tabs ready • Boss Hunt",opt.zone,table.concat(species(opt.zone),", "),table.concat(picks(),", "))
 
