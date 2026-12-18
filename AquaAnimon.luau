@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.29" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.29",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.30" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.30",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.29",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.30",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -683,9 +683,13 @@ function recovery.empty(moves)
     end
     return attacks>0
 end
-function recovery.requestSwap()
-    if recovery.pp then return end
-    local request={untilTime=os.clock()+15}
+function recovery.requestSwap(macroFrom)
+    if recovery.pp then
+        if macroFrom then recovery.pp.macroFrom=macroFrom end
+        return
+    end
+    if macroFrom then chosenSwap=nil end
+    local request={untilTime=os.clock()+15,macroFrom=macroFrom}
     recovery.pp=request
     task.spawn(function()
         local ok,party=pcall(function()
@@ -698,6 +702,8 @@ end
 function recovery.available(card)
     local index=card:GetAttribute("SwapIndex")
     if (index and recovery.spent and recovery.spent[index]) then return false end
+    local session=trainers.hunt.session
+    if session and session.steps and session.steps[index] and session.steps[index].done then return false end
     local unit=recovery.pp and recovery.pp.party and recovery.pp.party[index]
     if not unit or unit.name~=card:GetAttribute("Species") or not unit.moves then return true end
     local known=false
@@ -922,15 +928,30 @@ local function autoSwap()
             recovery.spent[index]=true
         end
     end
+    local nextCard,nextSlot
+    local macroFrom=recovery.pp and recovery.pp.macroFrom
     for i=2,5 do
         local card=at(view,"Card"..i)
         if visible(card) and card:GetAttribute("Fainted")==false and recovery.available(card) and usable(at(card,"Hit")) then
-            if click(at(card,"Hit")) then
-                chosenSwap,swapAt=card,os.clock()
-                trainers.debug("Swap","pick","Selecting card "..i.." slot "..tostring(card:GetAttribute("SwapIndex")))
-            else trainers.debug("Swap","blocked","Card "..i.." blocked",true) end
-            return true
+            local index=tonumber(card:GetAttribute("SwapIndex"))
+            if not macroFrom then nextCard=nextCard or card
+            elseif index and index>macroFrom and (not nextSlot or index<nextSlot) then nextCard,nextSlot=card,index end
         end
+    end
+    if nextCard then
+        if click(at(nextCard,"Hit")) then
+            chosenSwap,swapAt=nextCard,os.clock()
+            trainers.debug("Swap","pick","Selecting slot "..tostring(nextCard:GetAttribute("SwapIndex")))
+        else trainers.debug("Swap","blocked","Next teammate blocked",true) end
+        return true
+    end
+    if macroFrom and os.clock()>recovery.pp.untilTime then
+        local session=trainers.hunt.session
+        if session then session.macroFinished=true end
+        recovery.pp=nil
+        click(at(view.Parent,"Header","Close"))
+        say("Raid macro finished • no next available teammate")
+        return true
     end
     say("Waiting for an available teammate")
     return true
@@ -1247,11 +1268,11 @@ local function battleStep()
         if trainers.eventFight and latest=="normal" then return true end
         return decision(kind,latest,confirmedForBattle(latest),opt)=="fight"
     end
-    if visible(moves) and recovery.empty(moves) then recovery.requestSwap() end
+    if not macro and visible(moves) and recovery.empty(moves) then recovery.requestSwap() end
     if recovery.pp or recovery.swap then
         local swap=at(b,"Buttons","Animon")
         if usable(swap) then click(swap,safe) else click(at(moves,"BackBtn") or at(b,"Back"),safe) end
-        say("Out of PP • switching teammates")
+        say(recovery.pp and recovery.pp.macroFrom and "Raid macro • switching to next teammate" or "Out of PP • switching teammates")
         return
     end
     local targets=dualTargets or at(b,"TargetButtons")
@@ -1281,10 +1302,15 @@ local function battleStep()
             table.insert(list,{button=v,pp=movePP(v) or 0,fallback=fallback,low=low,high=high})
         end
     end
-    if #list>0 then
+    if #list>0 or (macro and visible(moves)) then
         local move,sent
         if macro then move,sent=trainers.hunt.pick(moves,list) else move=bestMove(list) end
-        if not move then say("No usable attack • check PP or immunity"); return end
+        if not move then
+            if macro and trainers.hunt.session.macroFinished then say("Raid macro finished • all configured units used")
+            elseif recovery.pp and recovery.pp.macroFrom then say("Raid macro • switching to next teammate")
+            else say("No usable attack • check PP or immunity") end
+            return
+        end
         say("Using "..tostring(move:GetAttribute("MoveId")))
         if click(move,function() return safe() and (movePP(move) or 0)>0 end) and sent then sent() end
     else
@@ -5971,7 +5997,7 @@ function trainers.hunt.setup()
                 if not saved then trainers.debug("Hunt","save"..k,tostring(reason),true) end
             end)
         end)
-        page:Input({Title=b.." move sequence",Placeholder="Slot: moves, e.g. 2: 1 3 2 4",Callback=function(value)
+        page:Input({Title=b.." move sequence",Desc="Run once, then switch to the next living saved teammate. Example 1:11111 uses move 1 five times. Empty PP on the next configured move switches early. auto keeps automatic move choice.",Placeholder="Slot: moves, e.g. 1:11111",Callback=function(value)
             local k=key(b)
             local saved=opt.raidProfiles[k]
             local profile=type(saved)=="table" and trainers.buildRaidProfile(saved.ids,saved.units,saved)
@@ -6254,7 +6280,7 @@ function trainers.hunt.setup()
     function H.pick(panel,list)
         local s=H.session
         local index
-        if not s or not panel then return end
+        if not s or not panel or s.macroFinished then return end
         for i,u in ipairs(s.profile.units) do
             local match=true
             for j=1,4 do
@@ -6270,28 +6296,34 @@ function trainers.hunt.setup()
         end
         if not index then log("Waiting for matching moveset"); if s.recovered then return bestMove(list) end; return end
         local u=s.profile.units[index]
-        if not u.order then return bestMove(list) end
+        if not u.order then
+            if recovery.empty(panel) then recovery.requestSwap(index); return end
+            return bestMove(list)
+        end
         local step=s.steps[index] or {pos=1}
         s.steps[index]=step
+        local function nextUnit(reason)
+            step.done=true
+            step.last=nil
+            log(u.name.." • "..reason.."; switching to next teammate")
+            if index>=#s.profile.units then s.macroFinished=true
+            else recovery.requestSwap(index) end
+        end
+        if step.done then nextUnit("macro completed"); return end
         if step.last then
             local pp=movePP(at(panel,"Move"..step.last))
             if not pp then return end
-            if pp<step.pp then step.pos=step.pos%#u.order+1; step.last=nil end
+            if pp>=step.pp then return end
+            step.pos=step.pos+1
+            step.last=nil
         end
-        for offset=0,#u.order-1 do
-            local pos=(step.pos+offset-1)%#u.order+1
-            local n=u.order:sub(pos,pos)
-            local btn=at(panel,"Move"..n)
-            local pp=btn and movePP(btn)
-            if not pp then return end
-            if pp>0 then
-                if usable(btn) then
-                    return btn,function() step.pos=pos; step.last=n; step.pp=pp end
-                end
-                return
-            end
-        end
-        log(u.name.." • macro out of PP")
+        if step.pos>#u.order then nextUnit("macro completed"); return end
+        local n=u.order:sub(step.pos,step.pos)
+        local btn=at(panel,"Move"..n)
+        local pp=btn and movePP(btn)
+        if not pp then return end
+        if pp<=0 then nextUnit("configured move out of PP"); return end
+        if usable(btn) then return btn,function() step.last=n; step.pp=pp end end
     end
     local function signature()
         return (opt.huntDabura and key("Dabura") or "-").."|"..(opt.huntRaid and key("Raid") or "-").."|"..(opt.huntGiant and key("Giant") or "-").."|"..table.concat(opt.raidTargets,",")
