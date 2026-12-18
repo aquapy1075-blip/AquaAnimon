@@ -7,6 +7,7 @@ return function(source)
     local picker=source:sub(first,last-1)
     local factory=assert(loadstring([[return function(orders)
         local H={session={profile={units={}},steps={}}}
+        local os={clock=function() return H.now or 0 end}
         local panels={}
         for i,order in ipairs(orders) do
             local unit={name='Unit'..i,moves={},order=order~='Auto' and order or nil}
@@ -55,6 +56,18 @@ return function(source)
     check(h.pick(p[1],{})==button and not h.session.steps[1].last,'failed click without sent callback does not consume a step')
     sent();button.pp-=2
     check(h.pick(p[1],{})==p[1].Move2 and h.session.steps[1].pos==2,'one acknowledged use consuming two PP is one action, not two')
+    h,p,requests=factory({'33313','1'})
+    button,sent=h.pick(p[1],{});sent();button.pp-=1
+    button,sent=h.pick(p[1],{});sent()
+    check(h.session.steps[1].pos==2 and button.pp==9,'one confirmed CrossFang use preserves remaining sequence and nine PP')
+    h.now=2
+    check(h.pick(p[1],{})==nil and h.session.steps[1].pos==2,'unchanged PP briefly waits for confirmation')
+    h.now=3
+    button,sent=h.pick(p[1],{})
+    check(button==p[1].Move3 and h.session.steps[1].pos==2 and #requests==0,'unaccepted click retries same configured move instead of waiting forever or exhausting macro')
+    sent();local oldSent=sent;button.pp-=1
+    button,sent=h.pick(p[1],{});sent();oldSent()
+    check(h.session.steps[1].pos==3 and h.session.steps[1].pp==8,'late sent callback cannot overwrite a later macro step')
     h,p,requests=factory({'Auto','1'})
     local best={}
     check(h.pick(p[1],{best})==best and #requests==0,'Auto mode retains automatic move choice')

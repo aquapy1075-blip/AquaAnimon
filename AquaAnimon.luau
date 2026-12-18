@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.37" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.37",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.38" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.38",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.37",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.38",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -1457,6 +1457,7 @@ local function battleStep()
         if not move then
             if macro and trainers.hunt.session.macroFinished then say("Raid macro finished • all configured units used")
             elseif recovery.pp and recovery.pp.macroFrom then say("Raid macro • switching to next teammate")
+            elseif macro then say("Raid macro • waiting for move confirmation / next turn")
             else say("No usable attack • check PP or immunity") end
             return
         end
@@ -6597,9 +6598,14 @@ function trainers.hunt.setup()
         if step.last then
             local pp=movePP(at(panel,"Move"..step.last))
             if not pp then return end
-            if pp>=step.pp then return end
-            step.pos=step.pos+1
-            step.last=nil
+            if pp>=step.pp then
+                if not step.sentAt then step.sentAt=os.clock() end
+                if os.clock()-step.sentAt<3 then return end
+                step.last=nil
+            else
+                step.pos=step.pos+1
+                step.last=nil
+            end
         end
         if step.pos>#u.order then nextUnit("macro completed"); return end
         local n=u.order:sub(step.pos,step.pos)
@@ -6607,7 +6613,13 @@ function trainers.hunt.setup()
         local pp=btn and movePP(btn)
         if not pp then return end
         if pp<=0 then nextUnit("configured move out of PP"); return end
-        if usable(btn) then return btn,function() step.last=n; step.pp=pp end end
+        if usable(btn) then
+            local pos=step.pos
+            return btn,function()
+                if s~=H.session or step.done or step.pos~=pos or step.last then return end
+                step.last=n; step.pp=pp; step.sentAt=os.clock()
+            end
+        end
     end
     local function signature()
         return (opt.huntDabura and key("Dabura") or "-").."|"..(opt.huntRaid and key("Raid") or "-").."|"..(opt.huntGiant and key("Giant") or "-").."|"..table.concat(opt.raidTargets,",")

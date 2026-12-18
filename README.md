@@ -10,7 +10,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.37**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.38**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
 
 ## Pawn Shop auto-buy
 
@@ -33,6 +33,8 @@ Discord webhooks are excluded from the clipboard export; importing preserves the
 ## Raid combat sequences
 
 Saved move sequences run once per Animon per raid, not in a loop. For example, **1:11111** uses party slot 1's first move five times, then switches to the next living saved teammate. If the next configured move runs out of PP, it switches early instead of using another move or restarting the sequence. Steps advance only after a submitted move's PP actually decreases, not when a click is attempted. Switching follows party slot order and skips fainted or completed units. When all configured units are exhausted, macro automation stops for that raid rather than cycling back to slot 1. **auto** retains automatic move choice until that unit runs out of usable attacks. Each new raid starts fresh. Team changing and healing are unchanged by this combat setting.
+
+**v2.2.38** retries the same macro step after three seconds without a PP decrement, so a click the game did not accept cannot stall the sequence forever. Retries do not consume configured actions; delayed callbacks cannot overwrite a later step. Waiting for acknowledgement is displayed separately from an out-of-PP result.
 
 Each player configures their own saved teams and optional Discord webhook. Personal configuration files and webhook URLs are not included in this repository.
 
