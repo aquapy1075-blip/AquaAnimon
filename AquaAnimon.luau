@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.26" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.26",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.27" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.27",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.26",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.27",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -5198,6 +5198,14 @@ end
 button(travelPage,"Teleport to Ancient Giant","Dawn Island • Stops farming, quests and collection.",function() trainers.bossTravel(true) end)
 button(travelPage,"Teleport to Dabura","Meteor Crash • Secret Lair via Sukuna Cave. Stops farming, quests and collection.",function() trainers.bossTravel(false) end)
 
+function recovery.nurseRefused(bubble)
+    local text=bubble and bubble:FindFirstChild("DialogueText",true)
+    if not visible(bubble) or not text or not text:IsA("TextLabel") or not text.Text:find("I couldn't heal your Animon just now",1,true) then return false end
+    local close=at(game:GetService("ReplicatedStorage"),"Dialogue_ForceClose")
+    if close and close:IsA("BindableEvent") then close:Fire() end
+    trainers.debug("Heal","refused","Nurse refused healing; repositioning before retry",true)
+    return true
+end
 function recovery.directNurse(allowed,huntCheck)
     local room=at(world,"SharedRooms","Room(AniCenter)")
     local nurse=at(room,"Nurse","HumanoidRootPart")
@@ -5205,14 +5213,16 @@ function recovery.directNurse(allowed,huntCheck)
     if not nurse or not detector then return false end
     for attempt=1,3 do
         if not allowed() then return false end
-        local pos=nurse.Position+nurse.CFrame.LookVector*math.min(5,detector.MaxActivationDistance-1)
+        local distanceLimit=math.min(4.5,detector.MaxActivationDistance-1)
+        if distanceLimit<2 then return false end
+        local pos=nurse.Position+nurse.CFrame.LookVector*math.min(3,distanceLimit-1)
         player.Character:PivotTo(CFrame.lookAt(pos,nurse.Position))
-        task.wait(.1)
+        task.wait(.6)
         if not allowed() then return false end
         local r,h=rig()
         if not r or not h then return false end
         local sent=false
-        if (r.Position-nurse.Position).Magnitude<=detector.MaxActivationDistance then sent=pcall(fireclickdetector,detector) end
+        if (r.Position-nurse.Position).Magnitude<=distanceLimit then sent=pcall(fireclickdetector,detector) end
         trainers.debug("Heal","direct-nurse"..attempt,"Direct nurse visit "..attempt.."/3",not sent)
         local deadline=os.clock()+50
         local nextClick,nextCheck=0,0
@@ -5221,6 +5231,7 @@ function recovery.directNurse(allowed,huntCheck)
             if not allowed() then return false end
             local now=os.clock()
             local bubble=at(pg,"World","DialogueBubble","Bubble")
+            if recovery.nurseRefused(bubble) then break end
             if now>=nextCheck then
                 nextCheck=now+1
                 if recovery.confirmed(huntCheck) then fullAt=fullAt or now else fullAt=nil end
@@ -5241,6 +5252,7 @@ function recovery.perform(huntValid,huntCheck)
     local function phase(text)
         recovery.phase=label.." • "..text
         say(recovery.phase)
+        if trainers.hunt.recoveryStatus then trainers.hunt.recoveryStatus(recovery.phase) end
     end
     local function allowed()
         return active and not paused and ((huntValid and huntValid()) or (not huntValid and recovery.enabled())) and not inBattle() and not player:GetAttribute("InRaid")
@@ -5361,21 +5373,22 @@ function recovery.perform(huntValid,huntCheck)
     for attempt=1,alreadyFull and 0 or 3 do
         if not allowed() then return end
         phase("walking to nurse")
-        local distanceLimit=math.min(7,detector.MaxActivationDistance-1)
+        -- ClickDetector range permits dialogue farther away than server healing.
+        local distanceLimit=math.min(4.5,detector.MaxActivationDistance-1)
         if distanceLimit<2 then return false end
-        local pos=nurse.Position+nurse.CFrame.LookVector*math.min(5,distanceLimit)
+        local pos=nurse.Position+nurse.CFrame.LookVector*math.min(2,distanceLimit-1)
         local r,h=rig()
         if not r or not h then return end
         if not walkTo(pos,function() local current=rig(); return current and (current.Position-nurse.Position).Magnitude<=distanceLimit end,30) then
             trainers.debug("Heal","walk-failed","Nurse walking path blocked; staying inside",true)
             return false
         end
-        task.wait(.5)
+        task.wait(.6)
         if not allowed() then return end
         phase("nurse "..attempt.."/3")
         local distance=(r.Position-nurse.Position).Magnitude
         local ok,result=false,"out of range"
-        if inside() and distance<=detector.MaxActivationDistance then ok,result=pcall(fireclickdetector,detector) end
+        if inside() and distance<=distanceLimit then ok,result=pcall(fireclickdetector,detector) end
         local sent=ok and result~=false
         trainers.debug("Heal","nurse"..attempt,string.format("Nurse %d/3 • %.1f studs • ",attempt,distance)..(sent and "waiting for dialogue" or tostring(result)),not sent)
         local started=false
@@ -5383,9 +5396,11 @@ function recovery.perform(huntValid,huntCheck)
         local nextClick=quiet+1
         local nextCheck=quiet+1
         local confirmedAt
+        local refused=false
         waitFor(function()
             local bubble=at(pg,"World","DialogueBubble","Bubble")
             local now=os.clock()
+            if recovery.nurseRefused(bubble) then refused=true; return true end
             if not inside() then return true end
             if now>=nextCheck then
                 nextCheck=now+1
@@ -5405,6 +5420,9 @@ function recovery.perform(huntValid,huntCheck)
             return false
         end,sent and 55 or 1)
         if not allowed() then return end
+        if refused then
+            waitFor(function() local r,h=rig(); return r and h and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") end,8)
+        end
         if inside() and confirmedAt and os.clock()-confirmedAt>=1 and recovery.confirmed(huntCheck) and not visible(at(pg,"World","DialogueBubble","Bubble"))
             and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") then trainers.debug("Heal","ok","Full party HP and PP confirmed"); healed=true; break end
         trainers.debug("Heal","retry"..attempt,started and "Party recovery not confirmed" or "No nurse dialogue",true)
@@ -5816,6 +5834,10 @@ function trainers.hunt.setup()
     end
     local timer=page:Paragraph({Title="Ancient Giant",Desc="Waiting for Dawn Island"})
     local info=page:Paragraph({Title="Hunt status",Desc="Idle"})
+    function H.recoveryStatus(message)
+        H.message=message
+        describe(info,message)
+    end
     local function describe(ui,msg) pcall(function() ui:SetDesc(msg) end) end
     trainers.coop.roleUI=page:Dropdown({Title="Co-op Raid Role",Desc="Off = solo. Host chooses servers; Member follows its Roblox friend. Enable the same bosses and save each account's own party.",Values={"Off","Host","Member"},Value=opt.coopRole,Multi=false,Callback=function(value)
         local role=type(value)=="table" and value[1] or value

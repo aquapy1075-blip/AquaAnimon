@@ -10,7 +10,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.26**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.27**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
 
 Each player configures their own saved teams and optional Discord webhook. Personal configuration files and webhook URLs are not included in this repository.
 
@@ -25,6 +25,8 @@ Raid item loot is collected from authoritative `Battle_TurnResult` actions and t
 On maps with a loaded AniCenter, healing jumps to its entrance and walks to the nurse at normal speed after indoor entry. Caves such as Dabura's Secret Lair do not load an outdoor AniCenter: there the original direct shared-nurse visit is restored, with immediate nurse interaction and full HP/PP verification before a direct jump back to the saved cave position. It does not attempt a cached entrance in an unloaded map, chain map gates, or repeatedly request an arbitrary map change.
 
 The entire party's HP and every move's PP must match their maximum values, the dialogue must close, and movement must be unlocked before returning. Ordinary indoor visits walk to the exit first; direct cave visits return straight to the saved raid position. A single recovery owner prevents farming/hunting and speed boosts from interrupting the visit. Raid Heal is independent of the farm/NPC Auto Heal toggle: a failed raid visit retains its own retry and return snapshot, rather than asking for that unrelated toggle.
+
+Nurse interaction requires a distance of at most 4.5 studs, not merely ClickDetector range: a live request at roughly 6 studs was refused with `far`, while a closer request succeeded. Indoor visits walk toward a point two studs in front of the nurse and allow replication to settle before interacting. The nurse's explicit failure message is closed through the game's own dialogue-close event before retrying; it never counts as a successful heal. **Hunt status** now displays the recovery phase while healing instead of remaining on **checking team**. PC/team switching behavior is unchanged.
 
 ## Raid detection and automatic hopping
 

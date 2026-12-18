@@ -48,10 +48,10 @@ return function(source)
         ctx.events={};ctx.clicks=0
         local function event(name) table.insert(ctx.events,name) end
         hum.MoveTo=function(_,pos)
-            if pos.X==1035 then assert(hum.WalkSpeed<=16,'indoor walking must not use farm speed boost') end
+            if pos.X==1032 then assert(hum.WalkSpeed<=16,'indoor walking must not use farm speed boost') end
             if not ctx.blockWalk then root.Position=pos end
             if pos.X==1000 and ctx.indoor and ctx.full then ctx.indoor=false;root.Position=vec(0);event('exit') end
-            if pos.X==1035 then event('walk-nurse') end
+            if pos.X==1032 then event('walk-nurse') end
         end
         local nurse={Position=vec(1030),CFrame={LookVector=vec(1)}}
         local detector={MaxActivationDistance=10}
@@ -69,7 +69,7 @@ return function(source)
             if target.Position.X==0 then
                 event('entrance')
                 if not ctx.noEntry then ctx.indoor=true;root.Position=vec(1000);event('entered') end
-            elseif target.Position.X==1035 then root.Position=target.Position;event('direct-nurse')
+            elseif target.Position.X==1033 then root.Position=target.Position;event('direct-nurse')
             else root.Position=target.Position;event('home') end
         end
         local function at(x,...) for i=1,select('#',...) do x=x and x[select(i,...)];end;return x end
@@ -80,19 +80,24 @@ return function(source)
         local function say(message) ctx.status=message end
         local function notify(message) ctx.notice=message end
         local function visible() return ctx.dialogue==true end
-        local pg={}
-        local trainers={debug=function(_,_,message) ctx.message=message end,continueText=function() event('dialogue') end}
+        local bubble={FindFirstChild=function()
+            return {IsA=function(_,kind) return kind=='TextLabel' end,Text=ctx.refused and "I couldn't heal your Animon just now. Please talk to me again." or 'Your Animon are all healed up!'}
+        end}
+        local pg={World={DialogueBubble={Bubble=bubble}}}
+        local game={GetService=function() return {Dialogue_ForceClose={IsA=function(_,kind) return kind=='BindableEvent' end,Fire=function() ctx.refused=false;ctx.dialogue=false;hum.WalkSpeed=16;event('refusal-closed') end}} end}
+        local trainers={hunt={recoveryStatus=function(message) ctx.huntStatus=message end},debug=function(_,_,message) ctx.message=message end,continueText=function() event('dialogue') end}
         local task={wait=function(seconds)
             clock+=seconds or 0
-            if ctx.clickedAt and ctx.clicks>=(ctx.healAttempt or 1) and clock-ctx.clickedAt>=(ctx.healDelay or 5) and not ctx.neverHeal then
+            if ctx.clickedAt and not ctx.refused and ctx.clicks>=(ctx.healAttempt or 1) and clock-ctx.clickedAt>=(ctx.healDelay or 5) and not ctx.neverHeal then
                 if not ctx.full then event('healed') end
                 ctx.full=true;ctx.dialogue=false
             end
         end}
         recovery.confirmed=function(huntCheck) return ctx.full==true and (not huntCheck or huntCheck()) end
         local function fireclickdetector()
-            assert((ctx.indoor or ctx.noRoute) and math.abs(root.Position.X-nurse.Position.X)<=10,'nurse interaction requires physical proximity')
+            assert((ctx.indoor or ctx.noRoute) and math.abs(root.Position.X-nurse.Position.X)<=4.5,'server heal distance is stricter than ClickDetector activation distance')
             ctx.clicks+=1;ctx.clickedAt=clock;ctx.dialogue=true;event('nurse')
+            if ctx.clicks<=(ctx.refuseAttempts or 0) then ctx.refused=true;hum.WalkSpeed=0 end
         end
         local healMaps={Town='town'}
         local function mapPath(dest) if ctx.noRoute then return nil end;return {} end
@@ -100,10 +105,10 @@ return function(source)
         local function healDoor() if not ctx.noRoute then return entrance end end
         local Paths={CreatePath=function()
             if ctx.pathError then error('simulated path service failure') end
-            return {Status='success',ComputeAsync=function() end,GetWaypoints=function() return {{Position=vec(ctx.indoor and (ctx.full and 1000 or 1035) or 0)}} end,Destroy=function() end}
+            return {Status='success',ComputeAsync=function() end,GetWaypoints=function() return {{Position=vec(ctx.indoor and (ctx.full and 1000 or 1032) or 0)}} end,Destroy=function() end}
         end}
         local Enum={PathStatus={Success='success'},PathWaypointAction={Jump='jump'}}
-        ]]..extract('directNurse')..'\n'..extract('perform')..'\n'..extract('run')..[[
+        ]]..extract('nurseRefused')..'\n'..extract('directNurse')..'\n'..extract('perform')..'\n'..extract('run')..[[
         return {run=function() return recovery.run(ctx.hunt and function() return true end or nil,ctx.hunt and function() return ctx.full end or nil) end,recovery=recovery}
     end]]))()
     local function index(events,name)
@@ -116,6 +121,10 @@ return function(source)
     check(index(ctx.events,'walk-nurse')<index(ctx.events,'nurse'),'walk before requesting dialogue')
     check(index(ctx.events,'healed')<index(ctx.events,'exit') and index(ctx.events,'exit')<index(ctx.events,'home'),'confirmed heal precedes exit and direct return to raid')
     check(not api.recovery.running and not ctx.indoor,'lock released only after the flow exits')
+    check(ctx.huntStatus=='Raid Heal • returning directly','Hunt status updates during recovery rather than remaining at checking team')
+    ctx={hunt=true,refuseAttempts=1,healAttempt=2};api=factory(ctx)
+    check(api.run() and ctx.clicks==2 and index(ctx.events,'refusal-closed'),'explicit nurse failure closes only that failed dialogue and retries nearby')
+    check(index(ctx.events,'refusal-closed')<index(ctx.events,'healed') and index(ctx.events,'healed')<index(ctx.events,'home'),'nurse refusal cannot count as recovery or trigger premature return')
     ctx={hunt=true,healDelay=30};api=factory(ctx)
     check(api.run() and ctx.clicks==1,'slow heal waits for actual completion rather than leaving and retrying outside')
     ctx={hunt=true,neverHeal=true};api=factory(ctx)
