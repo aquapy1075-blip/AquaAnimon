@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.43" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.43",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.44" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.44",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.43",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.44",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -7105,6 +7105,77 @@ function trainers.pawnVisit(allowed)
     task.wait(.5)
     return true
 end
+function trainers.pawnFarmValid(home)
+    return home and opt.farm and not trainers.on and opt.area==home.area
+        and game.JobId==home.job and player.Character==home.character
+end
+function trainers.pawnSaveFarm()
+    local p=trainers.pawn
+    local m=currentMap()
+    if p.farmReturn or not opt.farm or trainers.on or not m or not player.Character or player:GetAttribute("InIndoorArea") then return end
+    p.farmReturn={cf=player.Character:GetPivot(),map=m.Name,area=opt.area,job=game.JobId,character=player.Character}
+end
+function trainers.pawnRestoreFarm(priorityAllowed)
+    local p=trainers.pawn
+    local home=p and p.farmReturn
+    if not home then return true end
+    if not trainers.pawnFarmValid(home) then p.farmReturn=nil;return true end
+    local function allowed()
+        return active and not paused and trainers.pawnFarmValid(home) and not opt.fly
+            and not inBattle() and not player:GetAttribute("InRaid") and not recovery.running and not trainers.raidDrop and priorityAllowed()
+    end
+    if not allowed() then return false end
+    if player:GetAttribute("InIndoorArea") and not trainers.pawnLeave(allowed,15) then return false end
+    if not currentMap() or currentMap().Name~=home.map then
+        trainers.pawnNote("Returning to farm map • "..home.map)
+        local route=mapPath(home.map)
+        if not route or not followMaps(route,home.map,"Saved farm position",false,allowed) then return false end
+    end
+    local deadline=os.clock()+15
+    repeat
+        if not allowed() then return false end
+        local r,h=rig()
+        if currentMap() and currentMap().Name==home.map and not player:GetAttribute("InIndoorArea") and r and h and h.Health>0
+            and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") then
+            halt()
+            player.Character:PivotTo(home.cf)
+            r.AssemblyLinearVelocity=Vector3.zero
+            r.AssemblyAngularVelocity=Vector3.zero
+            task.wait(.3)
+            if allowed() and currentMap() and currentMap().Name==home.map and not player:GetAttribute("InIndoorArea")
+                and (player.Character:GetPivot().Position-home.cf.Position).Magnitude<6 then
+                p.farmReturn=nil
+                trainers.wild.session=nil
+                trainers.weed,trainers.seaFarm=nil,nil
+                anchor,bush,avoid,lockedArea=nil,nil,nil,nil
+                trainers.pawnNote("Returned to saved farm position • resuming Wild Farm")
+                return true
+            end
+        end
+        task.wait(.15)
+    until os.clock()>=deadline
+    return false
+end
+function trainers.pawnResumeFarm()
+    local p=trainers.pawn
+    if not p or not p.farmReturn then return false end
+    if not trainers.pawnFarmValid(p.farmReturn) then p.farmReturn=nil;return false end
+    if p.busy or travelling or paused or inBattle() or player:GetAttribute("InRaid") or recovery.running or trainers.raidDrop or trainers.hopPending then return false end
+    if (p.returnRetryAt or 0)>os.clock() then return true end
+    travelTask(function()
+        p.busy=true
+        local ok,returned=pcall(trainers.pawnRestoreFarm,function()
+            return not drops.watch() and not (opt.huntDabura and trainers.hunt.meteorPending())
+                and not (opt.huntGiant and trainers.hunt.due and trainers.hunt.due<=os.time()+10)
+        end)
+        p.busy=false
+        if not ok or not returned then
+            p.returnRetryAt=os.clock()+5
+            trainers.pawnNote("Farm return pending • retrying when priorities allow")
+        else p.returnRetryAt=nil end
+    end)
+    return true
+end
 function trainers.pawnPurchase(priorityAllowed)
     local p=trainers.pawn
     if not p or p.busy or not opt.pawnAuto or #opt.pawnItems==0 or #opt.pawnRarities==0 then return end
@@ -7121,6 +7192,7 @@ function trainers.pawnPurchase(priorityAllowed)
     local ok,reason=pcall(function()
         if not next(p.definitions) then error("Item catalog unavailable; no purchase sent") end
         if opt.pawnMode=="Visit Pawn Shop" then
+            trainers.pawnSaveFarm()
             local arrived,message=trainers.pawnVisit(allowed)
             if not arrived then error(message) end
         end
@@ -7186,6 +7258,13 @@ function trainers.pawnPurchase(priorityAllowed)
             trainers.pawnLeave(function() return active and not paused and not inBattle() and not player:GetAttribute("InRaid") end,15)
         end
     end)
+    if p.farmReturn then
+        local restored,result=pcall(trainers.pawnRestoreFarm,priorityAllowed)
+        if not restored or not result then
+            p.returnRetryAt=os.clock()+5
+            trainers.pawnNote("Farm return pending • retrying when priorities allow")
+        end
+    end
     halt()
     p.busy=false
     if not allowed() then return "interrupted" end
@@ -7195,6 +7274,7 @@ function trainers.pawnPending(now)
     return opt.pawnAuto==true and type(opt.pawnItems)=="table" and #opt.pawnItems>0 and type(opt.pawnRarities)=="table" and #opt.pawnRarities>0 and trainers.pawnDue(opt.pawnDone or {},now)
 end
 function trainers.pawnIdle()
+    if trainers.pawnResumeFarm() then return true end
     local p=trainers.pawn
     if not p or not opt.pawnAuto or p.busy or travelling or paused or recovery.running or trainers.hunt.busy or inBattle() or player:GetAttribute("InRaid") or trainers.raidDrop or trainers.hopPending then return false end
     if opt.huntGiant or opt.huntRaid or (opt.huntDabura and trainers.hunt.meteorPending()) or drops.watch() then return false end

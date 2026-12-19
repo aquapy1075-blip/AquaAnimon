@@ -10,7 +10,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.43**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.44**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
 
 ## Automation priority
 
@@ -25,6 +25,8 @@ Highest first: **Event → Dabura → Raid → Giant → Auto Wild Farm / Auto N
 In the dedicated **Pawn Shop** tab, choose **Pawn Item Rarities**, select **Pawn Items To Buy**, set **Pawn Quantity Per Item / Reset** and an optional **Pawn Keep Berry** reserve, then enable **Auto Buy Pawn Shop**. **Teleport to Pawn Shop** is also in this tab, not Travel. Nothing is selected by default. Both the selected item and its rarity must match; hiding a rarity preserves its selections but prevents those purchases.
 
 In **v2.2.43**, **Pawn Items To Buy** includes **Select All** and **Deselect All** at the top of its list. Both apply only to the currently selected rarities: selecting Rare + Legendary, then Select All, selects every Rare and Legendary item. Hidden selections from other rarities remain unchanged. Actions update the checkmarks and save item IDs without resetting purchase receipts or processed stock.
+
+**v2.2.44** saves the active Wild Farm map, position and area before an automatic Visit-mode shop trip. After buying (or a rejected purchase), it exits, travels back through normal map routes if necessary, confirms the original map, and restores the saved position before resuming Wild Farm. Failed returns retain the original snapshot and retry after five seconds independently of processed stock. Event/boss priorities can defer return; disabling Wild, choosing another area, respawning, or changing servers cancels stale return intent. Remote mode does not move the character. This return flow has simulated regression coverage; live cross-map return has not yet been verified.
 
 **Pawn Shop Buy Mode** has two choices:
 - **Remote** sends the native stock/purchase requests from the current location. The server may refuse remote access; the refusal is shown and backed off, not silently retried as a success.

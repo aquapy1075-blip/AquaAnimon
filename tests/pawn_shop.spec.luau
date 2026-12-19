@@ -75,6 +75,15 @@ return function(source)
         local task={wait=function() end}
         trainers.pawnNote=function(message) ctx.message=message end
         trainers.pawnVisit=function(allowed) ctx.visits=(ctx.visits or 0)+1;return allowed(),'interrupted' end
+        trainers.pawnSaveFarm=function()
+            if opt.farm then ctx.origins=(ctx.origins or 0)+1;trainers.pawn.farmReturn={} end
+        end
+        trainers.pawnRestoreFarm=function(allowed)
+            ctx.returns=(ctx.returns or 0)+1
+            if not allowed() or ctx.returnBlocked then return false end
+            trainers.pawn.farmReturn=nil;return true
+        end
+        local os={clock=function() return 100 end}
         trainers.pawnLeave=function(allowed,seconds) ctx.leaves=(ctx.leaves or 0)+1;return true end
         trainers.pawnCall=function(remote,allowed,kind,id,quantity)
             if remote=='get' then ctx.gets=(ctx.gets or 0)+1;if ctx.interruptAfterGet then ctx.allowed=false end;return true,ctx.stock end
@@ -100,6 +109,14 @@ return function(source)
     api=runtime(ctx,helpers);api.run();check(ctx.buys==1,'new controller with persisted flags cannot repeat the purchase')
     ctx=context();ctx.opt.pawnMode='Visit Pawn Shop';ctx.room='Room(PawnShop)';api=runtime(ctx,helpers);api.run()
     check(ctx.visits==1 and ctx.buys==1 and ctx.leaves==1 and not api.p.busy,'Visit mode teleports in, buys and exits before releasing ownership')
+    ctx=context();ctx.opt.farm=true;ctx.opt.pawnMode='Visit Pawn Shop';ctx.room='Room(PawnShop)';api=runtime(ctx,helpers);api.run()
+    check(ctx.origins==1 and ctx.returns==1 and ctx.buys==1 and not api.p.farmReturn,'Wild Farm visit captures its origin and returns after buying')
+    ctx=context();ctx.opt.farm=true;ctx.opt.pawnMode='Visit Pawn Shop';ctx.room='Room(PawnShop)';ctx.reject=true;api=runtime(ctx,helpers);api.run()
+    check(ctx.returns==1 and not api.p.farmReturn,'rejected purchase also returns to farming rather than leaving the player at the shop')
+    ctx=context();ctx.opt.farm=true;ctx.opt.pawnMode='Visit Pawn Shop';ctx.returnBlocked=true;api=runtime(ctx,helpers);api.run()
+    check(api.p.farmReturn and api.p.returnRetryAt==105 and not api.p.busy and ctx.opt.pawnDone.rare==86400,'failed return retains the original point and retries independently of processed stock')
+    ctx=context();ctx.opt.farm=true;api=runtime(ctx,helpers);api.run()
+    check(not ctx.origins and not ctx.returns,'Remote buy mode cannot capture or teleport the farm position')
     ctx=context();ctx.reject=true;api=runtime(ctx,helpers);api.run()
     check(ctx.buys==1 and not ctx.opt.pawnDone.rare and not ctx.opt.pawnLedger['rare:86400:A'].pending,'explicit refusal is not marked as purchased')
     check(ctx.opt.pawnRetryAfter==5060 and ctx.message:find('far',1,true)~=nil,'remote distance rejection is visible and backs off')
