@@ -10,9 +10,11 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.41**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.42**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
 
 ## Automation priority
+
+**v2.2.42** fixes Item Mode reading only `heldItem` while visible wild loot is stored in `carriedItem`/`carriedCount`. Either equipment or carried loot now keeps the encounter. Rejected encounters are rechecked, including immediately before escape input, so late item metadata can cancel a Run decision; accepted encounters remain protected if their item is consumed. Enable Auto Battle to fight item carriers; Item Mode itself does not auto-catch them.
 
 **v2.2.41** includes **Cursed King** in Auto Catch → Target Species for every encounter region, alongside its evolution under the existing family-selection rules. It is a story-unlocked roaming encounter, not a normal area-table entry; selecting it does not unlock its quest requirement. Targets remain selected per region, and existing choices are preserved.
 

@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.41" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.41",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.42" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.42",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.41",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.42",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -178,8 +178,10 @@ function trainers.wildMonFacts(mon,tags)
     end
     if mon.shiny==true or mon.isShiny==true then facts["Shiny Mode"]=true
     elseif facts["Shiny Mode"]==nil and (mon.shiny==false or mon.isShiny==false) then facts["Shiny Mode"]=false end
-    local item=mon.heldItem
-    facts["Item Mode"]=type(item)=="string" and item~="" and item:lower()~="none"
+    local function hasItem(item)
+        return type(item)=="string" and item~="" and item:lower()~="none"
+    end
+    facts["Item Mode"]=hasItem(mon.heldItem) or hasItem(mon.carriedItem)
     return facts
 end
 function trainers.wildGroupFacts(members,isHorde)
@@ -4533,7 +4535,7 @@ farm:Dropdown({Title="Wild Farm Modes",Desc="Multi-select OR: keep any matching 
     trainers.wild.session=nil
     trainers.held,trainers.alerted,trainers.sent,trainers.seenCount=nil,false,false,""
 end})
-farm:Paragraph({Title="Wild mode targets",Desc="Shiny/Legend modes auto-catch matching single enemies with your Catch Ball settings. Legend uses the game's Legendary tag. Item requires a held item; Horde requires multiple enemies. Protected horde targets pause for manual catching. Modes override Run from Hordes; trainer/raid/event battles are unchanged."})
+farm:Paragraph({Title="Wild mode targets",Desc="Shiny/Legend modes auto-catch matching single enemies with your Catch Ball settings. Legend uses the game's Legendary tag. Item keeps enemies carrying loot or held equipment; enable Auto Battle to fight them. Horde requires multiple enemies. Protected horde targets pause for manual catching. Modes override Run from Hordes; trainer/raid/event battles are unchanged."})
 do
     local picker,zone,refreshing,checkAt,last
     local function refresh(force)
@@ -8329,7 +8331,7 @@ function trainers.wildModeStep()
     if paused or not ready() then return true end
     local signature=table.concat(opt.wildModes,"|")
     local session=state.session
-    if not session or session.signature~=signature or session.kind~=kind or session.decision=="wait" then
+    if not session or session.signature~=signature or session.kind~=kind or session.decision~="keep" then
         local ok,snapshot=pcall(trainers.wildSnapshot,kind)
         if not ok or not snapshot then
             say("Wild modes • checking encounter")
@@ -8349,9 +8351,12 @@ function trainers.wildModeStep()
     end
     if session.decision=="run" then
         return trainers.runFromBattle("Wild modes • no match",function()
-            return state.session==session and inBattle() and trainers.wildModeActive(kind)
+            if not (state.session==session and inBattle() and trainers.wildModeActive(kind)
                 and table.concat(opt.wildModes,"|")==session.signature
-                and tostring(player:GetAttribute("BattleKind")):lower()==kind
+                and tostring(player:GetAttribute("BattleKind")):lower()==kind) then return false end
+            local ok,current=pcall(trainers.wildSnapshot,kind)
+            return ok and current~=nil and current.model==session.model
+                and trainers.wildModeDecision(opt.wildModes,current.facts)=="run"
         end)
     end
     if kind=="horde" and session.facts["Legend Mode"] and table.find(opt.wildModes,"Legend Mode") then

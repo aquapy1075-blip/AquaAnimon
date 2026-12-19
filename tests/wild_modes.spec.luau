@@ -48,6 +48,10 @@ return function(source)
         local mon=table.clone(normal); mon.heldItem=item
         check(helpers.wildMonFacts(mon,{})["Item Mode"]==true,"held item "..item)
     end
+    check(helpers.wildMonFacts({speciesId=17,name='Teen Vessel',carriedItem='Mushroom',carriedCount=3},{})['Item Mode']==true,'visible carried loot is an Item Mode match even without held equipment')
+    check(helpers.wildMonFacts({speciesId=17,name='Teen Vessel',heldItem='',carriedItem='Mushroom'},{})['Item Mode']==true,'empty heldItem cannot mask carriedItem')
+    check(helpers.wildMonFacts({speciesId=17,name='Teen Vessel',heldItem='Haki',carriedItem=''},{})['Item Mode']==true,'equipment remains a match when carried loot is empty')
+    check(helpers.wildMonFacts({speciesId=17,name='Teen Vessel',heldItem='None',carriedItem='None'},{})['Item Mode']==false,'both absent item sentinels permit filtering')
     for _,item in ipairs({"","None",false,0}) do
         local mon=table.clone(normal); mon.heldItem=item
         check(helpers.wildMonFacts(mon,{})["Item Mode"]==false,"empty item sentinel")
@@ -80,6 +84,11 @@ return function(source)
     end
     ctx.trainers.advanceBattle=function() ctx.advances+=1 end
     ctx.trainers.runFromBattle=function(_,guard)
+        if ctx.beforeEscape then
+            ctx.facts=ctx.beforeEscape;ctx.beforeEscape=nil
+            ctx.escapeBlocked=not guard()
+            return true
+        end
         check(guard==nil or guard(),"escape guard must still match this encounter")
         ctx.runs+=1
         return true
@@ -96,6 +105,10 @@ return function(source)
     check(not t.wildModeStep() and ctx.reads==reads,"do not flee when a held item is consumed during the accepted battle")
     t.wild.session=nil
     check(t.wildModeStep() and ctx.runs==2,"new encounter is classified again")
+    ctx.facts={['Item Mode']=true}
+    check(not t.wildModeStep() and ctx.runs==2,'late carried-item metadata upgrades a cached run decision to keep')
+    t.wild.session=nil;ctx.facts=facts;ctx.beforeEscape={['Item Mode']=true}
+    check(t.wildModeStep() and ctx.escapeBlocked and ctx.runs==2,'item arriving after classification blocks Run at the input guard')
     t.wild.session=nil; ctx.facts={}
     check(t.wildModeStep() and ctx.runs==2 and ctx.advances>0,"unknown data allows intro dialogue, not attacking or fleeing")
     t.wild.session=nil; ctx.noSnapshot=true
