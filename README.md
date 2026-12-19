@@ -10,7 +10,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.38**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.39**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
 
 ## Pawn Shop auto-buy
 
@@ -45,6 +45,8 @@ In **Boss Hunt**, paste a channel webhook into **Discord Webhook • Rewards Onl
 Raid item loot is collected from authoritative `Battle_TurnResult` actions and the final actions in the **second argument of `Battle_End`**, such as `<your username> received Soul Essence!`, with the exact local username required. The same receipt is also recognized in reward UI, deduplicated, and included in the existing end-of-raid reward webhook. This avoids missing post-battle item drops or mistaking another player's loot, faint messages, EXP, or “dropped an item?” for a confirmed receipt. No test item drop is fabricated or sent. A successful connection test (`HTTP 204`) verifies delivery to the configured channel, not the capture of a new random loot drop.
 
 ## Healing visits
+
+**v2.2.39** drains leftover nurse dialogue while waiting for indoor movement, before walking, and after a refusal. Native close events missed during typewriter playback are retried at one-second intervals within a bounded wait; a refusal cannot count as healing. This fixes the repeated `waiting for indoor movement` loop without forcing character movement flags or changing saved teams.
 
 On maps with a loaded AniCenter, healing jumps to its entrance and walks to the nurse at normal speed after indoor entry. Caves such as Dabura's Secret Lair do not load an outdoor AniCenter: there the original direct shared-nurse visit is restored, with immediate nurse interaction and full HP/PP verification before a direct jump back to the saved cave position. It does not attempt a cached entrance in an unloaded map, chain map gates, or repeatedly request an arbitrary map change.
 

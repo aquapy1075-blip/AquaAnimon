@@ -84,8 +84,15 @@ return function(source)
             return {IsA=function(_,kind) return kind=='TextLabel' end,Text=ctx.refused and "I couldn't heal your Animon just now. Please talk to me again." or 'Your Animon are all healed up!'}
         end}
         local pg={World={DialogueBubble={Bubble=bubble}}}
-        local game={GetService=function() return {Dialogue_ForceClose={IsA=function(_,kind) return kind=='BindableEvent' end,Fire=function() ctx.refused=false;ctx.dialogue=false;hum.WalkSpeed=16;event('refusal-closed') end}} end}
-        local trainers={hunt={recoveryStatus=function(message) ctx.huntStatus=message end},debug=function(_,_,message) ctx.message=message end,continueText=function() event('dialogue') end}
+        local game={GetService=function() return {Dialogue_ForceClose={IsA=function(_,kind) return kind=='BindableEvent' end,Fire=function()
+            ctx.closeCalls=(ctx.closeCalls or 0)+1
+            if ctx.closeCalls<=(ctx.missedCloses or 0) then return end
+            ctx.refused=false;ctx.dialogue=false;hum.WalkSpeed=16;event('refusal-closed')
+        end}} end}
+        local trainers={hunt={recoveryStatus=function(message) ctx.huntStatus=message end},debug=function(_,_,message) ctx.message=message end,continueText=function()
+            event('dialogue')
+            if ctx.staleDialogue then ctx.staleDialogue=false;ctx.dialogue=false;hum.WalkSpeed=16 end
+        end}
         local task={wait=function(seconds)
             clock+=seconds or 0
             if ctx.clickedAt and not ctx.refused and ctx.clicks>=(ctx.healAttempt or 1) and clock-ctx.clickedAt>=(ctx.healDelay or 5) and not ctx.neverHeal then
@@ -108,7 +115,7 @@ return function(source)
             return {Status='success',ComputeAsync=function() end,GetWaypoints=function() return {{Position=vec(ctx.indoor and (ctx.full and 1000 or 1032) or 0)}} end,Destroy=function() end}
         end}
         local Enum={PathStatus={Success='success'},PathWaypointAction={Jump='jump'}}
-        ]]..extract('nurseRefused')..'\n'..extract('directNurse')..'\n'..extract('perform')..'\n'..extract('run')..[[
+        ]]..extract('nurseRefused')..'\n'..extract('settleNurse')..'\n'..extract('directNurse')..'\n'..extract('perform')..'\n'..extract('run')..[[
         return {run=function() return recovery.run(ctx.hunt and function() return true end or nil,ctx.hunt and function() return ctx.full end or nil) end,recovery=recovery}
     end]]))()
     local function index(events,name)
@@ -125,6 +132,14 @@ return function(source)
     ctx={hunt=true,refuseAttempts=1,healAttempt=2};api=factory(ctx)
     check(api.run() and ctx.clicks==2 and index(ctx.events,'refusal-closed'),'explicit nurse failure closes only that failed dialogue and retries nearby')
     check(index(ctx.events,'refusal-closed')<index(ctx.events,'healed') and index(ctx.events,'healed')<index(ctx.events,'home'),'nurse refusal cannot count as recovery or trigger premature return')
+    ctx={hunt=true,refuseAttempts=1,healAttempt=2,missedCloses=2};api=factory(ctx)
+    check(api.run() and ctx.closeCalls==3 and ctx.clicks==2,'force-close missed during typewriter is retried until the nurse unlocks movement')
+    ctx={hunt=true,startInside=true,dialogue=true,refused=true,walkSpeed=0,missedCloses=2};api=factory(ctx)
+    check(api.run() and ctx.closeCalls==3,'retry entering with a stale refusal drains it instead of looping on indoor movement forever')
+    ctx={hunt=true,startInside=true,dialogue=true,staleDialogue=true,walkSpeed=0};api=factory(ctx)
+    check(api.run() and index(ctx.events,'dialogue')<index(ctx.events,'walk-nurse'),'old nurse dialogue is advanced before attempting to walk')
+    ctx={hunt=true,startInside=true,dialogue=true,refused=true,walkSpeed=0,missedCloses=100};api=factory(ctx)
+    check(not api.run() and ctx.clicks==0 and api.recovery.retry and not index(ctx.events,'home'),'unresponsive dialogue remains bounded and cannot fake a heal or return to raid')
     ctx={hunt=true,healDelay=30};api=factory(ctx)
     check(api.run() and ctx.clicks==1,'slow heal waits for actual completion rather than leaving and retrying outside')
     ctx={hunt=true,neverHeal=true};api=factory(ctx)

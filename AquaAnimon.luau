@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.38" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.38",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.39" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.39",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.38",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.39",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -5533,6 +5533,25 @@ function recovery.nurseRefused(bubble)
     trainers.debug("Heal","refused","Nurse refused healing; repositioning before retry",true)
     return true
 end
+function recovery.settleNurse(allowed,seconds)
+    local deadline=os.clock()+(seconds or 20)
+    local nextInput=0
+    repeat
+        if not allowed() then return false end
+        local r,h=rig()
+        local nurse=at(world,"SharedRooms","Room(AniCenter)","Nurse","HumanoidRootPart")
+        if not r or not h or not nurse or player:GetAttribute("InIndoorArea")~=true or (r.Position-nurse.Position).Magnitude>=160 then return false end
+        local bubble=at(pg,"World","DialogueBubble","Bubble")
+        local showing=visible(bubble)
+        if not showing and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") then return true end
+        if showing and not player:GetAttribute("InDoorTransition") and os.clock()>=nextInput then
+            nextInput=os.clock()+1
+            if not recovery.nurseRefused(bubble) then trainers.continueText(bubble) end
+        end
+        task.wait(.15)
+    until os.clock()>=deadline
+    return false
+end
 function recovery.directNurse(allowed,huntCheck)
     local room=at(world,"SharedRooms","Room(AniCenter)")
     local nurse=at(room,"Nurse","HumanoidRootPart")
@@ -5690,11 +5709,7 @@ function recovery.perform(huntValid,huntCheck)
         if not inside() then trainers.debug("Heal","enter-failed","AniCenter entry not confirmed; nurse untouched",true); return false end
     end
     phase("waiting for indoor movement")
-    if not waitFor(function()
-        local r,h=rig()
-        local nurse,detector=roomParts()
-        return inside() and nurse and detector and r and h and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene")
-    end,20) then return false end
+    if not recovery.settleNurse(allowed,20) then return false,"Nurse dialogue or indoor transition still pending" end
     local nurse,detector,door=roomParts()
     local healed=alreadyFull
     for attempt=1,alreadyFull and 0 or 3 do
@@ -5706,6 +5721,7 @@ function recovery.perform(huntValid,huntCheck)
         local pos=nurse.Position+nurse.CFrame.LookVector*math.min(2,distanceLimit-1)
         local r,h=rig()
         if not r or not h then return end
+        if not recovery.settleNurse(allowed,12) then return false,"Nurse dialogue still pending before walking" end
         if not walkTo(pos,function() local current=rig(); return current and (current.Position-nurse.Position).Magnitude<=distanceLimit end,30) then
             trainers.debug("Heal","walk-failed","Nurse walking path blocked; staying inside",true)
             return false
@@ -5748,7 +5764,7 @@ function recovery.perform(huntValid,huntCheck)
         end,sent and 55 or 1)
         if not allowed() then return end
         if refused then
-            waitFor(function() local r,h=rig(); return r and h and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") end,8)
+            if not recovery.settleNurse(allowed,12) then return false,"Nurse refusal still closing; retrying inside" end
         end
         if inside() and confirmedAt and os.clock()-confirmedAt>=1 and recovery.confirmed(huntCheck) and not visible(at(pg,"World","DialogueBubble","Bubble"))
             and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") then trainers.debug("Heal","ok","Full party HP and PP confirmed"); healed=true; break end
