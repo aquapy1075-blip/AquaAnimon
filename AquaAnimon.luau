@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.42" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.42",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.43" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.43",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.42",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.43",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -7202,6 +7202,22 @@ function trainers.pawnIdle()
     travelTask(function() trainers.pawnPurchase(function() return not drops.watch() and not opt.huntGiant and not opt.huntRaid and not (opt.huntDabura and trainers.hunt.meteorPending()) end) end)
     return true
 end
+function trainers.pawnBulkItems(current,rarities,definitions,selectAll)
+    local selected={}
+    for _,id in ipairs(current) do
+        local item=definitions[id]
+        if item and not table.find(rarities,item.rarity) then selected[id]=true end
+    end
+    if selectAll then
+        for id,item in pairs(definitions) do
+            if table.find(rarities,item.rarity) then selected[id]=true end
+        end
+    end
+    local result={}
+    for id in pairs(selected) do table.insert(result,id) end
+    table.sort(result)
+    return result
+end
 function trainers.pawnSetup()
     local p={definitions={},labels={},byLabel={}}
     trainers.pawn=p
@@ -7226,7 +7242,7 @@ function trainers.pawnSetup()
     local picker
     local function refresh()
         if not picker then return end
-        local values,selected={},{}
+        local values,selected={"Select All","Deselect All"},{}
         for _,label in ipairs(p.labels) do
             local id=p.byLabel[label]
             if table.find(opt.pawnRarities,p.definitions[id].rarity) then
@@ -7241,8 +7257,15 @@ function trainers.pawnSetup()
         for _,rarity in ipairs({"common","uncommon","rare","epic","legendary"}) do if type(value)=="table" and (table.find(value,rarity) or value[rarity]==true) then table.insert(selected,rarity) end end
         opt.pawnRarities=selected;refresh();pcall(saveConfig)
     end})
-    picker=trainers.pawnPage:Dropdown({Title="Pawn Items To Buy",Desc="Rarity filters both this list and purchases. Hidden selections are kept. Empty = buy nothing.",Values={},Value={},Multi=true,AllowNone=true,Callback=function(value)
+    picker=trainers.pawnPage:Dropdown({Title="Pawn Items To Buy",Desc="Select All / Deselect All affects the selected rarities only. Hidden selections are kept. Empty = buy nothing.",Values={},Value={},Multi=true,AllowNone=true,Callback=function(value)
         if p.refreshing then return end
+        local all=type(value)=="table" and (table.find(value,"Select All") or value["Select All"]==true)
+        local none=type(value)=="table" and (table.find(value,"Deselect All") or value["Deselect All"]==true)
+        if all or none then
+            opt.pawnItems=trainers.pawnBulkItems(opt.pawnItems,opt.pawnRarities,p.definitions,not none)
+            refresh();pcall(saveConfig)
+            return
+        end
         local selected={}
         for _,id in ipairs(opt.pawnItems) do local item=p.definitions[id];if item and not table.find(opt.pawnRarities,item.rarity) then table.insert(selected,id) end end
         for label,id in pairs(p.byLabel) do if type(value)=="table" and (table.find(value,label) or value[label]==true) and table.find(opt.pawnRarities,p.definitions[id].rarity) then table.insert(selected,id) end end
