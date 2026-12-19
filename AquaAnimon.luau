@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.39" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.39",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.40" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.40",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.39",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.40",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -4114,11 +4114,28 @@ local function button(page,title,desc,cb)
     return page:Button({Title=title,Desc=desc,Callback=cb})
 end
 local switches={}
+function trainers.farmMode(mode)
+    local other=mode=="npc" and "farm" or "npc"
+    if mode=="npc" then
+        opt.farm=false
+        trainers.wild.session=nil
+        trainers.weed,trainers.seaFarm=nil,nil
+        anchor,bush,avoid,lockedArea=nil,nil,nil,nil
+    else
+        trainers.stop()
+    end
+    local switch=switches[other]
+    if switch then
+        switch.value=false
+        if switch.ui then pcall(function() switch.ui:Set(false) end) end
+    end
+end
 local function toggle(page,title,k,desc)
     switches[k]={value=opt[k]}
     switches[k].ui=page:Toggle({Title=title,Desc=desc,Value=opt[k],Callback=function(v)
         switches[k].value=v
         opt[k]=v
+        if k=="farm" and v then trainers.farmMode("wild") end
         if not v and (k=="huntGiant" or k=="huntDabura" or k=="huntRaid") and trainers.hunt.releaseDisabled then
             trainers.hunt.releaseDisabled()
         end
@@ -4569,12 +4586,14 @@ switches.npc.ui=npcPage:Toggle({Title="Auto NPC",Desc="Visit selected trainers a
         notify("Select a trainer first.")
         return
     end
+    trainers.farmMode("npc")
     trainers.on,trainers.zone,trainers.seen,trainers.nextAt=true,m.Name,{},os.clock()+1
     notify("Auto NPC on • "..m.Name)
 end})
 if resumeTrainer then
     local m=currentMap()
     if m and not opt.fly and #(opt.npcChoices[m.Name] or {})>0 then
+        trainers.farmMode("npc")
         trainers.on,trainers.zone,trainers.nextAt=true,m.Name,os.clock()+2
     end
 end
@@ -6652,6 +6671,7 @@ function trainers.hunt.setup()
     end
     H.meteorPending=meteorActive
     local function cycle(sig)
+        H.idle=nil
         local checkedMeteor=opt.huntDabura and meteorActive()
         local entering=false
         local miss=H.miss
@@ -6773,7 +6793,8 @@ function trainers.hunt.setup()
                     return
                 end
             end
-            if opt.huntHop then H.wantHop=sig; H.hopMeteor=opt.huntDabura and meteorActive() end
+            if opt.huntHop then H.wantHop=sig; H.hopMeteor=opt.huntDabura and meteorActive()
+            else H.idle=true end
         end
     end
     function H.releaseDisabled()
@@ -6793,7 +6814,7 @@ function trainers.hunt.setup()
         local now=os.clock()
         local sig=signature()
         local meteor=opt.huntDabura and meteorActive()
-        if H.meteor~=meteor then H.meteor=meteor; H.next=0; H.wantHop=nil end
+        if H.meteor~=meteor then H.meteor=meteor; H.next=0; H.wantHop=nil; H.idle=nil end
         if not H.refresh or now>=H.refresh then
             H.refresh=now+1
             local m=currentMap()
@@ -6808,7 +6829,7 @@ function trainers.hunt.setup()
                 H.GiantRender(); H.DaburaRender(); H.RaidRender()
             end
         end
-        if H.lastSig~=sig then H.lastSig=sig; H.next=0; H.wantHop=nil; H.message=nil end
+        if H.lastSig~=sig then H.lastSig=sig; H.next=0; H.wantHop=nil; H.message=nil; H.idle=nil end
         if not H.session and not paused and active and player:GetAttribute("InRaid") and inBattle() and not trainers.raidDrop then
             local map=player:GetAttribute("CurrentMap")
             for _,b in ipairs({"Dabura","Giant","Raid"}) do
@@ -6826,6 +6847,7 @@ function trainers.hunt.setup()
         end
         if trainers.raidDrop then return not inBattle() end
         if H.session then
+            H.idle=nil
             local s=H.session
             if inBattle() then
                 if not s.combatLogged then s.combatLogged=true; log(s.boss.." • battle active") end
@@ -6887,6 +6909,7 @@ function trainers.hunt.setup()
             H.wantHop=nil
             if opt.huntHop and opt.coopRole~="Member" and wanted==sig and H.hopMeteor==meteor then H.next=now+60; log("Searching for another server"); trainers.hop(sig) end
         elseif now>=(H.next or 0) then
+            H.idle=nil
             H.busy=true
             travelTask(function()
                 local ok,err=pcall(cycle,sig)
@@ -6902,7 +6925,7 @@ function trainers.hunt.setup()
                 if not ok then log(tostring(err),true) end
             end)
         end
-        return true
+        return H.idle~=true
     end
     H.signature=signature
 end

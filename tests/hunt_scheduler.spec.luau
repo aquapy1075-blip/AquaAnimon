@@ -45,5 +45,21 @@ return function(source)
             end
         end
     end
+    local ctx={opt={huntRaid=true,huntDabura=false,huntHop=false},meteor=false,scheduled=0}
+    local h=factory(ctx)
+    h.meteor=false;h.idle=true;h.next=os.clock()+60
+    check(h.tick()==false and ctx.scheduled==0,'confirmed idle hunt releases Auto NPC between boss checks')
+    h.next=0
+    check(h.tick()==true and ctx.scheduled==1 and not h.idle,'due boss recheck takes priority back before NPC movement')
+    ctx={opt={huntDabura=true,huntRaid=true,huntHop=false},meteor=false,scheduled=0}
+    h=factory(ctx);h.meteor=false;h.idle=true;h.next=os.clock()+60
+    ctx.meteor=true
+    check(h.tick()==true and ctx.scheduled==1 and not h.idle,'new Meteor Crash immediately revokes idle NPC fallback')
+    ctx={opt={huntRaid=true,huntDabura=false,huntHop=false},meteor=false,scheduled=0}
+    h=factory(ctx);h.meteor=false;h.idle=true;h.next=os.clock()+60;h.lastSig='old'
+    check(h.tick()==true and ctx.scheduled==1 and not h.idle,'changed boss selections recheck priorities instead of trusting old idle state')
+    ctx={opt={huntRaid=true,huntDabura=false,huntHop=false},meteor=false,busy=true,scheduled=0}
+    h=factory(ctx);h.meteor=false;h.idle=true;h.next=os.clock()+60
+    check(h.tick()==true,'active hunt work cannot yield movement based on an old idle flag')
     return {passed=checks}
 end

@@ -10,7 +10,11 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.39**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.40**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Automation priority
+
+Highest first: **Event → Dabura → Raid → Giant → Auto Wild Farm / Auto NPC**. Wild and NPC are equal-priority alternatives: enabling either disables the other and updates its switch. With Auto Hop off, a completed boss scan with no eligible target releases movement to the enabled farming mode between scans. A fresh Meteor Crash, changed boss selections, or the next scheduled scan takes priority back; unknown/loading raid state does not count as an absent boss. Auto Hop still runs after the existing shop phase when enabled.
 
 ## Pawn Shop auto-buy
 
