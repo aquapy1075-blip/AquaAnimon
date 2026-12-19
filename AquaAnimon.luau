@@ -5528,6 +5528,7 @@ button(travelPage,"Teleport to Dabura","Meteor Crash • Secret Lair via Sukuna 
 function recovery.nurseRefused(bubble)
     local text=bubble and bubble:FindFirstChild("DialogueText",true)
     if not visible(bubble) or not text or not text:IsA("TextLabel") or not text.Text:find("I couldn't heal your Animon just now",1,true) then return false end
+    recovery.nurseClosing=true
     local close=at(game:GetService("ReplicatedStorage"),"Dialogue_ForceClose")
     if close and close:IsA("BindableEvent") then close:Fire() end
     trainers.debug("Heal","refused","Nurse refused healing; repositioning before retry",true)
@@ -5543,10 +5544,15 @@ function recovery.settleNurse(allowed,seconds)
         if not r or not h or not nurse or player:GetAttribute("InIndoorArea")~=true or (r.Position-nurse.Position).Magnitude>=160 then return false end
         local bubble=at(pg,"World","DialogueBubble","Bubble")
         local showing=visible(bubble)
-        if not showing and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") then return true end
-        if showing and not player:GetAttribute("InDoorTransition") and os.clock()>=nextInput then
+        if not showing and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") then recovery.nurseClosing=nil;return true end
+        if (showing or recovery.nurseClosing or player:GetAttribute("DialogueOpen")==true) and not player:GetAttribute("InDoorTransition") and os.clock()>=nextInput then
             nextInput=os.clock()+1
-            if not recovery.nurseRefused(bubble) then trainers.continueText(bubble) end
+            if showing then
+                if not recovery.nurseRefused(bubble) then trainers.continueText(bubble) end
+            else
+                local close=at(game:GetService("ReplicatedStorage"),"Dialogue_ForceClose")
+                if close and close:IsA("BindableEvent") then close:Fire() end
+            end
         end
         task.wait(.15)
     until os.clock()>=deadline

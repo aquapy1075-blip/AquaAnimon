@@ -140,6 +140,8 @@ return function(source)
     check(api.run() and index(ctx.events,'dialogue')<index(ctx.events,'walk-nurse'),'old nurse dialogue is advanced before attempting to walk')
     ctx={hunt=true,startInside=true,dialogue=true,refused=true,walkSpeed=0,missedCloses=100};api=factory(ctx)
     check(not api.run() and ctx.clicks==0 and api.recovery.retry and not index(ctx.events,'home'),'unresponsive dialogue remains bounded and cannot fake a heal or return to raid')
+    ctx={hunt=true,startInside=true,walkSpeed=0};api=factory(ctx);api.recovery.nurseClosing=true
+    check(api.run() and index(ctx.events,'refusal-closed')<index(ctx.events,'walk-nurse'),'hidden refusal lock is closed through the native event before retrying movement')
     ctx={hunt=true,healDelay=30};api=factory(ctx)
     check(api.run() and ctx.clicks==1,'slow heal waits for actual completion rather than leaving and retrying outside')
     ctx={hunt=true,neverHeal=true};api=factory(ctx)
