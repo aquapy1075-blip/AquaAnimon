@@ -82,5 +82,20 @@ return function(source)
     local again=helpers.migrateCatchTargets(catalog,migrated)
     check(#again["Route 2"]==1 and #again["Route 3"]==0,"migration is idempotent")
     check(#helpers.buildCatchCatalog({},{}).zones==0,"empty data is handled")
+    local roamingDex=table.clone(dex)
+    roamingDex[119]={name="Cursed King",evolvesTo={{into=135}}}
+    roamingDex[135]={name="King of Curses"}
+    local roaming=helpers.buildCatchCatalog(encounters,roamingDex)
+    for _,zone in ipairs(roaming.zones) do
+        local area=roaming.areas[zone]
+        check(area.names['Cursed King'] and area.ids[119],'story-unlocked Cursed King is selectable in every encounter area: '..zone)
+        check(area.names['King of Curses'] and area.ids[135],'roaming evolution follows existing family-selection rules: '..zone)
+        local count=0
+        for _,name in ipairs(area.species) do if name=='Cursed King' then count+=1 end end
+        check(count==1,'duplicate zones cannot duplicate the roaming target: '..zone)
+    end
+    local preserved=helpers.migrateCatchTargets(roaming,{['Dawn Island']={'Cursed King'},['Sukuna Cave']={'Cursed King'}})
+    check(preserved['Route 2'][1]=='Cursed King' and preserved['Route 3'][1]=='Cursed King' and preserved['Route 4'][1]=='Cursed King','legacy island target migration preserves global roaming selections in every split region')
+    check(preserved["Cursed King's Cave"][1]=='Cursed King','legacy cave migration preserves the roaming target')
     return {passed=checks,regions=#catalog.zones}
 end
