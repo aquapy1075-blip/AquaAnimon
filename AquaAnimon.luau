@@ -32,14 +32,14 @@ local function bestMove(list)
 end
 
 -- Aqua | Anímon • Real / WindUI
--- RightShift opens the menu. F8 pauses. End unloads.
+-- RightShift opens the menu. F6 stops Auto Hop. F8 pauses. End unloads.
 if not game:IsLoaded() then game.Loaded:Wait() end
 assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.49" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.49",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.50" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.50",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.49",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.50",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -116,6 +116,7 @@ trainers.coop={generation=0}
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false, fastBattle=true, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0,
     pawnAuto=false,pawnMode="Remote",pawnItems={},pawnRarities={"common","uncommon","rare","epic","legendary"},pawnQuantity=1,pawnReserve=0,pawnDone={},pawnLedger={},pawnRetryAfter=0,
+    huntKrampus=false,catchKrampus=true,KrampusLoader="1",
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
     esp=false, names=true, health=true, dist=true, limit=350, custom=nil, color="Mint",
@@ -420,6 +421,21 @@ function trainers.raidLineupMatches(lobby,refs)
     if type(lobby)~="table" or type(lobby.lineup)~="table" or #lobby.lineup~=#refs then return false end
     for i,ref in ipairs(refs) do if lobby.lineup[i]~=ref then return false end end
     return true
+end
+function trainers.krampusDefinition(config)
+    local entry=type(config)=="table" and type(config.EventRaids)=="table" and config.EventRaids.Krampus
+    if type(entry)~="table" or entry.standing~=true then return nil end
+    for _,key in ipairs({"map","layout","bossSpot","walkTo"}) do
+        if type(entry[key])~="string" or entry[key]=="" then return nil end
+    end
+    return {map=entry.map,layout=entry.layout,spot=entry.bossSpot,walk=entry.walkTo,flag="huntKrampus",standing="Krampus"}
+end
+function trainers.krampusAvailability(definition,startedAt,respawnAt,now)
+    if not definition or not definition.map then return "unknown" end
+    if type(startedAt)=="number" then return "available" end
+    if type(respawnAt)=="number" and respawnAt>now then return "unavailable" end
+    -- Wait for the next replicated spawn token instead of treating missing data as absence.
+    return "unknown"
 end
 function trainers.remoteRaidAvailability(packet)
     if type(packet)~="table" or packet.noticeOnly then return "unknown" end
@@ -3783,7 +3799,7 @@ local sections={
  ["Player ESP"]={{"Players",1},{"Display",2,"Color"}},
  Settings={{"Performance",1},{"Session",2,"Save Now"}},
  ["Auto Roll"]={{"Session",1},{"Stats",2,"Stat"}},
- ["Boss Hunt"]={{"Monitor",1},{"Giant",1,"Auto Hunt Giant"},{"Dabura",2,"Auto Hunt Dabura"},{"Raid",2,"Auto Hunt Raid"},{"Travel",2,"Auto Hop"}},
+ ["Boss Hunt"]={{"Monitor",1},{"Giant",1,"Auto Hunt Giant"},{"Dabura",2,"Auto Hunt Dabura"},{"Krampus",1,"Auto Hunt Krampus"},{"Raid",2,"Auto Hunt Raid"},{"Travel",2,"Auto Hop"}},
 }
 local function route(p,s)
  for _,entry in ipairs(sections[p.name]) do
@@ -4404,7 +4420,7 @@ local function toggle(page,title,k,desc)
         switches[k].value=v
         opt[k]=v
         if k=="farm" and v then trainers.farmMode("wild") end
-        if not v and (k=="huntGiant" or k=="huntDabura" or k=="huntRaid") and trainers.hunt.releaseDisabled then
+        if not v and (k=="huntGiant" or k=="huntDabura" or k=="huntRaid" or k=="huntKrampus") and trainers.hunt.releaseDisabled then
             trainers.hunt.releaseDisabled()
         end
         if k=="autoHeal" and not v then recovery.failed=nil; recovery.pending,recovery.locked,recovery.swap=false,false,false end
@@ -4424,7 +4440,7 @@ local function choice(page,title,k,vals)
         local previous=opt[k]
         if k=="color" and v~=opt.color then opt.custom=nil end
         opt[k]=type(v)=="table" and v[1] or v
-        if k=="RaidLoader" or k=="GiantLoader" or k=="DaburaLoader" then
+        if k=="RaidLoader" or k=="GiantLoader" or k=="DaburaLoader" or k=="KrampusLoader" then
             local render=trainers.hunt[k:gsub("Loader$","").."Render"]
             if render then render() end
             if previous~=opt[k] and not pcall(saveConfig) then notify("Loader selection save failed") end
@@ -5616,7 +5632,7 @@ function trainers.coopTick()
     trainers.coopBind()
     if not active or paused then return false end
     local meteorPending=trainers.hunt.meteorPending and trainers.hunt.meteorPending()
-    if not (opt.huntGiant or opt.huntRaid or (opt.huntDabura and meteorPending)) and player:GetAttribute("InRaid")~=true then return false end
+    if not (opt.huntGiant or opt.huntRaid or opt.huntKrampus or (opt.huntDabura and meteorPending)) and player:GetAttribute("InRaid")~=true then return false end
     if not trainers.coopConfigured() then
         if c.resolving and os.clock()-c.resolving>20 then c.generation=c.generation+1; c.resolving=nil end
         trainers.coopNote(c.resolving and "Resolving raid partner" or "Apply a partner username before enabling co-op hunts")
@@ -5688,6 +5704,19 @@ function trainers.cancelHop(quiet)
     if trainers.hopFetch and type(task.cancel)=="function" then pcall(task.cancel,trainers.hopFetch) end
     trainers.hopFetch=nil
     if not quiet then notify("Current hop retry cancelled. Disable Auto Hop to stop future hunt requests. A Roblox teleport already processing may still complete.") end
+end
+function trainers.stopAutoHop()
+    opt.huntHop=false
+    trainers.cancelHop(true)
+    trainers.hunt.wantHop=nil
+    trainers.hunt.next=0
+    local switch=switches.huntHop
+    if switch then
+        switch.value=false
+        if switch.ui then pcall(function() switch.ui:Set(false) end) end
+    end
+    local saved=pcall(saveConfig)
+    notify(saved and "Auto Hop OFF • pending retries cancelled (F6)" or "Auto Hop OFF • could not save setting")
 end
 function trainers.fetchHopServers(url,serial)
     local done,ok,data=false,false,nil
@@ -5820,7 +5849,7 @@ function trainers.hop(auto)
             local buddy=opt.coopPeerId>0 and Players:GetPlayerByUserId(opt.coopPeerId)
             local busy=buddy and (buddy:GetAttribute("InRaid")==true or buddy:GetAttribute("InBattle")==true)
             if not trainers.coopHopAllowed(opt.coopRole,buddy~=nil and buddy~=false,busy,auto) then return false end
-            return not auto or (opt.huntHop and not drops.watch() and not paused and (opt.huntGiant or opt.huntRaid or (opt.huntDabura and trainers.hunt.meteorPending())) and trainers.hunt.signature()==auto and (not opt.huntDabura or trainers.hunt.hopMeteor==trainers.hunt.meteorPending()))
+            return not auto or (opt.huntHop and not drops.watch() and not paused and (opt.huntGiant or opt.huntRaid or opt.huntKrampus or (opt.huntDabura and trainers.hunt.meteorPending())) and trainers.hunt.signature()==auto and (not opt.huntDabura or trainers.hunt.hopMeteor==trainers.hunt.meteorPending()))
         end
         if not valid() then return end
         for id,t in pairs(opt.huntVisited) do if t<os.time()-1200 then opt.huntVisited[id]=nil end end
@@ -6316,6 +6345,24 @@ function trainers.hunt.setup()
         Dabura={map="Map1(SecretLair)",spot="Corrupted Tyrant RAID SPOT",walk="DaburaRaidWalkTo",flag="huntDabura"},
         Raid={flag="huntRaid",remote=true}
     }
+    do
+        local ok,config=pcall(function() return require(game:GetService("ReplicatedStorage").Data.RaidConfig) end)
+        defs.Krampus=(ok and trainers.krampusDefinition(config)) or {flag="huntKrampus"}
+    end
+    function H.krampusState()
+        if not defs.Krampus.map and os.clock()>=(H.krampusDefinitionAt or 0) then
+            H.krampusDefinitionAt=os.clock()+3
+            local ok,config=pcall(function() return require(game:GetService("ReplicatedStorage").Data.RaidConfig) end)
+            local definition=ok and trainers.krampusDefinition(config)
+            if definition then for name,value in pairs(definition) do defs.Krampus[name]=value end end
+        end
+        return trainers.krampusAvailability(defs.Krampus,rs.RaidRemotes:GetAttribute("Krampus_StartedAt"),rs.RaidRemotes:GetAttribute("Krampus_RespawnAt"),workspace:GetServerTimeNow())
+    end
+    for _,attribute in ipairs({"Krampus_StartedAt","Krampus_RespawnAt"}) do
+        connect(rs.RaidRemotes:GetAttributeChangedSignal(attribute),function()
+            if opt.huntKrampus then H.next=0;H.wantHop=nil;H.idle=nil end
+        end)
+    end
     local function log(msg,bad)
         H.message=msg
         trainers.debug("Hunt",msg,msg,bad)
@@ -6626,7 +6673,7 @@ function trainers.hunt.setup()
     trainers.coop.ui=page:Paragraph({Title="Co-op status",Desc=opt.coopRole=="Off" and "Co-op disabled" or (opt.coopRole.." • @"..opt.coopPeerName)})
     page:Paragraph({Title="Co-op lobby timing",Desc="Member readies after finding Host and its own lineup. Host waits for that exact Member to Ready. If the game's lobby timer gets too low, leave and retry together. Friends presence may lag by about 30 seconds; only Host enables server hopping."})
     trainers.coopBind()
-    for _,boss in ipairs({"Dabura","Raid","Giant"}) do
+    for _,boss in ipairs({"Dabura","Krampus","Raid","Giant"}) do
         local b=boss
         local d=defs[b]
         toggle(page,"Auto Hunt "..b,d.flag,"Equip saved party, heal and join this raid.")
@@ -6656,7 +6703,7 @@ function trainers.hunt.setup()
                 describe(eventInfo,eventText())
             end)
         end
-        toggle(page,"Auto Catch After Fight - "..b,"catch"..b,"On: catch normal drops. Off: defeat them. Always catch shinies.")
+        toggle(page,"Auto Catch After Fight - "..b,"catch"..b,"On: catch normal drops. Off: defeat them. Shiny catches respect the global shiny species filter.")
         choice(page,b.." Loader",b.."Loader",b=="Raid" and trainers.raidBosses or {"1","2","3"})
         local summary=page:Paragraph({Title=b.." party and moves",Desc="No party saved"})
         H[b.."Summary"]=summary
@@ -6715,6 +6762,7 @@ function trainers.hunt.setup()
         end})
     end
     toggle(page,"Auto Hop Server","huntHop","Only after all enabled bosses are confirmed unavailable. Requires teleport queue.")
+    page:Paragraph({Title="Stop Auto Hop • F6",Desc="F6 disables Auto Hop and cancels scheduled retries without stopping farming or raids. An already processing Roblox teleport may still finish."})
     do
         local names,seen={},{}
         local ok,data=pcall(function() return require(game:GetService("ReplicatedStorage").Data.AnimonData) end)
@@ -6764,6 +6812,20 @@ function trainers.hunt.setup()
         local d=defs[b]
         local m=currentMap()
         if not m or m.Name~=d.map then return end
+        if b=="Krampus" then
+            local state=H.krampusState()
+            if state=="unavailable" then return false end
+            if state~="available" then return end
+            local layout=m:FindFirstChild(d.layout)
+            if not layout then return end
+            local walk=layout:FindFirstChild(d.walk,true)
+            local target=layout:FindFirstChild(d.spot)
+            local detector=(walk and walk:FindFirstChild("RaidPadClick")) or (target and target:FindFirstChild("RaidBossClick"))
+            if walk and walk:IsA("PVInstance") and detector and detector:IsA("ClickDetector") and detector.MaxActivationDistance>0 then
+                return {walk=walk,detector=detector}
+            end
+            return
+        end
         if b=="Giant" then
             local seconds=clockText(m)
             if seconds and seconds>0 then H.due=os.time()+seconds; return false end
@@ -7035,7 +7097,8 @@ function trainers.hunt.setup()
         end
     end
     local function signature()
-        return (opt.huntDabura and key("Dabura") or "-").."|"..(opt.huntRaid and key("Raid") or "-").."|"..(opt.huntGiant and key("Giant") or "-").."|"..table.concat(opt.raidTargets,",")
+        return (opt.huntDabura and key("Dabura") or "-").."|"..(opt.huntKrampus and key("Krampus") or "-").."|"..(opt.huntRaid and key("Raid") or "-").."|"..(opt.huntGiant and key("Giant") or "-").."|"..table.concat(opt.raidTargets,",")
+            ..(opt.huntKrampus and ("|KrampusSpawn="..tostring(rs.RaidRemotes:GetAttribute("Krampus_StartedAt"))) or "")
     end
     local function meteorActive()
         local map=workspace:GetAttribute("MeteorCrashMap")
@@ -7056,12 +7119,15 @@ function trainers.hunt.setup()
             return active and not paused and not opt.fly and not inBattle() and signature()==sig
         end
         local unknown=false
-        local order={"Dabura","Raid","Giant"}
+        local order={"Dabura","Krampus","Raid","Giant"}
         for _,b in ipairs(order) do
             local d=defs[b]
             if b=="Dabura" and opt.huntDabura and not meteorActive() then
                 if not unknown and not H.daburaDone then log("Dabura • no Meteor Crash, skipping cave") end
+            elseif b=="Krampus" and opt.huntKrampus and H.krampusState()=="unavailable" then
+                log("Krampus • respawning, checking remaining bosses")
             elseif opt[d.flag] and not (b=="Giant" and H.due and H.due>os.time()) then
+                if b=="Krampus" and H.krampusState()~="available" then log("Krampus • waiting for replicated raid state",true);return end
                 if not valid() or player:GetAttribute("InRaid") then return end
                 local profile=opt.raidProfiles[key(b)]
                 if d.remote then
@@ -7113,6 +7179,9 @@ function trainers.hunt.setup()
                             if again~=nil then
                                 found=again
                                 miss[b]=nil
+                            elseif b=="Krampus" then
+                                log("Krampus • raid click target still loading; hop withheld",true)
+                                return
                             else
                                 found=false
                                 log(b.." • raid marker missing, treating as unavailable",true)
@@ -7150,6 +7219,7 @@ function trainers.hunt.setup()
             if opt.pawnAuto and trainers.pawnPurchase then
                 local function shopAllowed()
                     if not valid() or player:GetAttribute("InRaid") or (opt.huntGiant and H.due and H.due<=os.time()+10) then return false end
+                    if opt.huntKrampus and H.krampusState()~="unavailable" then return false end
                     if opt.coopRole=="Member" and not Players:GetPlayerByUserId(opt.coopPeerId) then return false end
                     if opt.huntRaid and (not opt.raidTargets or #opt.raidTargets>0) then
                         local target,_,state=raidTarget(valid)
@@ -7196,19 +7266,19 @@ function trainers.hunt.setup()
             local left=H.due and H.due-os.time()
             describe(timer,left and left>0 and string.format("%02d:%02d • %s",math.floor(left/60),left%60,seconds and "Dawn Island" or "Estimated") or "Check Dawn Island • 30 min cycle")
             describe(info,H.message or "Idle")
-            if H.keys~=key("Giant").."|"..key("Dabura").."|"..key("Raid") then
-                H.keys=key("Giant").."|"..key("Dabura").."|"..key("Raid")
-                H.GiantRender(); H.DaburaRender(); H.RaidRender()
+            if H.keys~=key("Giant").."|"..key("Dabura").."|"..key("Krampus").."|"..key("Raid") then
+                H.keys=key("Giant").."|"..key("Dabura").."|"..key("Krampus").."|"..key("Raid")
+                H.GiantRender(); H.DaburaRender(); H.KrampusRender(); H.RaidRender()
             end
         end
         if H.lastSig~=sig then H.lastSig=sig; H.next=0; H.wantHop=nil; H.message=nil; H.idle=nil end
         if not H.session and not paused and active and player:GetAttribute("InRaid") and inBattle() and not trainers.raidDrop then
             local map=player:GetAttribute("CurrentMap")
-            for _,b in ipairs({"Dabura","Giant","Raid"}) do
+            for _,b in ipairs({"Dabura","Krampus","Giant","Raid"}) do
                 local d=defs[b]
                 local profileKey
                 if d.remote then profileKey=remoteBossKey()
-                elseif map==d.map and not workspace:FindFirstChild("RaidArenaOverlay") then profileKey=key(b) end
+                elseif d.map and map==d.map and not workspace:FindFirstChild("RaidArenaOverlay") then profileKey=key(b) end
                 local profile=profileKey and opt.raidProfiles[profileKey]
                 if opt[d.flag] and profile and (not d.remote or trainers.raidBossAllowed(opt.raidTargets,profileKey)) then
                     H.session={boss=b,round=H.meteorRound,profile=profile,profileKey=profileKey,steps={},start=now,recovered=true}
@@ -7246,7 +7316,7 @@ function trainers.hunt.setup()
             else return true end
         end
         if trainers.coopTick() then return true end
-        if not (opt.huntGiant or opt.huntDabura or opt.huntRaid) or paused or not active or inBattle() or player:GetAttribute("InRaid") then return false end
+        if not (opt.huntGiant or opt.huntDabura or opt.huntRaid or opt.huntKrampus) or paused or not active or inBattle() or player:GetAttribute("InRaid") then return false end
         if H.leaveLair and not travelling and not H.busy and not opt.fly then
             local m=currentMap()
             if not m or player:GetAttribute("InCutscene") then return true end
@@ -7268,7 +7338,7 @@ function trainers.hunt.setup()
             end
         end
         -- An event watcher must not claim the movement loop between spawns.
-        if opt.huntDabura and not meteor and not opt.huntGiant and not opt.huntRaid and not H.busy then
+        if opt.huntDabura and not meteor and not opt.huntGiant and not opt.huntRaid and not opt.huntKrampus and not H.busy then
             H.wantHop=nil
             H.next=0
             H.message=H.daburaDone and "Dabura done - waiting for next event" or "Waiting for Meteor Crash"
@@ -7645,9 +7715,9 @@ function trainers.pawnIdle()
     if trainers.pawnResumeFarm() then return true end
     local p=trainers.pawn
     if not p or not opt.pawnAuto or p.busy or travelling or paused or recovery.running or trainers.hunt.busy or inBattle() or player:GetAttribute("InRaid") or trainers.raidDrop or trainers.hopPending then return false end
-    if opt.huntGiant or opt.huntRaid or (opt.huntDabura and trainers.hunt.meteorPending()) or drops.watch() then return false end
+    if opt.huntGiant or opt.huntRaid or opt.huntKrampus or (opt.huntDabura and trainers.hunt.meteorPending()) or drops.watch() then return false end
     if not trainers.pawnDue(opt.pawnDone,world:GetServerTimeNow()) or (tonumber(opt.pawnRetryAfter) or 0)>world:GetServerTimeNow() or #opt.pawnItems==0 or #opt.pawnRarities==0 then return false end
-    travelTask(function() trainers.pawnPurchase(function() return not drops.watch() and not opt.huntGiant and not opt.huntRaid and not (opt.huntDabura and trainers.hunt.meteorPending()) end) end)
+    travelTask(function() trainers.pawnPurchase(function() return not drops.watch() and not opt.huntGiant and not opt.huntRaid and not opt.huntKrampus and not (opt.huntDabura and trainers.hunt.meteorPending()) end) end)
     return true
 end
 function trainers.pawnBulkItems(current,rarities,definitions,selectAll)
@@ -9394,6 +9464,7 @@ local function update()
     navigate(root,h)
 end
 connect(UIS.InputBegan,function(input,processed)
+    if input.KeyCode==Enum.KeyCode.F6 then trainers.stopAutoHop();return end
     if UIS:GetFocusedTextBox() then return end
     if input.KeyCode==Enum.KeyCode.End then unload()
     elseif input.KeyCode==Enum.KeyCode.F8 then pause()

@@ -10,7 +10,17 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.49**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.50**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Auto Krampus and hop stop key
+
+**v2.2.50** adds a dedicated **Boss Hunt → Auto Hunt Krampus** section. Choose **Krampus Loader 1/2/3**, arrange your party, and use **Save Krampus Party** before enabling it. Each slot has its own move sequence, stored under `Krampus/1`–`Krampus/3`; existing boss teams and macros are not replaced or borrowed. Krampus starts disabled.
+
+The script reads the standing raid definition from native `RaidConfig.EventRaids.Krampus`, uses replicated `Krampus_StartedAt` / `Krampus_RespawnAt` to distinguish available/cooldown/loading, travels through the normal Christmas Island portal, and interacts with the native raid pad/holder. It reuses verified team switching, healing, lineup checks, co-op readiness, combat macros, post-fight capture and confirmed-rewards reporting. It does **not** use the normal Remote Raid Pass. A missing click target or unreplicated state holds hopping rather than assuming the boss is absent. A new spawn invalidates stale hunt/hop intent.
+
+**Auto Catch After Fight - Krampus** controls normal boss captures. Shiny captures still obey **Catch Selected Shinies Only**: include **Krampus** via **Shiny Select Area → Other / Special** (or All Areas) if that filter is enabled. Shiny horde/manual-catching rules and appearance/rewards webhook separation are unchanged. Save each co-op account's own Krampus team and enable the same hunt on both accounts. End-to-end live Krampus combat has not yet been verified.
+
+**F6** immediately disables Auto Hop, updates its switch, saves the setting and cancels queued retries/in-progress server queries without disabling hunts or farming. It works even with chat/text input focused and never toggles hopping back on. Roblox may still complete a teleport it already accepted. F9 is left for Roblox's developer console.
 
 ## Faster hop retries
 
@@ -52,7 +62,7 @@ The original v2.2.45 capture-only shiny notification was replaced by the encount
 
 **v2.2.41** includes **Cursed King** in Auto Catch → Target Species for every encounter region, alongside its evolution under the existing family-selection rules. It is a story-unlocked roaming encounter, not a normal area-table entry; selecting it does not unlock its quest requirement. Targets remain selected per region, and existing choices are preserved.
 
-Highest first: **Event → Dabura → Raid → Giant → Auto Wild Farm / Auto NPC**. Wild and NPC are equal-priority alternatives: enabling either disables the other and updates its switch. With Auto Hop off, a completed boss scan with no eligible target releases movement to the enabled farming mode between scans. A fresh Meteor Crash, changed boss selections, or the next scheduled scan takes priority back; unknown/loading raid state does not count as an absent boss. Auto Hop still runs after the existing shop phase when enabled.
+Highest first: **Event → Dabura → Krampus → Raid → Giant → Auto Wild Farm / Auto NPC**. Krampus is a dedicated seasonal raid at the raid tier; existing bosses retain their relative priority. Wild and NPC are equal-priority alternatives: enabling either disables the other and updates its switch. With Auto Hop off, a completed boss scan with no eligible target releases movement to the enabled farming mode between scans. A fresh Meteor Crash, Krampus spawn, changed boss selections, or the next scheduled scan takes priority back; unknown/loading raid state does not count as an absent boss. Auto Hop still runs after the existing shop phase when enabled.
 
 ## Pawn Shop auto-buy
 

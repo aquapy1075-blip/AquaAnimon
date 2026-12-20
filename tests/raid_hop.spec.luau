@@ -112,6 +112,7 @@ return function(source)
     local cycleFactory=assert(loadstring([[return function(ctx,rules)
         local opt=ctx.opt
         local H={meteorRound=0}
+        H.krampusState=function() return ctx.krampus or 'unavailable' end
         local trainers={raidBossAllowed=rules.raidBossAllowed}
         trainers.pawnPurchase=function(allowed)
             ctx.shops=(ctx.shops or 0)+1
@@ -121,7 +122,7 @@ return function(source)
         end
         trainers.pawnPending=function() return ctx.pending end
         local active,paused=true,false
-        local defs={Dabura={flag='huntDabura',map='lair'},Raid={flag='huntRaid',remote=true},Giant={flag='huntGiant',map='island'}}
+        local defs={Dabura={flag='huntDabura',map='lair'},Krampus={flag='huntKrampus',map='christmas'},Raid={flag='huntRaid',remote=true},Giant={flag='huntGiant',map='island'}}
         local drops={watch=function() return ctx.event or false end}
         local player={GetAttribute=function() return nil end}
         local function inBattle() return false end
@@ -134,8 +135,8 @@ return function(source)
         local function prepare(b) table.insert(ctx.prepared,b) end
         local function mapPath() return {} end
         local function followMaps() return true end
-        local function currentMap() return {Name='island'} end
-        local function scan(b) return ctx.spots[b] or false end
+        local function currentMap() return {Name=ctx.map or 'island'} end
+        local function scan(b) if b=='Krampus' and ctx.missingKrampus then return nil end;return ctx.spots[b] or false end
         local function waitUntil(test) return test() end
         local task={wait=function() end}
         ]]..cycle..[[
@@ -207,6 +208,22 @@ return function(source)
     check(c.shops==1 and not h.wantHop and table.find(c.logs,'Pawn Shop purchase pending - holding server hop')~=nil,'unhandled shop purchase holds Auto Hop instead of changing server')
     c,h=run('unavailable',false,{pending=false,opt={huntRaid=true,huntHop=true,pawnAuto=true,raidProfiles={}}})
     check(c.shops==1 and h.wantHop=='test','Auto Hop resumes after shop stock is processed')
+    c,h=run('available',true,{krampus='available',spots={Krampus={},Giant={}},opt={huntKrampus=true,huntRaid=true,huntGiant=true,huntHop=true,raidProfiles={['Krampus/saved']={},['Raid/saved']={},['Giant/saved']={}}}})
+    check(c.prepared[1]=='Krampus' and not h.wantHop,'Krampus is selected before normal raid/Giant using its own profile')
+    c,h=run('available',false,{meteor=true,krampus='available',spots={Krampus={},Dabura={}},opt={huntKrampus=true,huntDabura=true,huntRaid=true,huntHop=true,raidProfiles={['Krampus/saved']={},['Dabura/saved']={},['Raid/saved']={}}}})
+    check(c.prepared[1]=='Dabura','Meteor Dabura retains priority above Krampus')
+    c,h=run('available',false,{krampus='unavailable',opt={huntKrampus=true,huntRaid=true,huntHop=true,raidProfiles={['Raid/saved']={}}}})
+    check(c.prepared[1]=='Raid','Krampus cooldown yields to normal raid')
+    c,h=run('unavailable',false,{krampus='unavailable',opt={huntKrampus=true,huntHop=true,raidProfiles={}}})
+    check(h.wantHop=='test','Krampus-only confirmed cooldown allows automatic server hop')
+    c,h=run('unavailable',false,{krampus='unavailable',opt={huntKrampus=true,huntHop=false,raidProfiles={}}})
+    check(h.idle and not h.wantHop,'Krampus-only cooldown with Auto Hop off yields to farming')
+    c,h=run('available',false,{krampus='unknown',opt={huntKrampus=true,huntRaid=true,huntHop=true,pawnAuto=true,raidProfiles={}}})
+    check(not h.wantHop and #c.prepared==0 and not c.shops,'unreplicated Krampus state blocks premature hopping/shopping')
+    c,h=run('unavailable',false,{krampus='available',spots={Krampus={}},opt={huntKrampus=true,huntHop=true,raidProfiles={}}})
+    check(#c.prepared==0 and not h.wantHop,'Krampus never borrows another boss team when its own profile is missing')
+    c,h=run('unavailable',false,{krampus='available',map='christmas',missingKrampus=true,opt={huntKrampus=true,huntHop=true,raidProfiles={['Krampus/saved']={}}}})
+    check(not h.wantHop and not h.idle,'missing live Krampus click target is loading, not absence')
     local queueSource=section('function trainers.queueLoader(','function trainers.coopNote(')
     local queueTest=assert(loadstring([[local trainers={version='v2.2.22',hunt={}}
         local calls=0

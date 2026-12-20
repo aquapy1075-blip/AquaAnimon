@@ -17,13 +17,14 @@ return function(source)
         local peer=ctx.peer and {GetAttribute=function() return ctx.peerBusy end} or nil
         local Players={GetPlayerByUserId=function() return peer end}
         local recovery={}
+        local switches={huntHop={value=true,ui={Set=function(_,value) ctx.switch=value end}}}
         local drops={watch=function() return false end}
         local os={clock=function() return ctx.now end,time=function() return 5000 end}
         local function inBattle() return ctx.battle==true end
         local function say(message) ctx.status=message end
         local function notify(message) ctx.notice=message end
         local function halt() end
-        local function saveConfig() end
+        local function saveConfig() ctx.saves=(ctx.saves or 0)+1 end
         local function travelTask(fn) travelling=true;fn();travelling=false end
         local task={spawn=function(fn)
             local thread={}
@@ -32,6 +33,7 @@ return function(source)
         end,cancel=function() ctx.cancelled+=1 end,wait=function(seconds)
             ctx.now+=seconds
             if ctx.cancelAt and ctx.now>=ctx.cancelAt then ctx.cancelAt=nil;trainers.cancelHop(true) end
+            if ctx.stopAt and ctx.now>=ctx.stopAt then ctx.stopAt=nil;trainers.stopAutoHop() end
         end}
         local service={TeleportInitFailed={Connect=function(_,callback)
             ctx.failure=callback
@@ -117,5 +119,14 @@ return function(source)
     ctx={pages=available()};api=factory(ctx);api.t.hop(false)
     check(ctx.now>=.5 and ctx.now<.56 and api.t.hopPending,'accepted teleport releases the initial loop after half a second without duplicating requests')
     check(api.t.hopPending.deadline>=60,'accepted Roblox teleport retains its original confirmation window')
+    api.t.hunt.wantHop='sig';api.t.stopAutoHop()
+    check(api.opt.huntHop==false and ctx.switch==false,'F6 helper disables Auto Hop and synchronizes its UI')
+    check(not api.t.hopPending and not api.t.hopRetry and not api.t.hunt.wantHop and ctx.disconnected,'F6 cancels pending listeners, retries and queued hunt intent')
+    check(api.opt.huntRaid==true and (ctx.saves or 0)>=2,'F6 saves the setting without disabling raids')
+    api.t.stopAutoHop();check(api.opt.huntHop==false,'repeated F6 remains off instead of toggling on')
+    ctx={hang=true,stopAt=.3};api=factory(ctx);api.t.hop('sig')
+    check(not api.opt.huntHop and not api.t.hopRetry and ctx.teleports==0 and not api.busy(),'F6 during a server query cancels it without resurrecting hop retries')
+    local hotkey=assert(source:find('connect(UIS.InputBegan,function(input,processed)',1,true))
+    check(assert(source:find('if input.KeyCode==Enum.KeyCode.F6 then trainers.stopAutoHop();return end',hotkey,true))<assert(source:find('if UIS:GetFocusedTextBox() then return end',hotkey,true)),'F6 stop remains available even while chat or a textbox has focus')
     return {passed=checks}
 end

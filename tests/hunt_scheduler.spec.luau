@@ -30,14 +30,16 @@ return function(source)
                     for _,farm in ipairs({false,true}) do
                         for _,hop in ipairs({false,true}) do
                             for _,busy in ipairs({false,true}) do
-                                local ctx={opt={huntDabura=dabura,huntGiant=giant,huntRaid=raid,huntHop=hop,farm=farm},meteor=meteor,busy=busy,scheduled=0}
+                              for _,krampus in ipairs({false,true}) do
+                                local ctx={opt={huntDabura=dabura,huntGiant=giant,huntRaid=raid,huntKrampus=krampus,huntHop=hop,farm=farm},meteor=meteor,busy=busy,scheduled=0}
                                 local h=factory(ctx)
                                 local claimsMovement=h.tick()
-                                local enabled=dabura or giant or raid
-                                local waitOnly=dabura and not giant and not raid and not meteor and not busy
+                                local enabled=dabura or giant or raid or krampus
+                                local waitOnly=dabura and not giant and not raid and not krampus and not meteor and not busy
                                 local scheduled=enabled and not waitOnly and not busy
                                 check(ctx.scheduled==(scheduled and 1 or 0),"scheduler: enabled bosses must not be blocked by an idle Dabura watcher")
                                 check(claimsMovement==(enabled and not waitOnly),"disabled or event-only waiting hunts must release farming")
+                              end
                             end
                         end
                     end
