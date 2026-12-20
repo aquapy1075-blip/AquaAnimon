@@ -37,9 +37,10 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
+    if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.54" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.54",at=os.clock()}
+    if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.55",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +109,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.54",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.55",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -122,7 +123,7 @@ end
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false, fastBattle=true, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0,
     pawnAuto=false,pawnMode="Remote",pawnItems={},pawnRarities={"common","uncommon","rare","epic","legendary"},pawnQuantity=1,pawnReserve=0,pawnDone={},pawnLedger={},pawnRetryAfter=0,
-    huntKrampus=false,catchKrampus=true,KrampusLoader="1",
+    huntKrampus=false,catchKrampus=true,KrampusLoader="1",huntPresents=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catchCells={}, shinyCells={}, catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
     esp=false, names=true, health=true, dist=true, limit=350, custom=nil, color="Mint",
@@ -587,6 +588,7 @@ function trainers.formatStatusBoard(snapshot)
     table.insert(lines,"Hunt note: "..snapshot.hunt)
     if snapshot.heal then table.insert(lines,"Heal: "..snapshot.heal) end
     if snapshot.shop then table.insert(lines,"Shop note: "..snapshot.shop) end
+    if snapshot.presents then table.insert(lines,"Gifts: "..snapshot.presents) end
     local events={}
     for _,entry in ipairs(snapshot.events) do table.insert(events,entry) end
     return table.concat(lines,"\n"),table.concat(events,"\n")
@@ -4501,6 +4503,7 @@ local function stop()
     restoreMove()
     showPlayers(nil)
     performance(true)
+    env.AquaAnimonBoot=nil
     env.AquaAnimonClose=nil
 end
 local function unload()
@@ -4715,7 +4718,8 @@ function trainers.statusRefresh()
     local eventId=activeEvent:lower():gsub("%W","")
     local current=status
     if recovery.running then current=recovery.phase or "Healing"
-    elseif pawn and pawn.busy then current=pawn.message or "Pawn Shop processing" end
+    elseif pawn and pawn.busy then current=pawn.message or "Pawn Shop processing"
+    elseif trainers.presents and trainers.presents.busy then current="Presents • "..trainers.presents.message end
     local events={
         "World event: "..(activeEvent~="" and activeEvent or "not reported"),
         "Death Note: "..((eventId=="deathnote" or world:FindFirstChild("DeathNoteEventFX")) and "observed" or "not observed"),
@@ -4729,7 +4733,8 @@ function trainers.statusRefresh()
     if fields.presentReceipt then table.insert(events,"Last gift update: "..fields.presentReceipt) end
     local snapshot={activity=current,paused=paused,location=tostring(player:GetAttribute("CurrentMap") or "Loading"),
         coop=coop,hunt=hunt and note("hunt",trainers.hunt.message or fields.hunt) or "Off",
-        heal=heal,shop=pawn and (pawn.busy or opt.pawnAuto) and note("shop",pawn.message or fields.shop) or nil,events=events}
+        heal=heal,shop=pawn and (pawn.busy or opt.pawnAuto) and note("shop",pawn.message or fields.shop) or nil,
+        presents=opt.huntPresents and (trainers.presents and trainers.presents.message or "Waiting for bosses / Pawn Shop") or nil,events=events}
     local activity,eventText=trainers.formatStatusBoard(snapshot)
     board.snapshot=snapshot
     if board.activityUI then board.activityUI:SetDesc(activity) end
@@ -4765,6 +4770,7 @@ do
     end)
     toggle(events,"Auto Death Note","huntNote","Travel to Shibuya, collect the book and fight. Highest priority.")
     toggle(events,"Auto Comet Shower","huntStar","Travel to Route 1 and collect comets. Takes priority over Meteor Crash and Giant.")
+    toggle(events,"Collect Presents Per Server","huntPresents","Bosses first, then Pawn Shop, then travel to Christmas Island and collect enabled gifts before hopping or Wild/NPC farming. One bounded pass per server; never wait for new gifts.")
     toggle(events,"Auto Collect Events","eventAuto","Collect nearby event drops, including active Christmas Presents on the loaded island. Waits during battles, dialogue and travel; no automatic gift purchases or opening.")
     events:Paragraph({Title="Christmas events",Desc="Santa Flyover refreshes Christmas Presents on Christmas Island. Auto Collect Events uses only present spots the game enables for your account. Snowflakes are Wild reward currency, not ground pickups: the native seasonal reward table lists 10–20 on Christmas Island, or 10 in Route 1 during Snowfall. Reward eligibility is controlled by the game. View availability in Overview; existing Wild modes still decide whether to catch, fight or run."})
 end
@@ -5617,35 +5623,41 @@ function trainers.queueLoader()
     if trainers.hunt.queued then return true end
     local queue=queue_on_teleport or queue_on_tp
     if type(queue)~="function" then return false end
-    local queued=([[repeat task.wait(1) until game:IsLoaded() and game.Players.LocalPlayer
-    and game:GetService("ReplicatedStorage"):FindFirstChild("Data")
-    and game:GetService("ReplicatedStorage"):FindFirstChild("Modules")
-    and game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
-local expected=%q
-local env=getgenv()
-local ok,status=pcall(function() return env.AquaAnimonStatus and env.AquaAnimonStatus() end)
-local current={}
-local wanted={}
-if ok and type(status)=="table" and type(status.build)=="string" then
-    for n in status.build:gmatch("%%d+") do table.insert(current,tonumber(n)) end
+    local queued=([[local env=getgenv()
+local function running()
+    local boot=env.AquaAnimonBoot
+    return type(env.AquaAnimonClose)=="function"
+        or (type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150)
 end
-for n in expected:gmatch("%%d+") do table.insert(wanted,tonumber(n)) end
-local atLeast=#current==3 and #wanted==3
-if atLeast then
-    for i=1,3 do
-        if current[i]~=wanted[i] then atLeast=current[i]>wanted[i]; break end
-    end
+if running() then return end
+local deadline=os.clock()+120
+local function ready()
+    if not game:IsLoaded() then return false end
+    local player=game:GetService("Players").LocalPlayer
+    local storage=game:GetService("ReplicatedStorage")
+    local data=storage:FindFirstChild("Data")
+    local modules=storage:FindFirstChild("Modules")
+    local remotes=storage:FindFirstChild("Remotes")
+    return player and player:FindFirstChild("PlayerGui")
+        and data and data:FindFirstChild("AnimonData")
+        and modules and modules:FindFirstChild("BattleGuiModules")
+        and remotes and remotes:FindFirstChild("RaidRemotes")
 end
-if game.GameId==9936837729 and not atLeast then
-    local path="AquaAnimon-hopfix-"..expected..".luau"
-    if type(isfile)=="function" and isfile(path) then
-        loadstring(readfile(path))()
-    else
-    loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaAnimon/main/AquaAnimon.luau"))()
-    end
+while not ready() do
+    if running() or (game:IsLoaded() and game.GameId~=9936837729) then return end
+    if os.clock()>=deadline then warn("[Aqua] Game data still loading; queued execution skipped");return end
+    task.wait(.5)
+end
+if game.GameId~=9936837729 or running() then return end
+local path="AquaAnimon-hopfix-"..%q..".luau"
+if type(isfile)=="function" and isfile(path) then
+    loadstring(readfile(path))()
+else
+    local source=game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaAnimon/main/AquaAnimon.luau")
+    if not running() then loadstring(source)() end
 end]]):format(trainers.version)
     local ok,result=pcall(queue,queued)
-    if ok and result~=false then trainers.hunt.queued=true; return true end
+    if ok and result~=false then trainers.hunt.queued=true;return true end
     return false
 end
 function trainers.coopNote(message)
@@ -7329,6 +7341,7 @@ function trainers.hunt.setup()
     local function signature()
         return (opt.huntDabura and key("Dabura") or "-").."|"..(opt.huntKrampus and key("Krampus") or "-").."|"..(opt.huntRaid and key("Raid") or "-").."|"..(opt.huntGiant and key("Giant") or "-").."|"..table.concat(opt.raidTargets,",")
             ..(opt.huntKrampus and ("|KrampusSpawn="..tostring(rs.RaidRemotes:GetAttribute("Krampus_StartedAt"))) or "")
+            .."|Presents="..tostring(opt.huntPresents)
     end
     local function meteorActive()
         local map=workspace:GetAttribute("MeteorCrashMap")
@@ -7446,8 +7459,7 @@ function trainers.hunt.setup()
         if valid() and not unknown then
             if opt.huntGiant and H.due and H.due<=os.time()+10 then return end
             log("No enabled boss available")
-            if opt.pawnAuto and trainers.pawnPurchase then
-                local function shopAllowed()
+            local function shopAllowed()
                     if not valid() or player:GetAttribute("InRaid") or (opt.huntGiant and H.due and H.due<=os.time()+10) then return false end
                     if opt.huntKrampus and H.krampusState()~="unavailable" then return false end
                     if opt.coopRole=="Member" and not Players:GetPlayerByUserId(opt.coopPeerId) then return false end
@@ -7457,13 +7469,21 @@ function trainers.hunt.setup()
                         if not target and state~="unavailable" then return false end
                     end
                     return true
-                end
+            end
+            if opt.pawnAuto and trainers.pawnPurchase then
                 local result=trainers.pawnPurchase(shopAllowed)
                 if result=="interrupted" or not shopAllowed() then H.recheck=true;return end
                 if trainers.pawnPending and trainers.pawnPending() then
                     log("Pawn Shop purchase pending - holding server hop")
                     return
                 end
+            end
+            if opt.huntPresents and trainers.presentVisit then
+                local result=trainers.presentVisit(shopAllowed)
+                if result=="interrupted" or not shopAllowed() then H.recheck=true;return end
+            end
+            if not opt.huntHop and trainers.presents and trainers.presents.home and not trainers.presentRestore(shopAllowed) then
+                H.fast=true;log("Presents • farm return pending");return
             end
             if opt.huntHop then H.wantHop=sig; H.hopMeteor=opt.huntDabura and meteorActive()
             else H.idle=true end
@@ -7953,6 +7973,161 @@ function trainers.pawnIdle()
     if opt.huntGiant or opt.huntRaid or opt.huntKrampus or (opt.huntDabura and trainers.hunt.meteorPending()) or drops.watch() then return false end
     if not trainers.pawnDue(opt.pawnDone,world:GetServerTimeNow()) or (tonumber(opt.pawnRetryAfter) or 0)>world:GetServerTimeNow() or #opt.pawnItems==0 or #opt.pawnRarities==0 then return false end
     travelTask(function() trainers.pawnPurchase(function() return not drops.watch() and not opt.huntGiant and not opt.huntRaid and not opt.huntKrampus and not (opt.huntDabura and trainers.hunt.meteorPending()) end) end)
+    return true
+end
+function trainers.presentState()
+    local state=trainers.presents
+    if not state or state.job~=game.JobId then
+        state={job=game.JobId,attempted=setmetatable({},{__mode="k"}),message="Waiting for bosses and Pawn Shop"}
+        trainers.presents=state
+    end
+    return state
+end
+function trainers.presentNote(message)
+    local state=trainers.presentState()
+    state.message=message
+    say("Presents • "..message)
+end
+function trainers.presentApproach(d,allowed)
+    if not allowed() then return false end
+    local root,h=rig()
+    if not root or not h or h.Health<=0 or h.WalkSpeed<=0 or root.Anchored or trainers.currentRoomName() then return false end
+    local pos=d.part.Position
+    if (root.Position-pos).Magnitude>d.input.MaxActivationDistance or (root.Position-pos).Magnitude>6 then
+        local params=RaycastParams.new()
+        params.FilterDescendantsInstances={player.Character,d.obj}
+        params.RespectCanCollide=true
+        local hit
+        for _,offset in ipairs({Vector3.new(3,0,0),Vector3.new(-3,0,0),Vector3.new(0,0,3),Vector3.new(0,0,-3)}) do
+            local result=world:Raycast(pos+offset+Vector3.new(0,4,0),Vector3.new(0,-12,0),params)
+            if result and result.Normal.Y>.65 and (result.Position+Vector3.new(0,3,0)-pos).Magnitude<=d.input.MaxActivationDistance then hit=result.Position;break end
+        end
+        if not hit or not allowed() then return false end
+        halt()
+        player.Character:PivotTo(CFrame.lookAt(hit+Vector3.new(0,3,0),Vector3.new(pos.X,hit.Y+3,pos.Z)))
+        root.AssemblyLinearVelocity=Vector3.zero
+        task.wait(.4)
+    end
+    root=rig()
+    return allowed() and root and d.input.Parent~=nil and d.input.MaxActivationDistance>0
+        and (root.Position-d.part.Position).Magnitude<=d.input.MaxActivationDistance
+end
+function trainers.presentRestore(priorityAllowed)
+    local state=trainers.presentState()
+    local home=state.home
+    if not home then return true end
+    if home.character~=player.Character or home.farm~=opt.farm or home.npc~=trainers.on or home.area~=opt.area then state.home=nil;return true end
+    local function allowed()
+        return active and not paused and not opt.fly and not inBattle() and not player:GetAttribute("InRaid")
+            and not recovery.running and not trainers.raidDrop and priorityAllowed()
+    end
+    if not allowed() or trainers.currentRoomName() then return false end
+    if not currentMap() or currentMap().Name~=home.map then
+        trainers.presentNote("Returning to saved farming map")
+        local route=mapPath(home.map)
+        if not route or not followMaps(route,home.map,"Saved farm position",false,allowed) then return false end
+    end
+    local root,h=rig()
+    if not allowed() or not root or not h or h.Health<=0 or h.WalkSpeed<=0 or root.Anchored or trainers.currentRoomName() then return false end
+    player.Character:PivotTo(home.cf)
+    root.AssemblyLinearVelocity=Vector3.zero
+    task.wait(.3)
+    if not allowed() or not currentMap() or currentMap().Name~=home.map or (player.Character:GetPivot().Position-home.cf.Position).Magnitude>=6 then return false end
+    state.home=nil
+    trainers.target=nil;trainers.nextAt=0;trainers.wild.session=nil
+    trainers.weed,trainers.seaFarm=nil,nil
+    anchor,bush,avoid,lockedArea=nil,nil,nil,nil
+    trainers.presentNote("Pass finished • farming position restored")
+    return true
+end
+function trainers.presentVisit(priorityAllowed)
+    local state=trainers.presentState()
+    if not opt.huntPresents or state.done or state.busy then return "done" end
+    local deadline=os.clock()+120
+    local interrupted=false
+    local collecting=false
+    local function allowed()
+        if not active or paused or not opt.huntPresents or opt.fly or inBattle() or player:GetAttribute("InRaid")
+            or recovery.running or trainers.raidDrop or (collecting and (not ready() or player:GetAttribute("InCutscene") or player:GetAttribute("DialogueOpen")))
+            or not priorityAllowed() then interrupted=true;return false end
+        return os.clock()<deadline
+    end
+    if not allowed() then return "interrupted" end
+    state.busy=true
+    if not state.home and (opt.farm or trainers.on) and player.Character and currentMap() and not trainers.currentRoomName() then
+        state.home={cf=player.Character:GetPivot(),map=currentMap().Name,character=player.Character,farm=opt.farm,npc=trainers.on,area=opt.area}
+    end
+    local ok,reason=pcall(function()
+        if trainers.currentRoomName() then trainers.presentNote("Current room blocks gift travel • skipping this pass");return end
+        trainers.presentNote("Travelling to Christmas Island after bosses/shop")
+        local route=mapPath("Map(Christmas)")
+        if not route or not followMaps(route,"Map(Christmas)","Christmas Presents",false,allowed) then
+            trainers.presentNote("Christmas route unavailable • pass ended");return
+        end
+        local folder,prepared
+        local loadUntil=math.min(deadline,os.clock()+8)
+        repeat
+            if not allowed() then return end
+            folder=at(currentMap(),"Present Spawn")
+            local root,h=rig()
+            if folder and root and h and h.Health>0 and h.WalkSpeed>0 and not root.Anchored
+                and not player:GetAttribute("InCutscene") and not player:GetAttribute("DialogueOpen") and ready() then prepared=true;break end
+            task.wait(.25)
+        until os.clock()>=loadUntil
+        if not prepared then trainers.presentNote("Present spots or movement not ready • pass ended");return end
+        collecting=true
+        local sent,confirmed=0,0
+        for _,model in ipairs(folder:GetChildren()) do
+            if not allowed() then return end
+            if os.clock()<(drops.presentBlockedUntil or 0) then trainers.presentNote("Gift inventory full • pass ended");return end
+            if model:IsA("Model") and model.Name=="Present" then
+                local input=model:FindFirstChildWhichIsA("ClickDetector")
+                local d=input and not state.attempted[input] and drops.inspect(input)
+                if d and d.title=="Christmas Present" and sent<30 and trainers.presentApproach(d,allowed) then
+                    if not allowed() then return end
+                    state.attempted[input]=true
+                    trainers.presentNote("Collecting gift "..(sent+1))
+                    local fired=pcall(fireclickdetector,input)
+                    if fired then
+                        sent+=1
+                        local untilAt=math.min(deadline,os.clock()+2.5)
+                        repeat
+                            if not allowed() then return end
+                            if not input.Parent or input.MaxActivationDistance<=0 or os.clock()<(drops.presentBlockedUntil or 0) then break end
+                            task.wait(.15)
+                        until os.clock()>=untilAt
+                        if input.Parent and input.MaxActivationDistance<=0 then confirmed+=1 end
+                    end
+                end
+            end
+        end
+        trainers.presentNote("Pass finished • "..sent.." attempts, "..confirmed.." confirmed • no spawn waiting")
+    end)
+    state.busy=nil
+    if not ok then trainers.presentNote("Pass error • skipping: "..tostring(reason):sub(1,120)) end
+    if interrupted then trainers.presentNote("Interrupted • higher priority or paused; remaining gifts saved");return "interrupted" end
+    state.done=true
+    return "done"
+end
+function trainers.presentIdle()
+    local state=trainers.presentState()
+    if (not opt.huntPresents and not state.home) or paused or not active or travelling or inBattle() or player:GetAttribute("InRaid")
+        or player:GetAttribute("InCutscene") or player:GetAttribute("DialogueOpen")
+        or trainers.hunt.busy or trainers.hunt.session or recovery.running or recovery.pending or trainers.raidDrop or trainers.hopPending then return false end
+    local function allowed()
+        return not drops.watch() and not opt.huntGiant and not opt.huntRaid and not opt.huntKrampus
+            and not (opt.huntDabura and trainers.hunt.meteorPending()) and not trainers.pawnPending()
+    end
+    if not allowed() then return state.home~=nil end
+    if state.done and not state.home then return false end
+    if os.clock()<(state.retryAt or 0) then return state.home~=nil end
+    travelTask(function()
+        trainers.presentVisit(allowed)
+        if state.home then
+            local ok,restored=pcall(trainers.presentRestore,allowed)
+            if not ok or not restored then state.retryAt=os.clock()+5;trainers.presentNote("Farm return pending • retrying after higher priorities") end
+        end
+    end)
     return true
 end
 function trainers.pawnBulkItems(current,rarities,definitions,selectAll)
@@ -8455,6 +8630,7 @@ do
                 else source=game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaAnimon/main/AquaAnimon.luau") end
                 local run,err=loadstring(source)
                 assert(run,err)
+                unload()
                 run()
             end)
             if not ok then notify("Config saved. Run your loader again to apply it; automation remains paused.") end
@@ -9579,6 +9755,7 @@ local function update()
     if trainers.coopTick() then halt(); return end
     if trainers.hunt.tick() then halt(); return end
     if trainers.pawnIdle() then return end
+    if trainers.presentIdle() then return end
     drops.scan(rig())
     if not opt.eventAuto or paused or inBattle() or travelling then drops.pending=nil end
     if travelling then halt(); return end

@@ -237,22 +237,44 @@ return function(source)
     local queued,calls=queueTest()
     check(calls==1,'only one next-teleport loader is queued per controller')
     check(loadstring(queued)~=nil,'formatted post-teleport loader compiles')
-    check(queued:find('and not atLeast then',1,true)~=nil,'post-teleport loader does not downgrade a newer build')
-    check(queued:find('FindFirstChild("Data")',1,true)~=nil and queued:find('readfile(path)',1,true)~=nil,'post-teleport loader waits for data and prefers the matching local build')
-    local compileQueued=assert(loadstring([[return function(build)
-        local loads=0
-        local game={GameId=9936837729,Players={LocalPlayer={}},IsLoaded=function() return true end,GetService=function() return {FindFirstChild=function() return {} end} end}
-        local task={wait=function() end}
-        local function getgenv() return {AquaAnimonStatus=function() if build then return {build=build} end end} end
-        local function isfile() return true end
+    check(queued:find('AquaAnimonClose',1,true)~=nil and queued:find('AquaAnimonBoot',1,true)~=nil,'queued loader rejects both active and still-starting controllers')
+    check(queued:find('FindFirstChild("AnimonData")',1,true)~=nil and queued:find('readfile(path)',1,true)~=nil,'post-teleport loader waits for actual game data and prefers the matching local build')
+    local compileQueued=assert(loadstring([[return function(ctx)
+        local loads,fetches,now=0,0,0
+        local env=ctx.env or {}
+        local player={FindFirstChild=function() return now>=(ctx.guiAt or 0) and {} or nil end}
+        local leaf={FindFirstChild=function() return {} end}
+        local storage={FindFirstChild=function() return now>=(ctx.dataAt or 0) and leaf or nil end}
+        local game={GameId=ctx.gameId or 9936837729,IsLoaded=function() return now>=(ctx.loadedAt or 0) end,
+            GetService=function(_,service) return service=='Players' and {LocalPlayer=player} or storage end,
+            HttpGet=function() fetches+=1;if ctx.fetchStartsOther then env.AquaAnimonClose=function() end end;return 'return true' end}
+        local os={clock=function() return now end}
+        local task={wait=function(delay) now+=delay;if ctx.startOther then env.AquaAnimonClose=function() end end end}
+        local function getgenv() return env end
+        local function isfile() return not ctx.remote end
         local function readfile() return 'return true' end
         local function loadstring() return function() loads+=1 end end
+        local function warn() end
         ]]..queued..[[
-        return loads
+        return loads,fetches,now
     end]]))()
-    for _,build in ipairs({'v2.2.22','v2.2.23','v2.2.99','v2.3.0','v3.0.0'}) do
-        check(compileQueued(build)==0,'same/newer '..build..' cannot be overwritten by a v22 teleport queue')
-    end
-    check(compileQueued('v2.2.21')==1 and compileQueued(nil)==1,'older or missing controllers are loaded once')
+    -- A skipped queued chunk returns before the mock's final return, so nil also means zero loads.
+    check(compileQueued({})==1,'ready game executes one local controller')
+    local loads,fetches,now=compileQueued({loadedAt=2,dataAt=4,guiAt=6})
+    check(loads==1 and now>=6,'queued execution waits for game, modules/remotes and PlayerGui, not just IsLoaded')
+    check(compileQueued({env={AquaAnimonClose=function() end}})==nil,'already executed script is skipped before any waiting or file load')
+    check(compileQueued({env={AquaAnimonBoot={at=0}}})==nil,'concurrent startup is skipped')
+    check(compileQueued({env={AquaAnimonBoot={at=-200}}})==1,'stale failed startup does not block forever')
+    check(compileQueued({loadedAt=2,startOther=true})==nil,'another autoexec starting during the wait suppresses the queued copy')
+    check(compileQueued({remote=true,fetchStartsOther=true})==0,'another autoexec starting during HttpGet suppresses execution after download')
+    check(compileQueued({dataAt=200})==nil,'game readiness wait is bounded to two minutes')
+    check(compileQueued({gameId=123})==nil,'other games never receive the queued controller')
+    local first=assert(source:find('do\n    local env=getgenv()',1,true))
+    local guard=source:sub(first,assert(source:find('\nend',first,true))+3)
+    local guardTest=assert(loadstring('return function(env) local function getgenv() return env end local os={clock=function() return 100 end}\n'..guard..'\nreturn true end'))()
+    local environment={}
+    check(guardTest(environment)==true and environment.AquaAnimonBoot~=nil,'main controller reserves startup before yielding')
+    check(guardTest(environment)==nil,'executing main controller twice during startup is blocked')
+    check(guardTest({AquaAnimonClose=function() end})==nil,'manually executing main controller again cannot unload or replace the active instance')
     return {passed=checks}
 end

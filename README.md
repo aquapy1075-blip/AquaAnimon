@@ -10,7 +10,17 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.54**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.55**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Presents on every boss-hop server
+
+**v2.2.55** adds **Events → Collect Presents Per Server** (off until enabled). Order is **priority Events → enabled bosses → Pawn Shop → Christmas Presents → Wild/NPC**, with the gift pass completing **before the next automatic server hop**. Unlike nearby Auto Collect Events, this visits Christmas Island through the native map route. The boss/shop availability guard is reused during travel and before gift interactions; an interruption returns control to higher priorities and preserves the remaining pass. Pending Pawn Shop purchases hold gifts/hop as before. Changing the gift toggle invalidates stale automatic-hop signatures.
+
+Each server JobId gets one bounded pass: only enabled native gift spots are attempted, at most once per spot, with no waiting for Santa or replenishment. Empty/full bags, unreachable routes, unstreamed spots and missing acknowledgements cannot create an endless visit (120-second pass bound, 8-second spot-loading bound, 2.5-second acknowledgement bound). Attempts and native-state confirmations are reported separately. A new server resets visit state; re-entering the scheduler in the same server does not repeat a completed pass. Native per-account gift cooldowns still apply, so hopping does not guarantee new gifts. When not hopping, an enabled Wild/NPC farm's original map/position is saved and restored without changing its settings. Gift progress is shown centrally in Overview.
+
+This adds **no Snowflake farm**, gift purchases or automatic opening. All offline suites and wrapped compilation pass, including per-server deduplication, interruption/resume, pending-shop priority, boss-cycle hop ordering and bounded missing-state handling. A live end-to-end gift travel/collection/hop cycle has not yet been verified on the updated controller.
+
+Automatic post-hop execution is retained. It waits for the game, LocalPlayer/PlayerGui, AnimonData, BattleGuiModules and RaidRemotes (up to 120 seconds). Both the queued loader and main script skip execution while any Aqua controller is active or a fresh startup lock exists; a second manual/autoexec launch cannot stack or replace it. To deliberately update an already running controller, press **End** to unload first, then run the loader. Internal config import also unloads explicitly before its controlled reload. Existing external autoexec files are not edited.
 
 ## Overview and Christmas pickups
 
@@ -92,7 +102,7 @@ The original v2.2.45 capture-only shiny notification was replaced by the encount
 
 **v2.2.41** includes **Cursed King** in Auto Catch → Target Species for every encounter region, alongside its evolution under the existing family-selection rules. It is a story-unlocked roaming encounter, not a normal area-table entry; selecting it does not unlock its quest requirement. Targets remain selected per region, and existing choices are preserved.
 
-Highest first: **Event → Dabura → Krampus → Raid → Giant → Auto Wild Farm / Auto NPC**. Krampus is a dedicated seasonal raid at the raid tier; existing bosses retain their relative priority. Wild and NPC are equal-priority alternatives: enabling either disables the other and updates its switch. With Auto Hop off, a completed boss scan with no eligible target releases movement to the enabled farming mode between scans. A fresh Meteor Crash, Krampus spawn, changed boss selections, or the next scheduled scan takes priority back; unknown/loading raid state does not count as an absent boss. Auto Hop still runs after the existing shop phase when enabled.
+Highest first: **Event → Dabura → Krampus → Raid → Giant → Pawn Shop → Christmas Presents → Auto Wild Farm / Auto NPC**. Krampus is a dedicated seasonal raid at the raid tier; existing bosses retain their relative priority. Wild and NPC are equal-priority alternatives: enabling either disables the other and updates its switch. With Auto Hop off, a completed boss scan plus enabled shop/gift work releases movement to the enabled farming mode between scans. A fresh Meteor Crash, Krampus spawn, changed boss selections, or the next scheduled scan takes priority back; unknown/loading raid state does not count as an absent boss. Auto Hop runs after enabled shop/gift work.
 
 ## Pawn Shop auto-buy
 
@@ -156,7 +166,7 @@ The hunt reads the game's current `Raid_State` to resolve `speciesId` through `A
 
 An explicit inactive normal raid lets the scheduler check the other enabled bosses and then use **Auto Hop Server**. Missing/loading state or an unknown boss ID instead retries without hopping. An active Meteor Crash retains Dabura priority; Member still follows Host rather than hopping independently.
 
-Personal raid outcomes (`result = "win"`, `"lost"` or `"timeout"`) also make the raid unavailable to this account even when its world totem still says `active=true`. Completed raids are skipped before healing or opening Remote Raid Pass. The teleport loader waits for replicated game data, prefers its matching local build, and upgrades an older loaded build. Version comparison is numeric across all three version components: an older queued loader must never replace a newer AutoExec build merely because their version strings differ.
+Personal raid outcomes (`result = "win"`, `"lost"` or `"timeout"`) also make the raid unavailable to this account even when its world totem still says `active=true`. Completed raids are skipped before healing or opening Remote Raid Pass. The teleport loader waits for replicated game data and prefers its matching local build. An already active controller of any version, or a fresh startup in progress, blocks another queued/manual launch; updates require an explicit unload first.
 
 Raid combat uses `RaidFx.active()` and excludes spectators because `InBattle` can be absent and lobby ticks can stop with `fighting=false` before the actual battle opens. This applies to normal raids, Dabura and Giant. If RaidFx cannot be read, the local member's current `Raid_LobbyTick` fighting state is a fallback. A mounted battle screen alone does not count as combat. Reading server raid availability from the original RaidClient handlers requires the executor's connection/upvalue inspection APIs.
 
