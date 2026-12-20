@@ -40,7 +40,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.55",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.56",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -109,7 +109,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.55",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.56",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -3838,11 +3838,12 @@ rail.ScrollBarThickness=3
 rail.ScrollBarImageColor3=line
 rail.ScrollingDirection=Enum.ScrollingDirection.Y
 local groups={
+ {"",{"Overview"}},
  {"Player",{"Movement","Player ESP"}},
  {"Anímon",{"Farming","Trainers","Battle","Catching","Quests & Items","Travel","Pawn Shop","Events","Arcade","Auto Roll","Boss Hunt"}},
  {"Preferences",{"Settings"}},
 }
-local icons={"person","eye","leaf","person","crossed","spark","bars","compass","spark","spark","keys","pulse","crossed","gear"}
+local icons={"pulse","person","eye","leaf","person","crossed","spark","bars","compass","spark","spark","keys","pulse","crossed","gear"}
 local function arrange()
  local y=6
  for _,g in ipairs(groups) do
@@ -3892,6 +3893,7 @@ search:GetPropertyChangedSignal("Text"):Connect(function() body.CanvasPosition=V
 arrange()
 
 local sections={
+ Overview={{"Live status",1},{"World & events",2,"World & events"},{"Help",1,"Reading this panel"}},
  Farming={{"Encounters",1},{"Location",2,"Encounter Area"},{"Recovery",1,"Auto Heal"}},
  Trainers={{"Trainers",1},{"Session",2,"Auto NPC"}},
  Battle={{"Battle",1},{"Alerts",2,"Discord Webhook"},{"Display",2,"Show Damage"},{"Automation",1,"Auto Swap"}},
@@ -3908,6 +3910,7 @@ local sections={
  ["Boss Hunt"]={{"Monitor",1},{"Giant",1,"Auto Hunt Giant"},{"Dabura",2,"Auto Hunt Dabura"},{"Krampus",1,"Auto Hunt Krampus"},{"Raid",2,"Auto Hunt Raid"},{"Travel",2,"Auto Hop"}},
 }
 local function route(p,s)
+ if not sections[p.name] then sections[p.name]={{p.name,1}} end
  for _,entry in ipairs(sections[p.name]) do
   if not entry[3] or s:sub(1,#entry[3])==entry[3] then
    if not entry[3] and p.target then continue end
