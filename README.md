@@ -10,7 +10,19 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.46**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.47**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Faster flee presentation
+
+**v2.2.47** also applies **Fast Battle** to automatic Wild/Horde escape outros, only after the server sends `Battle_End("run")`. It replaces the long owned-unit recall visual with local hiding and the native completion callback, and caps the native exit close/open fades at 0.05 seconds each. It does not send extra battle acknowledgements, force `InBattle` off, skip failed-escape turns, or change capture decisions. Server release and camera restoration still run normally. Pausing or disabling Fast Battle delegates subsequent calls to native behavior; unload/new battle restores local visual state. Trainer, raid, story, follower recalls and unknown battle kinds are excluded.
+
+On one live client, server-confirmed escape to `BattleOutroDone` measured about 4.8 seconds before and 1.4 seconds afterward in two samples each. This measures the native outro marker, not guaranteed total time until the next encounter.
+
+## Shiny catch selection and encounter webhook
+
+In **Auto Catch**, enable **Catch Selected Shinies Only**, then select **Shiny Species To Catch**. This global filter applies to automatic shiny catches, including raid drops and catches requested by Wild modes or Target Species. Selections are exact species (choose evolutions separately). An empty enabled filter catches none; the default disabled filter preserves the previous catch-all behavior. Unselected shinies pause for manual action instead of being attacked or discarded by active Wild modes. Existing capture toggles and horde manual-catch limitations still apply.
+
+**Battle → Discord Webhook • Shiny Encounter** now reports a confirmed shiny appearance, not a successful catch. It includes shiny horde members and unselected shinies, once per enemy, independent of the catch filter. Normal hordes do not produce this webhook. Enter the URL for the current session; the separate boss-rewards webhook is unchanged. No webhook URL is published or included in clipboard exports.
 
 ## New-update farming compatibility
 
@@ -24,7 +36,7 @@ Saved teams, macros, legacy farm-area labels and private webhook handling are un
 
 **v2.2.45** extends **Fast Battle** to shorten the actual automatic Wild entry/reveal cutscene, rather than only the waiting camera. It preserves the native reveal/completion callbacks and server handoff; shiny/item checks still precede Run/catch decisions. Manual, trainer, raid, horde and special-story intros remain unchanged. Turning Fast Battle off delegates to the original presentation, and unloading restores the native functions. On one live client, encounter start to visible battle buttons measured about 9.8 seconds before and 5.4–5.6 seconds with the new adapter; these are sample timings, not guaranteed rates.
 
-In **Battle → Discord Webhook • Shiny Caught**, optionally enter a webhook URL for the current session. It sends once per enemy only after `BattleCaught` confirms a shiny capture, including manually caught horde members. Encountering a shiny or a protected horde does not send a webhook. Horde warnings remain local only. The separate boss rewards webhook is unchanged; URLs are not published or included in clipboard exports.
+The original v2.2.45 capture-only shiny notification was replaced by the encounter notification in v2.2.47, as described above. **Catch Once** still removes ordinary Target Species selections only after capture confirmation.
 
 ## Automation priority
 

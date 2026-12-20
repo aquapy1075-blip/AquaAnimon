@@ -145,6 +145,18 @@ return function(source)
     check(t.wildModeStep() and ctx.runs==runs,"no input while focus is in a textbox or game menu")
     check(source:find("if trainers.wildModeStep() then return end",1,true)<source:find("if trainers.skipHorde() then return end",1,true),"filter precedes legacy horde decisions")
     check(source:find("automatic or opt.catch or #picks()>0 or trainers.wildCatch(enemy)",1,true)~=nil,"mode catching does not require Auto Battle")
+    ctx.ready=true;ctx.opt.shinyFilter=true;ctx.opt.wildModes={"Item Mode"};ctx.attrs.BattleKind="wild"
+    t.shinyCatchAllowed=function() return false end
+    t.wild.session=nil;ctx.facts={["Shiny Mode"]=true,["Item Mode"]=false}
+    check(t.wildModeStep() and ctx.runs==runs,"unselected shiny is held even when the active farming mode has no match")
+    t.wild.session=nil;ctx.facts={["Shiny Mode"]=false,["Item Mode"]=false}
+    ctx.beforeEscape={["Shiny Mode"]=true,["Item Mode"]=false};ctx.escapeBlocked=false
+    check(t.wildModeStep() and ctx.escapeBlocked and ctx.runs==runs,"late shiny metadata blocks a pending Run when shiny filtering is enabled")
+    ctx.attrs.BattleKind="horde";t.wild.session=nil
+    check(t.wildModeStep() and ctx.runs==runs,"shiny hordes are held for manual selection, not discarded by other farming modes")
+    ctx.attrs.BattleKind="wild";ctx.opt.wildModes={"Shiny Mode"};t.wild.session=nil
+    t.shinyCatchAllowed=function() return true end
+    check(not t.wildModeStep() and t.wildCatch(ctx.model),"selected shiny still reaches the normal catch path")
     local escapeFactory=assert(loadstring([[return function(ctx)
         local paused=false
         local pg=ctx.pg

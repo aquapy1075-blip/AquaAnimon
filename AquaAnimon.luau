@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.46" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.46",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.47" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.47",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,13 +108,13 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.46",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.47",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
 trainers.coop={generation=0}
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
-    showDamage=true, catchOnce=false, fastBattle=true, wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0,
+    showDamage=true, catchOnce=false, fastBattle=true, shinyFilter=false, shinySpecies={}, wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0,
     pawnAuto=false,pawnMode="Remote",pawnItems={},pawnRarities={"common","uncommon","rare","epic","legendary"},pawnQuantity=1,pawnReserve=0,pawnDone={},pawnLedger={},pawnRetryAfter=0,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
@@ -317,7 +317,7 @@ function trainers.prepareConfigImport(document,current,userId)
         end
         if clean.custom~=nil then assert(type(clean.custom)=="string" and clean.custom:match("^%x%x%x%x%x%x$"),"Invalid custom color") end
         merged.custom=clean.custom
-        for _,key in ipairs({"rollAbilities","wildModes","raidTargets","dropTargets","pawnItems","pawnRarities"}) do
+        for _,key in ipairs({"rollAbilities","wildModes","raidTargets","dropTargets","pawnItems","pawnRarities","shinySpecies"}) do
             if merged[key]~=nil then assert(type(merged[key])=="table" and strings(merged[key]),"Invalid list: "..key) end
         end
         for _,key in ipairs({"npcChoices","targets"}) do
@@ -703,6 +703,20 @@ local function selected(m)
     if not m then return false end
     local name=m.Name:gsub("%s*%(Shiny%)$","")
     return table.find(picks(),name)~=nil
+end
+function trainers.shinySpeciesName(enemy)
+    if not enemy then return nil end
+    local id=tonumber(enemy:GetAttribute("ScoutSpecies"))
+    return (trainers.shinyNamesById and trainers.shinyNamesById[id]) or enemy.Name:gsub("%s*%(Shiny%)$","")
+end
+function trainers.shinyCatchAllowed(enemy)
+    if not opt.shinyFilter then return true end
+    local name=trainers.shinySpeciesName(enemy)
+    return name~=nil and table.find(opt.shinySpecies or {},name)~=nil
+end
+function trainers.shinyCatchAction(action,rarity,enemy)
+    if rarity=="shiny" and not trainers.shinyCatchAllowed(enemy) then return "protect" end
+    return action
 end
 local function selectedInGroup()
     for _,m in ipairs(world:GetChildren()) do
@@ -1217,10 +1231,126 @@ function trainers.bindFastWildIntro()
         end
     end
 end
+function trainers.fastFleeEnabled()
+    if not active or paused or not opt.fastBattle or not opt.farm or trainers.on or opt.sideQuest or trainers.eventFight or trainers.raidDrop or trainers.hunt.session then return false end
+    if player:GetAttribute("InRaid") or player:GetAttribute("InTrainerBattle") then return false end
+    for _,flag in ipairs({"WarChiefBattle","DeathGodBattle","FullMetalBattle","CuatroEspadaBattle","WingsOfDarknessBattle","BlackSwordsmanBattle"}) do
+        if player:GetAttribute(flag) then return false end
+    end
+    return true
+end
+function trainers.fastFleeMark(result)
+    trainers.fastFlee=nil
+    local kind=tostring(player:GetAttribute("BattleKind")):lower()
+    if result~="run" or (kind~="wild" and kind~="horde") or not trainers.fastFleeEnabled() then return end
+    trainers.fastFlee={at=os.clock(),character=player.Character,map=player:GetAttribute("CurrentMap"),generation=trainers.fastFleeGeneration or 0}
+end
+function trainers.fastFleeReady()
+    local state=trainers.fastFlee
+    return state~=nil and trainers.fastFleeEnabled() and os.clock()-state.at<12
+        and state.character==player.Character and state.map==player:GetAttribute("CurrentMap")
+        and state.generation==(trainers.fastFleeGeneration or 0) and player:GetAttribute("BattleIntroPending")~=true
+end
+function trainers.restoreFastFleeVisuals()
+    for model,state in pairs(trainers.fastFleeVisuals or {}) do
+        if model.Parent then
+            if model:GetAttribute("Recalled")==true then model:SetAttribute("Recalled",state.recalled) end
+            for part,value in pairs(state.parts) do
+                if part.Parent and part.LocalTransparencyModifier==1 then part.LocalTransparencyModifier=value end
+            end
+        end
+    end
+    trainers.fastFleeVisuals=nil
+end
+function trainers.fastFleeRecall(original,context,...)
+    local model=type(context)=="table" and context.model
+    if not trainers.fastFleeReady() or not model or not model:IsA("Model") or not model.Parent
+        or model==player.Character or model:GetAttribute("BattleOwner")~=player.UserId
+        or type(trainers.fastFleeActor)~="function" or context.holder~=trainers.fastFleeActor()
+        or type(context.onDone)~="function" then return original(context,...) end
+    trainers.fastFleeVisuals=trainers.fastFleeVisuals or {}
+    if not trainers.fastFleeVisuals[model] then
+        local state={recalled=model:GetAttribute("Recalled"),parts={}}
+        trainers.fastFleeVisuals[model]=state
+        for _,part in ipairs(model:GetDescendants()) do
+            if part:IsA("BasePart") then
+                state.parts[part]=part.LocalTransparencyModifier
+                part.LocalTransparencyModifier=1
+            end
+        end
+        model:SetAttribute("Recalled",true)
+    end
+    -- Match the native visual completion callback, not its server/outro acknowledgements.
+    task.spawn(context.onDone)
+end
+function trainers.fastFleeBlink(original,screen,duration,...)
+    if screen==pg and trainers.fastFleeReady() then duration=math.min(tonumber(duration) or .4,.05) end
+    return original(screen,duration,...)
+end
+function trainers.restoreFastFlee()
+    for _,binding in ipairs(trainers.fastFleeBindings or {}) do
+        if binding.module[binding.key]==binding.wrapper then binding.module[binding.key]=binding.original end
+    end
+    for _,connection in ipairs(trainers.fastFleeConnections or {}) do connection:Disconnect() end
+    trainers.fastFleeBindings,trainers.fastFleeConnections,trainers.fastFleeSignal,trainers.fastFlee=nil,nil,nil,nil
+    trainers.fastFleeActor=nil
+    trainers.restoreFastFleeVisuals()
+end
+function trainers.bindFastFlee()
+    if os.clock()<(trainers.fastFleeBindAt or 0) then return end
+    trainers.fastFleeBindAt=os.clock()+3
+    local storage=game:GetService("ReplicatedStorage")
+    local modules=at(storage,"Modules","BattleGuiModules")
+    local event=at(storage,"Remotes","BattleRemotes","Battle_End")
+    if not modules or not event then return end
+    local actorModule=modules:FindFirstChild("BattleTrainerRig")
+    local actorOK,actor=pcall(function() return actorModule and require(actorModule) end)
+    if actorOK and type(actor)=="table" then trainers.fastFleeActor=actor.actor end
+    if trainers.fastFleeSignal~=event then
+        for _,connection in ipairs(trainers.fastFleeConnections or {}) do connection:Disconnect() end
+        trainers.fastFleeSignal=event
+        trainers.fastFleeConnections={
+            event.OnClientEvent:Connect(function(result) trainers.fastFleeMark(result) end),
+            player:GetAttributeChangedSignal("InBattle"):Connect(function()
+                if player:GetAttribute("InBattle")==true then
+                    trainers.fastFleeGeneration=(trainers.fastFleeGeneration or 0)+1
+                    trainers.fastFlee=nil
+                    trainers.restoreFastFleeVisuals()
+                end
+            end),
+            player:GetAttributeChangedSignal("BattleIntroPending"):Connect(function()
+                if player:GetAttribute("BattleIntroPending")==true then
+                    trainers.fastFleeGeneration=(trainers.fastFleeGeneration or 0)+1
+                    trainers.fastFlee=nil
+                end
+            end),
+        }
+    end
+    trainers.fastFleeBindings=trainers.fastFleeBindings or {}
+    for _,name in ipairs({"RecallFX","BattleBlink"}) do
+        local obj=modules:FindFirstChild(name)
+        local ok,module=pcall(function() return obj and require(obj) end)
+        if ok and type(module)=="table" then
+            for _,key in ipairs(name=="RecallFX" and {"play"} or {"close","open"}) do
+                local bound=false
+                for _,binding in ipairs(trainers.fastFleeBindings) do if binding.module==module and binding.key==key then bound=true end end
+                if not bound and type(module[key])=="function" then
+                    local original=module[key]
+                    local wrapper
+                    if name=="RecallFX" then wrapper=function(...) return trainers.fastFleeRecall(original,...) end
+                    else wrapper=function(...) return trainers.fastFleeBlink(original,...) end end
+                    table.insert(trainers.fastFleeBindings,{module=module,key=key,original=original,wrapper=wrapper})
+                    module[key]=wrapper
+                end
+            end
+        end
+    end
+end
 function trainers.quietBattleIntro()
     if paused or not opt.fastBattle or not inBattle() or os.clock()<(trainers.introAt or 0) then return end
     trainers.introAt=os.clock()+.4
     trainers.bindFastWildIntro()
+    trainers.bindFastFlee()
     if trainers.introModule==nil then
         trainers.introModule=false
         local ok,mod=pcall(function()
@@ -1390,7 +1520,9 @@ local function battleStep()
             action="fight"
         end
     end
+    if rarity=="shiny" and enemy then trainers.shinySeen(enemy,panel) end
     if wanted then action="catch" end
+    action=trainers.shinyCatchAction(action,rarity,enemy)
     local function stillHere()
         if macro and trainers.hunt.session~=session then return false end
         if drop and trainers.raidDrop~=drop then return false end
@@ -1404,7 +1536,7 @@ local function battleStep()
         live,slot,dualTargets,dualFight=trainers.doubleUI(b)
         moves=live or moves
     end
-    if action=="protect" then say("Shiny • attacks paused"); return end
+    if action=="protect" then say(not trainers.shinyCatchAllowed(enemy) and "Shiny not selected • attacks paused" or "Shiny • attacks paused"); return end
     if action=="catch" then
         say(wanted and "Catching "..enemy.Name or "Shiny • one catch attempt only")
         local ball=rarity=="shiny" and opt.shinyCell or opt.catchCell
@@ -1427,6 +1559,7 @@ local function battleStep()
             pendingThrow=nil
         end
         local function canCatch()
+            if readRarity()=="shiny" and not trainers.shinyCatchAllowed(enemy) then return false end
             return stillHere() and ((drop and wanted) or selected(enemy) or trainers.wildCatch(enemy)
                 or (opt.catch and identify(enemy,panel)=="shiny"))
         end
@@ -4172,6 +4305,7 @@ function drops.step(root,h)
 end
 local function stop()
     trainers.restoreFastWildIntro()
+    trainers.restoreFastFlee()
     if trainers.cancelHop then trainers.cancelHop(true) end
     if trainers.pawn and trainers.pawn.request and type(task.cancel)=="function" then pcall(task.cancel,trainers.pawn.request) end
     if trainers.pawn and trainers.pawn.opened then
@@ -4202,6 +4336,7 @@ local function unload()
 end
 env.AquaAnimonClose=unload
 trainers.bindFastWildIntro()
+trainers.bindFastFlee()
 env.AquaAnimonStatus=function()
     return {build=trainers.version,battleEnabled=opt.battle,autoHeal=opt.autoHeal,slot=opt.healSlot,npc=trainers.on,healPending=recovery.pending,healing=recovery.locked,status=status,focus=trustedFocus(),inputReady=ready(),paused=paused,chosen=tostring(chosenCell),pending=pendingThrow~=nil,picker=visible(mainUI("AniCellSelect_Ui")),coopRole=opt.coopRole,coopPeer=opt.coopPeerName,coopStatus=trainers.coop.message}
 end
@@ -4702,11 +4837,11 @@ end
 toggle(npcPage,"Repeat NPC","repeatNPC","Repeat the route when rematches are available.")
 slider(npcPage,"Round Delay (seconds)","npcDelay",1,600)
 toggle(chat,"Auto Battle","battle","Prefer the highest estimated damage. Skip immune targets and empty moves.")
-toggle(chat,"Fast Battle","fastBattle","Shorten automatic Wild entry/reveal visuals and battle input delays. Keeps native battle handoff and shiny/item verification. Manual, raid and story intros are unchanged.")
+toggle(chat,"Fast Battle","fastBattle","Shorten automatic Wild entry/reveal, confirmed Wild/Horde flee recall and exit fades. Keeps native battle handoff and shiny/item verification. Manual, raid and story intros are unchanged.")
 choice(chat,"Move Learning","learnMode",{"Manual","Smart","Skip"})
 chat:Paragraph({Title="Level-up moves",Desc="Smart upgrades similar attacks and skips uncertain choices. Skip keeps your four moves. Manual leaves the decision to you."})
 toggle(chat,"Run from Hordes","skipHorde","Flee normal hordes. Hold for shinies, Target Species or unverified groups.")
-chat:Input({Title="Discord Webhook • Shiny Caught",Desc="Optional. Session only. Sends only after a shiny catch is confirmed, never for a horde encounter. Clear to disable.",Value="",Placeholder="https://discord.com/api/webhooks/...",Callback=function(value)
+chat:Input({Title="Discord Webhook • Shiny Encounter",Desc="Optional. Session only. Reports each confirmed shiny appearance, including shiny horde members, whether selected for catching or not. Clear to disable.",Value="",Placeholder="https://discord.com/api/webhooks/...",Callback=function(value)
     local url=tostring(value or ""):match("^%s*(.-)%s*$")
     trainers.webhook=url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$")
 end})
@@ -4845,7 +4980,6 @@ watchCatch=function(enemy)
     local name=enemy.Name:gsub("%s*%(Shiny%)$","")
     local function confirmed()
         if not active or not enemy:GetAttribute("BattleCaught") then return end
-        if trainers.shinyCaught then trainers.shinyCaught(enemy) end
         if not opt.catchOnce then return end
         local list=opt.targets[zone]
         local index=list and table.find(list,name)
@@ -4860,11 +4994,14 @@ watchCatch=function(enemy)
     watched[enemy]=enemy:GetAttributeChangedSignal("BattleCaught"):Connect(confirmed)
     confirmed()
 end
-function trainers.watchShinyCatches()
-    if not trainers.webhook or not inBattle() or os.clock()<(trainers.shinyWatchAt or 0) then return end
+function trainers.watchShinyEncounters()
+    if (not trainers.webhook and not opt.catchOnce) or not inBattle() or os.clock()<(trainers.shinyWatchAt or 0) then return end
     trainers.shinyWatchAt=os.clock()+.25
     for _,enemy in ipairs(world:GetChildren()) do
-        if enemy:IsA("Model") and enemy:GetAttribute("BattleOwner")==player.UserId and enemy:GetAttribute("ScoutSpecies")~=nil then watchCatch(enemy) end
+        if enemy:IsA("Model") and enemy:GetAttribute("BattleOwner")==player.UserId and enemy:GetAttribute("ScoutSpecies")~=nil then
+            if opt.catchOnce then watchCatch(enemy) end
+            trainers.shinySeen(enemy)
+        end
     end
 end
 button(shiny,"Open AniDex","Open the in-game AniDex. Right Shift hides Aqua.",function()
@@ -4936,6 +5073,30 @@ syncZone=function(area)
     if name and name~=opt.zone then zonePicker:Select(name) end
 end
 toggle(shiny,"Auto Catch Shinies","catch","Throw the selected Shiny Catch Ball once per shiny without attacking.")
+toggle(shiny,"Catch Selected Shinies Only","shinyFilter","Filter all automatic shiny catches, including raid drops. Unselected shinies pause; webhooks still report them. Off catches all shinies as before.")
+do
+    local names,seen={},{}
+    trainers.shinyNamesById={}
+    local dex=require(game:GetService("ReplicatedStorage").Data.AnimonData).Anidex
+    for id,entry in pairs(dex) do
+        if type(entry)=="table" and type(entry.name)=="string" then
+            trainers.shinyNamesById[id]=entry.name
+            if not seen[entry.name] then seen[entry.name]=true;table.insert(names,entry.name) end
+        end
+    end
+    table.sort(names)
+    shiny:Dropdown({Title="Shiny Species To Catch",Desc="Exact species only, across all maps. Select evolutions separately. An empty selection with the filter on catches none.",Values=names,Value=table.clone(opt.shinySpecies),Multi=true,AllowNone=true,Callback=function(value)
+        if type(value)~="table" then return end
+        local result={}
+        for key,item in pairs(value) do
+            local name=item==true and key or item
+            if seen[name] and not table.find(result,name) then table.insert(result,name) end
+        end
+        table.sort(result)
+        opt.shinySpecies=result
+        pcall(saveConfig)
+    end})
+end
 shiny:Paragraph({Title="Shiny Protection",Desc="Unverified wild Pirate Hunter can be attacked. Other unverified wild targets pause for F7."})
 side.densToggle=story:Toggle({Title="Auto Den Rewards",Desc="Visit Route 1, Shibuya and Route 2 once. Skip claimed rewards. Start outdoors.",Value=false,Callback=function(v)
     if side.setDens then return side.setDens(v) end
@@ -8594,12 +8755,18 @@ function trainers.wildModeStep()
         trainers.advanceBattle()
         return true
     end
+    if opt.shinyFilter and session.facts["Shiny Mode"]==true and (kind=="horde" or not trainers.shinyCatchAllowed(session.model)) then
+        say("Shiny not selected • catch manually or change shiny filter")
+        return true
+    end
     if session.decision=="run" then
         return trainers.runFromBattle("Wild modes • no match",function()
             if not (state.session==session and inBattle() and trainers.wildModeActive(kind)
                 and table.concat(opt.wildModes,"|")==session.signature
                 and tostring(player:GetAttribute("BattleKind")):lower()==kind) then return false end
             local ok,current=pcall(trainers.wildSnapshot,kind)
+            if ok and current and opt.shinyFilter and current.facts["Shiny Mode"]==true
+                and (kind=="horde" or not trainers.shinyCatchAllowed(current.model)) then return false end
             return ok and current~=nil and current.model==session.model
                 and trainers.wildModeDecision(opt.wildModes,current.facts)=="run"
         end)
@@ -8652,17 +8819,19 @@ function trainers.hordeAlert(msg)
         notify("Horde paused • "..msg)
     end
 end
-function trainers.shinyCaught(enemy)
-    if not active or not enemy or enemy:GetAttribute("BattleCaught")~=true then return false end
+function trainers.shinySeen(enemy,panel)
+    if not active or not inBattle() or not enemy or enemy:GetAttribute("BattleFainted") or enemy:GetAttribute("BattleCaught") then return false end
+    if enemy:GetAttribute("BattleOwner")~=player.UserId then return false end
     if enemy:GetAttribute("Shiny")~=true and enemy:GetAttribute("IsShiny")~=true
-        and not enemy.Name:match("%s*%(Shiny%)$") and identify(enemy,nil)~="shiny" then return false end
+        and not (panel and (panel:GetAttribute("Shiny")==true or panel:GetAttribute("IsShiny")==true))
+        and not enemy.Name:match("%s*%(Shiny%)$") and identify(enemy,panel)~="shiny" then return false end
     local url=tostring(trainers.webhook or "")
     if not url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") then return false end
     trainers.shinyReceipts=trainers.shinyReceipts or setmetatable({},{__mode="k"})
     if trainers.shinyReceipts[enemy] then return false end
     trainers.shinyReceipts[enemy]=true
-    local name=enemy.Name:gsub("%s*%(Shiny%)$","")
-    trainers.eventAlert("Shiny caught • "..name.." • "..tostring(player:GetAttribute("CurrentMap")),false,false,nil,url)
+    local name=trainers.shinySpeciesName(enemy)
+    trainers.eventAlert("Shiny appeared • "..name.." • "..tostring(player:GetAttribute("CurrentMap")),false,false,nil,url)
     return true
 end
 function trainers.eventAlert(message,ping,test,ctx,destination)
@@ -8892,7 +9061,7 @@ local function playRetry(btn,tag,okText,badText)
     end
 end
 local function update()
-    trainers.watchShinyCatches()
+    trainers.watchShinyEncounters()
     local loadScreen=at(pg,"LoadScreenUi")
     local titleHit=loadScreen and loadScreen:FindFirstChild("PlayHit",true)
     if usable(titleHit) and not paused then
