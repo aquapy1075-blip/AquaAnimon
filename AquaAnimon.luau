@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.45" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.45",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.46" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.46",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.45",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.46",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -1547,6 +1547,24 @@ end
 function trainers.caveSelected()
     return opt.farm and not trainers.on and not opt.sideQuest and table.find(trainers.caves,opt.area)
 end
+function trainers.encounterLabel(id,fallback)
+    if not trainers.encounterLabels then
+        local labels={}
+        local legacy={['Route 1']=true,["Cursed King's Cave"]=true,Shibuya=true,['Shibuya Shrine']=true,['Shibuya Sewers']=true,['Route 2']=true,['Route 3']=true,['Route 4']=true}
+        local ok,data=pcall(function() return require(game:GetService("ReplicatedStorage").Data.EncounterTables) end)
+        if ok then
+            for _,place in ipairs(data.Places or {}) do
+                if not legacy[place.name] then
+                    for _,zone in ipairs(place.zones or {}) do labels[zone]=place.name end
+                end
+            end
+        end
+        trainers.encounterLabels=labels
+    end
+    -- Keep legacy movement labels and the three independently navigated cave floors.
+    return trainers.caveLabel(id) or ({Sewers1="Shibuya Sewers",Route2Grass="Dawn Island",["Seaweed Grass"]="Route 3"})[id]
+        or trainers.encounterLabels[id] or fallback
+end
 local function index(x)
     if x:IsA("ClickDetector") or (x:IsA("ProximityPrompt") and x.ActionText=="Interact") then
         local model=x.Parent
@@ -1563,7 +1581,7 @@ local function index(x)
     elseif x.Parent and x.Parent.Name=="WildEncounters" and x:IsA("PVInstance") then
         local section=x.Parent.Parent
         local id=x.Name:gsub("%s*%(G%d+%)$","")
-        bushes[x]=trainers.caveLabel(id) or ({Sewers1="Shibuya Sewers",Route2Grass="Dawn Island",["Seaweed Grass"]="Route 3"})[id] or (section and section.Name or "Map")
+        bushes[x]=trainers.encounterLabel(id,section and section.Name or "Map")
     end
 end
 local function updateMap()
@@ -1668,10 +1686,25 @@ function trainers.stop()
     trainers.target=nil
 end
 function trainers.groups(m)
+    local cache=trainers.groupCache
+    if cache and cache.map==m and os.clock()<cache.expires then return cache.groups end
     local groups={}
-    local function add(g) if g then table.insert(groups,g) end end
+    local function add(g)
+        if not g or g:FindFirstAncestor("BattleScenes") or g:FindFirstAncestor("Unspawned") then return end
+        for i=#groups,1,-1 do
+            if g==groups[i] or g:IsDescendantOf(groups[i]) then return end
+            if groups[i]:IsDescendantOf(g) then table.remove(groups,i) end
+        end
+        table.insert(groups,g)
+    end
     add(at(m,"NPCs","Trainers"))
     add(at(m,"Section(Route3)","Trainers"))
+    if m then
+        for _,v in ipairs(m:GetDescendants()) do
+            if v.Name=="Trainers" then add(v) end
+        end
+    end
+    trainers.groupCache={map=m,groups=groups,expires=os.clock()+5}
     return groups
 end
 function trainers.belongs(m,npc)
@@ -4921,6 +4954,28 @@ toggle(chat,"Auto Continue","ending","Advance combat dialogue, full-screen Conti
 toggle(story,"Auto Collect","collect","Collect nearby AniCells and Star Candies.")
 slider(story,"Pickup Radius (studs)","radius",5,120)
 local healMaps={["Route 1"]="Map1(TimberTown)",Shibuya="Map2(Shibuya)",["Dawn Island"]="Map3(DawnIsland)",["Marine Ford"]="Map4(MarineOutpost)"}
+function trainers.updateRoutes(exits,places,start,destination,cameFrom)
+    for _,entry in ipairs(places or {}) do
+        local from,to=entry.fromMap,entry.toMap
+        local supported=from=="Map(Christmas)" or to=="Map(Christmas)"
+            or from=="Map3(SubmarineLab)" or to=="Map3(SubmarineLab)"
+        local allowed=not entry.returnOnly or cameFrom==to
+        if entry.returnDefault then
+            for _,other in ipairs(places) do
+                if other.returnOnly and other.fromMap==from and other.toMap==cameFrom then allowed=false end
+            end
+        end
+        -- The event portal returns to its origin; it is never a general-purpose shortcut.
+        if from=="Map(Christmas)" and start~=from then allowed=false end
+        if to=="Map(Christmas)" and destination~=to then allowed=false end
+        if supported and from~=to and allowed and type(entry.triggerPath)=="table" and #entry.triggerPath>0 then
+            exits[from]=exits[from] or {}
+            local path=table.clone(entry.triggerPath)
+            path.surf=entry.surf==true
+            exits[from][to]=path
+        end
+    end
+end
 local function mapPath(destination)
     local exits={
         ["Map2(ShibuyaMall)"]={["Map2(Shibuya)"]={"ToShibuya"}},
@@ -4936,6 +4991,11 @@ local function mapPath(destination)
     }
     local start=player:GetAttribute("CurrentMap")
     if not start then return nil end
+    if not trainers.placeRoutes then
+        local ok,data=pcall(function() return require(game:GetService("ReplicatedStorage").Data.PlaceConfig) end)
+        if ok and type(data.Places)=="table" then trainers.placeRoutes=data.Places end
+    end
+    trainers.updateRoutes(exits,trainers.placeRoutes,start,destination,player:GetAttribute("CameFromMap"))
     local queue={start}
     local paths={[start]={}}
     for i=1,20 do
@@ -4992,7 +5052,7 @@ local function followMaps(path,dest,zone,heal,keepGoing)
         local outbound=gate=="Conductor"
         local train=outbound or gate=="WaPieceGreeter"
         local ticket=outbound and "Wa Piece Train -> Route 2" or "Wa Piece Train -> Shibuya Station"
-        local confirmTransition=train or gate=="ToSecretLair" or gate=="ToRoute1Cave" or gate=="TunnelEnter" or (gate=="ToShibuya" and expected=="Map2(Tunnel)")
+        local confirmTransition=train or (leg and (leg.path.surf or gate=="ChristmasPortalTrigger")) or gate=="ToSecretLair" or gate=="ToRoute1Cave" or gate=="TunnelEnter" or (gate=="ToShibuya" and expected=="Map2(Tunnel)")
         local attempts,retryAt=0,0
         local untilTime=os.clock()+120
         local stable,previous,previousRoot,previousMap
@@ -5031,6 +5091,10 @@ local function followMaps(path,dest,zone,heal,keepGoing)
             local reason="waiting for map"
             if map and map.Name==expected then
                 reason="waiting for transition"
+                if leg and leg.path.surf and not (player.Character and player.Character:GetAttribute("Surfing")==true) then
+                    notify("Enter Surf before travelling to "..leg.to)
+                    return false
+                end
                 if root and h and h.Health>0 and h.WalkSpeed>0 and not root.Anchored and not player:GetAttribute("InCutscene") and not loading then
                     if leg then
                         point=map
@@ -7690,6 +7754,8 @@ local destinations={
     ["Shibuya Sewers"]="Map2(DevilsSewer)",
     ["Dawn Island"]="Map3(DawnIsland)",
     ["Marine Ford"]="Map4(MarineOutpost)",
+    ["Christmas Island"]="Map(Christmas)",
+    ["Submarine Lab"]="Map3(SubmarineLab)",
 }
 local routeOptions={}
 for name in pairs(destinations) do table.insert(routeOptions,name) end

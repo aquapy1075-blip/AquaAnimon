@@ -10,7 +10,15 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.45**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.46**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## New-update farming compatibility
+
+**v2.2.46** labels Christmas snow patches using native `EncounterTables.Places`, so **Encounter Area → Christmas Island** matches **Catch Area → Christmas Island**. After arriving, use **Refresh Areas** if the island is not listed. Target Species reads the current wild pool and evolution families, including rare entries; fishing, fossil, quest/reset-only and raid-only units are not added as ordinary snow encounters. Game display names may differ from patch-note names.
+
+**Travel → Destination** adds **Christmas Island** and **Submarine Lab**, with gate paths read from native `PlaceConfig`. Christmas exits honor `CameFromMap` and the native default instead of pretending the return portal can choose any city. Submarine Lab travel requires entering Surf manually first; this update does not automate the submarine activity. Baratie remains an in-map Route 3 location, not an invented separate map. Auto NPC discovers nested `Trainers` folders on the current map, excludes battle-scene/unspawned copies, and keeps existing NPC labels and selections.
+
+Saved teams, macros, legacy farm-area labels and private webhook handling are unchanged. Fast Battle is unchanged. Krampus, presents, fishing, submarine minigames and starter/Black Leg reset automation are not included in this compatibility update.
 
 ## Fast Wild encounters and shiny notifications
 
