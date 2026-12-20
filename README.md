@@ -10,7 +10,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.47**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.48**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
 
 ## Faster flee presentation
 
@@ -21,6 +21,8 @@ On one live client, server-confirmed escape to `BattleOutroDone` measured about 
 ## Shiny catch selection and encounter webhook
 
 In **Auto Catch**, enable **Catch Selected Shinies Only**, then select **Shiny Species To Catch**. This global filter applies to automatic shiny catches, including raid drops and catches requested by Wild modes or Target Species. Selections are exact species (choose evolutions separately). An empty enabled filter catches none; the default disabled filter preserves the previous catch-all behavior. Unselected shinies pause for manual action instead of being attacked or discarded by active Wild modes. Existing capture toggles and horde manual-catch limitations still apply.
+
+**v2.2.48** adds **Shiny Select Area** above the species list. Each wild area shows its native encounter/evolution families plus **Cursed King** roaming (and its evolution); the story unlock is still required. Switching areas only changes the visible list/checkmarks. Editing or clearing one area's visible choices preserves hidden selections from other areas. **Other / Special** contains units absent from ordinary wild regions; **All Areas** provides the optional complete list. Existing shiny selections remain global and are not cleared by this update. The last viewed area is saved independently of farm/catch-area settings.
 
 **Battle → Discord Webhook • Shiny Encounter** now reports a confirmed shiny appearance, not a successful catch. It includes shiny horde members and unselected shinies, once per enemy, independent of the catch filter. Normal hordes do not produce this webhook. Enter the URL for the current session; the separate boss-rewards webhook is unchanged. No webhook URL is published or included in clipboard exports.
 

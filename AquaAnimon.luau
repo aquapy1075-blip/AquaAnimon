@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.47" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.47",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.48" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.48",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,13 +108,13 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.47",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.48",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
 trainers.coop={generation=0}
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
-    showDamage=true, catchOnce=false, fastBattle=true, shinyFilter=false, shinySpecies={}, wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0,
+    showDamage=true, catchOnce=false, fastBattle=true, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0,
     pawnAuto=false,pawnMode="Remote",pawnItems={},pawnRarities={"common","uncommon","rare","epic","legendary"},pawnQuantity=1,pawnReserve=0,pawnDone={},pawnLedger={},pawnRetryAfter=0,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
@@ -713,6 +713,37 @@ function trainers.shinyCatchAllowed(enemy)
     if not opt.shinyFilter then return true end
     local name=trainers.shinySpeciesName(enemy)
     return name~=nil and table.find(opt.shinySpecies or {},name)~=nil
+end
+function trainers.shinyAreaSpecies(catalog,names,area)
+    if area=="All Areas" then return table.clone(names) end
+    local entry=catalog.areas[area]
+    if entry then return table.clone(entry.species) end
+    if area~="Other / Special" then return {} end
+    local wild,result={},{}
+    for _,region in pairs(catalog.areas) do
+        for _,name in ipairs(region.species) do wild[name]=true end
+    end
+    for _,name in ipairs(names) do if not wild[name] then table.insert(result,name) end end
+    return result
+end
+function trainers.visibleShinySelections(saved,visible)
+    local selected,result={},{}
+    for _,name in ipairs(saved or {}) do selected[name]=true end
+    for _,name in ipairs(visible) do if selected[name] then table.insert(result,name) end end
+    return result
+end
+function trainers.mergeShinySelections(saved,visible,value)
+    local allowed,seen,result={},{},{}
+    for _,name in ipairs(visible) do allowed[name]=true end
+    for _,name in ipairs(saved or {}) do
+        if not allowed[name] and not seen[name] then seen[name]=true;table.insert(result,name) end
+    end
+    for key,item in pairs(value) do
+        local name=item==true and key or item
+        if allowed[name] and not seen[name] then seen[name]=true;table.insert(result,name) end
+    end
+    table.sort(result)
+    return result
 end
 function trainers.shinyCatchAction(action,rarity,enemy)
     if rarity=="shiny" and not trainers.shinyCatchAllowed(enemy) then return "protect" end
@@ -5085,15 +5116,29 @@ do
         end
     end
     table.sort(names)
-    shiny:Dropdown({Title="Shiny Species To Catch",Desc="Exact species only, across all maps. Select evolutions separately. An empty selection with the filter on catches none.",Values=names,Value=table.clone(opt.shinySpecies),Multi=true,AllowNone=true,Callback=function(value)
-        if type(value)~="table" then return end
-        local result={}
-        for key,item in pairs(value) do
-            local name=item==true and key or item
-            if seen[name] and not table.find(result,name) then table.insert(result,name) end
+    local areaOptions=table.clone(zones)
+    table.insert(areaOptions,"Other / Special")
+    table.insert(areaOptions,"All Areas")
+    if not table.find(areaOptions,opt.shinyArea) then opt.shinyArea=zoneFor(opt.area) or opt.zone end
+    if not table.find(areaOptions,opt.shinyArea) then opt.shinyArea=areaOptions[1] end
+    local visible=trainers.shinyAreaSpecies(trainers.catchCatalog,names,opt.shinyArea)
+    local picker,refreshing
+    shiny:Dropdown({Title="Shiny Select Area",Desc="Filters the list below, not your saved catches. Cursed King roaming is included in every wild area; its story unlock is still required.",Values=areaOptions,Value=opt.shinyArea,Multi=false,Callback=function(value)
+        local area=type(value)=="table" and value[1] or value
+        if not table.find(areaOptions,area) or area==opt.shinyArea then return end
+        opt.shinyArea=area
+        visible=trainers.shinyAreaSpecies(trainers.catchCatalog,names,area)
+        if picker then
+            refreshing=true
+            picker:Refresh(visible)
+            picker:Select(trainers.visibleShinySelections(opt.shinySpecies,visible))
+            refreshing=false
         end
-        table.sort(result)
-        opt.shinySpecies=result
+        pcall(saveConfig)
+    end})
+    picker=shiny:Dropdown({Title="Shiny Species To Catch",Desc="Species and evolutions in Shiny Select Area. Other areas' selections stay saved. Use Other / Special for non-wild units, or All Areas for the complete list.",Values=visible,Value=trainers.visibleShinySelections(opt.shinySpecies,visible),Multi=true,AllowNone=true,Callback=function(value)
+        if refreshing or type(value)~="table" then return end
+        opt.shinySpecies=trainers.mergeShinySelections(opt.shinySpecies,visible,value)
         pcall(saveConfig)
     end})
 end

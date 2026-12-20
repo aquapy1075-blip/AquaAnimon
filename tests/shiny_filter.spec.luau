@@ -6,7 +6,7 @@ return function(source)
     local factory=assert(loadstring([[return function()
         local opt={shinyFilter=false,shinySpecies={}}
         local trainers={shinyNamesById={[240]='Ice Dragon Captain',[264]='Ice Queen'}}
-    ]]..extract('shinySpeciesName')..'\n'..extract('shinyCatchAllowed')..'\n'..extract('shinyCatchAction')..[[
+    ]]..extract('shinySpeciesName')..'\n'..extract('shinyCatchAllowed')..'\n'..extract('shinyCatchAction')..'\n'..extract('shinyAreaSpecies')..'\n'..extract('visibleShinySelections')..'\n'..extract('mergeShinySelections')..'\n'..extract('buildCatchCatalog')..[[
         local function enemy(name,id)
             return {Name=name,GetAttribute=function(_,key) if key=='ScoutSpecies' then return id end end}
         end
@@ -44,5 +44,40 @@ return function(source)
     check(source:find('if readRarity()=="shiny" and not trainers.shinyCatchAllowed(enemy) then return false end',1,true)~=nil,'throw input guard rechecks live selection and shiny metadata')
     check(source:find('Catch Selected Shinies Only',1,true) and source:find('Shiny Species To Catch',1,true),'toggle and per-species selector exposed')
     check(extract('prepareConfigImport'):find('"shinySpecies"',1,true)~=nil,'import validates saved shiny selection as a string list')
+    local catalog=api.t.buildCatchCatalog({Places={
+        {name='Route 1',zones={'Grass'}},{name='Route 2',zones={'Beach'}},{name='Christmas Island',zones={'Snow'}},
+    },Tables={Grass={entries={{1}}},Beach={entries={{2}}},Snow={entries={{264}}}}},
+        {[1]={name='Grass Unit'},[2]={name='Beach Unit'},[264]={name='Ice Queen'},[119]={name='Cursed King',evolvesTo={{into=135}}},[135]={name='King of Curses'}})
+    local all={'Beach Unit','Cursed King','Grass Unit','Ice Queen','King of Curses','Raid Only'}
+    for _,area in ipairs(catalog.zones) do
+        local visible=api.t.shinyAreaSpecies(catalog,all,area)
+        check(table.find(visible,'Cursed King')~=nil,'Cursed King remains selectable in '..area)
+        check(table.find(visible,'King of Curses')~=nil,'roaming evolution remains selectable in '..area)
+        check(not table.find(visible,'Raid Only'),'raid-only units are not mislabeled as local wild')
+    end
+    local snow=api.t.shinyAreaSpecies(catalog,all,'Christmas Island')
+    check(#snow==3 and table.find(snow,'Ice Queen') and not table.find(snow,'Beach Unit'),'region list includes only local families and shared roaming')
+    table.insert(snow,'Mutation')
+    check(not table.find(catalog.areas['Christmas Island'].species,'Mutation'),'visible arrays never mutate shared catch catalog')
+    local special=api.t.shinyAreaSpecies(catalog,all,'Other / Special')
+    check(#special==1 and special[1]=='Raid Only','special category preserves access to raid/quest-only units')
+    local everywhere=api.t.shinyAreaSpecies(catalog,all,'All Areas')
+    check(#everywhere==#all and everywhere~=all,'all areas remains an optional complete-list view')
+    check(#api.t.shinyAreaSpecies(catalog,all,'Unknown')==0,'unknown region does not silently display every unit')
+    local saved={'Beach Unit','Cursed King','Ice Queen'}
+    local visible=api.t.shinyAreaSpecies(catalog,all,'Christmas Island')
+    local selected=api.t.visibleShinySelections(saved,visible)
+    check(#selected==2 and table.find(selected,'Cursed King') and table.find(selected,'Ice Queen'),'area switch shows checkmarks from global saved selections')
+    check(#saved==3,'viewing another area does not mutate saved selections')
+    local merged=api.t.mergeShinySelections(saved,visible,{'Cursed King'})
+    check(#merged==2 and table.find(merged,'Beach Unit') and table.find(merged,'Cursed King'),'editing snow preserves hidden Beach selection and selected Cursed King')
+    check(not table.find(merged,'Ice Queen'),'deselection applies to visible units')
+    merged=api.t.mergeShinySelections(saved,visible,{})
+    check(#merged==1 and merged[1]=='Beach Unit','clearing current area never clears hidden choices')
+    merged=api.t.mergeShinySelections(saved,visible,{['Ice Queen']=true,['Cursed King']=true,['Beach Unit']=true,Unknown=true})
+    check(#merged==3 and not table.find(merged,'Unknown'),'keyed callbacks are normalized and hidden/unknown injected options ignored')
+    merged=api.t.mergeShinySelections(saved,all,{})
+    check(#merged==0,'All Areas view can intentionally clear all selections')
+    check(source:find('Title="Shiny Select Area"',1,true)~=nil,'regional selector is exposed above shiny species')
     return {passed=checks}
 end
