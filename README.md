@@ -10,7 +10,13 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.50**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.51**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Post-Krampus Pawn Shop travel
+
+**v2.2.51** fixes Visit Pawn Shop getting stuck after Krampus with `Exit the current room first`. Native `InIndoorArea` also describes lighting regions such as **Christmas Cave**, even when `CurrentRoom` and `RestoreRoom` are empty. These regions are not Rooms with a door exit. Pawn Shop travel now resolves actual room names, exits real rooms through their native doors, and otherwise proceeds through the Christmas portal to Shibuya. Cave/indoor-lighting farm positions can also be saved and restored. It never forces indoor/battle flags off, and combat/cutscene guards remain in place.
+
+Hunt status now displays its actual latest blocker. A cleared co-op wait updates stale co-op text without overwriting a newer shop/travel status. Purchase selections, quantities, receipts, retry rules and partner readiness checks are unchanged.
 
 ## Auto Krampus and hop stop key
 

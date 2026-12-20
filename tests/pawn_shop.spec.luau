@@ -173,7 +173,7 @@ return function(source)
             GetAttribute=function(_,key)
                 if key=='CurrentMap' then return map.Name end
                 if key=='CurrentRoom' then if ctx.inside then return 'Room(PawnShop)' end return ctx.room or '' end
-                if key=='InIndoorArea' then return ctx.inside==true end
+                if key=='InIndoorArea' then return ctx.inside==true or ctx.lightingOnly==true end
                 if key=='Money' then return 1000 end
             end}
         local function currentMap() return map end
@@ -188,7 +188,7 @@ return function(source)
         local world={SharedRooms={}}
         local function halt() end
         trainers.pawnNote=function() end
-        ]]..extract('pawnInside')..'\n'..extract('pawnPlace')..'\n'..extract('pawnEnterGate')..'\n'..extract('pawnApproach')..'\n'..extract('pawnVisit')..[[
+        ]]..extract('pawnRoomName')..'\n'..extract('pawnInside')..'\n'..extract('pawnPlace')..'\n'..extract('pawnEnterGate')..'\n'..extract('pawnApproach')..'\n'..extract('pawnVisit')..[[
         return trainers.pawnVisit,Vector3,CFrame
     end]]))()
     ctx={events={}}
@@ -196,6 +196,8 @@ return function(source)
     local visitOk,visitMessage=visit(function() return true end)
     check(visitOk,'visit teleports to the Shibuya gate then to the NPC: '..tostring(visitMessage))
     check(table.concat(ctx.events,',')=='route-shibuya,shibuya,teleport-gate,teleport-npc,npc-shop-open','visit order is Shibuya route -> gate teleport -> native room entry -> NPC teleport -> shop UI, without walking')
+    ctx={events={},lightingOnly=true}
+    check(visitFactory(ctx)(function() return true end),'post-Krampus cave region can travel through map portal to Pawn Shop without a nonexistent room exit')
     ctx={events={},failTravel=true}
     check(not visitFactory(ctx)(function() return true end) and #ctx.events==1,'failed Shibuya travel never teleports to an unloaded entrance or NPC')
     local gateSection=extract('pawnEnterGate')

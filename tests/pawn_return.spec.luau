@@ -5,7 +5,7 @@ return function(source)
         return source:sub(first,assert(source:find('\nend',first,true))+3)
     end
     local code={}
-    for _,name in ipairs({'pawnFarmValid','pawnSaveFarm','pawnRestoreFarm','pawnResumeFarm'}) do table.insert(code,extract(name)) end
+    for _,name in ipairs({'pawnRoomName','pawnFarmValid','pawnSaveFarm','pawnRestoreFarm','pawnResumeFarm'}) do table.insert(code,extract(name)) end
     local factory=assert(loadstring([[return function(ctx)
         ctx.clock=0;ctx.pos=ctx.pos or 10;ctx.map=ctx.map or 'FarmMap';ctx.events={}
         local function event(s) table.insert(ctx.events,s) end
@@ -22,6 +22,7 @@ return function(source)
         end}
         player.GetAttribute=function(_,key)
             if key=='InIndoorArea' then return ctx.indoor end
+            if key=='CurrentRoom' then return ctx.room or (ctx.indoor and not ctx.lightingOnly and 'Room(PawnShop)' or nil) end
             if key=='InRaid' then return ctx.raid end
             if key=='InCutscene' then return ctx.cutscene end
         end
@@ -48,7 +49,7 @@ return function(source)
         trainers.pawnLeave=function(allowed)
             event('exit')
             if ctx.exitFailed or not allowed() then return false end
-            ctx.indoor=false;return true
+            ctx.indoor=false;ctx.room=nil;return true
         end
         ]]..table.concat(code,'\n')..[[
         return {t=trainers,opt=opt,player=player,game=game,
@@ -91,5 +92,9 @@ return function(source)
     check(api.t.pawnResumeFarm() and ctx.pos==10 and not api.t.pawn.farmReturn and not api.opt.pawnAuto,'return resumes independently of Auto Buy being disabled or stock already processed')
     local idle=extract('pawnIdle')
     check(assert(idle:find('trainers.pawnResumeFarm()',1,true))<assert(idle:find('not opt.pawnAuto',1,true)),'pending return is handled before stock/config eligibility checks')
+    ctx={indoor=true,lightingOnly=true};api=factory(ctx);api.save()
+    check(api.t.pawn.farmReturn~=nil,'farm snapshot is allowed in an indoor-lighting region without an actual room')
+    ctx.map='Map2(Shibuya)';ctx.pos=200
+    check(api.restore() and ctx.pos==10 and not api.t.pawn.farmReturn,'return confirmation accepts native indoor lighting at the saved cave position')
     return {passed=checks}
 end

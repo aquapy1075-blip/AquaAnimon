@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.50" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.50",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.51" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.51",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.50",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.51",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -5428,7 +5428,9 @@ end
 function trainers.coopNote(message)
     local c=trainers.coop
     if c.message==message then return end
+    local ownsStatus=status=="Co-op • "..tostring(c.message)
     c.message=message
+    if ownsStatus then say("Co-op • "..message) end
     if c.ui then pcall(function() c.ui:SetDesc(message) end) end
 end
 function trainers.coopSignature()
@@ -6365,6 +6367,7 @@ function trainers.hunt.setup()
     end
     local function log(msg,bad)
         H.message=msg
+        say(msg)
         trainers.debug("Hunt",msg,msg,bad)
     end
     local function waitUntil(test,seconds,valid)
@@ -7458,6 +7461,12 @@ function trainers.pawnWalk(position,arrived,allowed,seconds)
     hum:MoveTo(root.Position)
     return arrived()
 end
+function trainers.pawnRoomName()
+    for _,key in ipairs({"CurrentRoom","RestoreRoom"}) do
+        local name=player:GetAttribute(key)
+        if type(name)=="string" and name~="" then return name end
+    end
+end
 function trainers.pawnInside()
     return player:GetAttribute("CurrentMap")=="Map2(Shibuya)" and player:GetAttribute("CurrentRoom")=="Room(PawnShop)" and player:GetAttribute("InIndoorArea")==true
 end
@@ -7471,9 +7480,11 @@ function trainers.pawnPlace(position,lookAt)
     return true
 end
 function trainers.pawnLeave(allowed,seconds)
-    if not player:GetAttribute("InIndoorArea") and (player:GetAttribute("CurrentRoom") or "")=="" then return true end
+    if not allowed() or inBattle() or player:GetAttribute("InRaid") or player:GetAttribute("InCutscene") then return false end
+    local name=trainers.pawnRoomName()
+    -- Indoor lighting regions (including Christmas Cave) are not Rooms with door exits.
+    if not name then return true end
     local m=currentMap()
-    local name=player:GetAttribute("CurrentRoom")
     local room=at(m,"Rooms",name or "") or at(world,"SharedRooms",name or "")
     local exit=side.exit(room)
     local root=rig()
@@ -7483,7 +7494,7 @@ function trainers.pawnLeave(allowed,seconds)
     if not trainers.pawnPlace(pos,root.Position+root.CFrame.LookVector*10) then return false end
     local deadline=os.clock()+(seconds or 15)
     repeat
-        if not player:GetAttribute("InIndoorArea") and (player:GetAttribute("CurrentRoom") or "")=="" then return true end
+        if not trainers.pawnRoomName() then return true end
         if not allowed() then return false end
         task.wait(.15)
     until os.clock()>=deadline
@@ -7523,7 +7534,7 @@ function trainers.pawnApproach(allowed)
     return true
 end
 function trainers.pawnVisit(allowed)
-    if player:GetAttribute("InIndoorArea") and not trainers.pawnInside() then
+    if trainers.pawnRoomName() and not trainers.pawnInside() then
         if not trainers.pawnLeave(allowed,15) then return false,"Exit the current room first" end
     end
     if not currentMap() or currentMap().Name~="Map2(Shibuya)" then
@@ -7550,7 +7561,7 @@ end
 function trainers.pawnSaveFarm()
     local p=trainers.pawn
     local m=currentMap()
-    if p.farmReturn or not opt.farm or trainers.on or not m or not player.Character or player:GetAttribute("InIndoorArea") then return end
+    if p.farmReturn or not opt.farm or trainers.on or not m or not player.Character or trainers.pawnRoomName() then return end
     p.farmReturn={cf=player.Character:GetPivot(),map=m.Name,area=opt.area,job=game.JobId,character=player.Character}
 end
 function trainers.pawnRestoreFarm(priorityAllowed)
@@ -7563,7 +7574,7 @@ function trainers.pawnRestoreFarm(priorityAllowed)
             and not inBattle() and not player:GetAttribute("InRaid") and not recovery.running and not trainers.raidDrop and priorityAllowed()
     end
     if not allowed() then return false end
-    if player:GetAttribute("InIndoorArea") and not trainers.pawnLeave(allowed,15) then return false end
+    if trainers.pawnRoomName() and not trainers.pawnLeave(allowed,15) then return false end
     if not currentMap() or currentMap().Name~=home.map then
         trainers.pawnNote("Returning to farm map • "..home.map)
         local route=mapPath(home.map)
@@ -7573,14 +7584,14 @@ function trainers.pawnRestoreFarm(priorityAllowed)
     repeat
         if not allowed() then return false end
         local r,h=rig()
-        if currentMap() and currentMap().Name==home.map and not player:GetAttribute("InIndoorArea") and r and h and h.Health>0
+        if currentMap() and currentMap().Name==home.map and not trainers.pawnRoomName() and r and h and h.Health>0
             and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") then
             halt()
             player.Character:PivotTo(home.cf)
             r.AssemblyLinearVelocity=Vector3.zero
             r.AssemblyAngularVelocity=Vector3.zero
             task.wait(.3)
-            if allowed() and currentMap() and currentMap().Name==home.map and not player:GetAttribute("InIndoorArea")
+            if allowed() and currentMap() and currentMap().Name==home.map and not trainers.pawnRoomName()
                 and (player.Character:GetPivot().Position-home.cf.Position).Magnitude<6 then
                 p.farmReturn=nil
                 trainers.wild.session=nil
