@@ -10,7 +10,15 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.52**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.53**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Signature catches and ball priorities
+
+**v2.2.53** adds **Signature Mode** under **Wild Farm Modes**. It checks each enemy's actual rolled ability using the native Shiny Hunter classification, not merely the species' signature definition. Matching single enemies are **caught, never attacked**, even when **Weaken Before Catch** is enabled. Unknown ability metadata waits instead of authorizing Run. Modes combine with OR; a Signature found in a horde pauses for manual catching. Existing shiny-species protection still applies, including unselected shinies. Raid/trainer/event logic and saved teams/macros are unchanged.
+
+**Catch Ball** and **Shiny Catch Ball** now each select multiple allowed types with independent priority orders. The order paragraph shows the exact sequence. Use **move to first** to promote a selected type; repeating this arranges any order. Existing single-ball settings migrate to a one-entry list without adding rare balls. The first stocked type is used until empty, then the next selected type; an unselected ball is never substituted. Stock comes from the game's native complete inventory request and is invalidated after every throw. Missing/malformed inventory or all selected types exhausted pauses catching. Existing shiny one-attempt protection is unchanged; fallback does not grant extra shiny throws.
+
+Live read-only evidence: aquachillguy1's Wild Longnose exposed `ability=IronWall` (common), distinct from its species signature `SniperKing`; native inventory returned cell IDs and quantities. Positive Signature encounters and actual last-ball fallback have not yet been observed in a live updated controller. Offline tests cover classification, unknown metadata, horde protection, no-attack Signature catching, ordered fallback, inventory failures, legacy migration and priority UI edits.
 
 ## Healing from Krampus / cave lighting areas
 

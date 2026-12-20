@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.52" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.52",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.53" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.53",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,10 +108,10 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.52",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.53",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
-trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
+trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
 trainers.coop={generation=0}
 function trainers.currentRoomName()
     for _,key in ipairs({"CurrentRoom","RestoreRoom"}) do
@@ -123,7 +123,7 @@ local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchR
     showDamage=true, catchOnce=false, fastBattle=true, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0,
     pawnAuto=false,pawnMode="Remote",pawnItems={},pawnRarities={"common","uncommon","rare","epic","legendary"},pawnQuantity=1,pawnReserve=0,pawnDone={},pawnLedger={},pawnRetryAfter=0,
     huntKrampus=false,catchKrampus=true,KrampusLoader="1",
-    zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
+    zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catchCells={}, shinyCells={}, catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
     esp=false, names=true, health=true, dist=true, limit=350, custom=nil, color="Mint",
     cap=false, fps=60, background=false, bgfps=15, hide3d=false}
@@ -176,7 +176,7 @@ function trainers.wildModeDecision(modes,facts)
     end
     return unknown and "wait" or "run"
 end
-function trainers.wildMonFacts(mon,tags)
+function trainers.wildMonFacts(mon,tags,data)
     if type(mon)~="table" or type(mon.speciesId)~="number" or type(mon.name)~="string" then return {} end
     local facts={}
     if type(tags)=="table" then
@@ -189,11 +189,18 @@ function trainers.wildMonFacts(mon,tags)
         return type(item)=="string" and item~="" and item:lower()~="none"
     end
     facts["Item Mode"]=hasItem(mon.heldItem) or hasItem(mon.carriedItem)
+    local ability=mon.ability
+    local species=data and data.Anidex and data.Anidex[mon.speciesId]
+    local definition=data and data.Abilities and data.Abilities[ability]
+    if ability=="Signature" or (ability~=nil and species and ability==species.ability)
+        or (definition and definition.tier=="signature") then facts["Signature Mode"]=true
+    elseif type(ability)=="string" and ability~="" and species and definition
+        and type(definition.tier)=="string" then facts["Signature Mode"]=false end
     return facts
 end
 function trainers.wildGroupFacts(members,isHorde)
     local facts={["Horde Mode"]=isHorde and #members>=2 or false}
-    for _,label in ipairs({"Shiny Mode","Legend Mode","Item Mode"}) do
+    for _,label in ipairs({"Shiny Mode","Legend Mode","Signature Mode","Item Mode"}) do
         local found,unknown=false,#members==0
         for _,member in ipairs(members) do
             found=found or member[label]==true
@@ -202,6 +209,48 @@ function trainers.wildGroupFacts(members,isHorde)
         if found then facts[label]=true elseif not unknown then facts[label]=false end
     end
     return facts
+end
+function trainers.normalizeCatchCells(value,legacy,labels)
+    local result,seen={},{}
+    for _,id in ipairs(type(value)=="table" and value or {}) do
+        if type(id)=="string" and labels[id] and not seen[id] then
+            seen[id]=true;table.insert(result,id)
+        end
+    end
+    if #result==0 and labels[legacy] then table.insert(result,legacy) end
+    return result
+end
+function trainers.selectCatchCell(priority,counts)
+    if type(counts)~="table" then return nil,"Checking ball inventory" end
+    for _,id in ipairs(priority) do
+        local count=counts[id]
+        if type(count)~="number" or count~=count or count<0 then return nil,"Checking ball inventory" end
+        if count>0 then return id end
+    end
+    return nil,"Selected Catch Balls exhausted • catch paused"
+end
+function trainers.cellInventoryCounts(items,labels)
+    if type(items)~="table" then return end
+    local counts={}
+    for id in pairs(labels) do counts[id]=0 end
+    for _,item in pairs(items) do
+        if type(item)~="table" or type(item.id)~="string" then return end
+        if counts[item.id]~=nil then
+            local n=tonumber(item.quantity)
+            if not n or n~=n or n<0 or n==math.huge or n%1~=0 then return end
+            counts[item.id]+=n
+        end
+    end
+    return counts
+end
+function trainers.mergeCatchCells(previous,selected,order)
+    local result,seen={},{}
+    for _,list in ipairs({previous,order}) do
+        for _,id in ipairs(list) do
+            if selected[id] and not seen[id] then seen[id]=true;table.insert(result,id) end
+        end
+    end
+    return result
 end
 function trainers.coopFriendTarget(friends,peerId,placeId,jobId)
     for _,friend in ipairs(friends) do
@@ -324,7 +373,7 @@ function trainers.prepareConfigImport(document,current,userId)
         end
         if clean.custom~=nil then assert(type(clean.custom)=="string" and clean.custom:match("^%x%x%x%x%x%x$"),"Invalid custom color") end
         merged.custom=clean.custom
-        for _,key in ipairs({"rollAbilities","wildModes","raidTargets","dropTargets","pawnItems","pawnRarities","shinySpecies"}) do
+        for _,key in ipairs({"rollAbilities","wildModes","raidTargets","dropTargets","pawnItems","pawnRarities","shinySpecies","catchCells","shinyCells"}) do
             if merged[key]~=nil then assert(type(merged[key])=="table" and strings(merged[key]),"Invalid list: "..key) end
         end
         for _,key in ipairs({"npcChoices","targets"}) do
@@ -358,6 +407,9 @@ function trainers.prepareConfigImport(document,current,userId)
             end
         end
         merged.wildModes=trainers.normalizeWildModes(merged.wildModes)
+        -- Older exports have only the single-ball settings, not a priority list.
+        if clean.catchCells==nil then merged.catchCells={} end
+        if clean.shinyCells==nil then merged.shinyCells={} end
         merged.raidTargets=trainers.normalizeRaidTargets(merged.raidTargets)
         merged.paused=true
         return merged
@@ -837,6 +889,32 @@ local function cellAt(index)
         return u.X<v.X
     end)
     return slots[index]
+end
+function trainers.catchBall(isShiny)
+    local state=trainers.ballInventory
+    if not state then state={};trainers.ballInventory=state end
+    local now=os.clock()
+    if state.counts and now-state.at<=2 then
+        return trainers.selectCatchCell(isShiny and opt.shinyCells or opt.catchCells,state.counts)
+    end
+    if state.pending then
+        return nil,now-state.pending>10 and "Ball inventory timeout • catch paused" or "Checking ball inventory"
+    end
+    if now<(state.retryAt or 0) then return nil,"Ball inventory unavailable • retrying" end
+    local remote=at(game:GetService("ReplicatedStorage"),"Remotes","MenuRemotes","Menu_GetInventory")
+    if not remote or not remote:IsA("RemoteFunction") then return nil,"Ball inventory unavailable • catch paused" end
+    state.pending=now
+    task.spawn(function()
+        local ok,items=pcall(function() return remote:InvokeServer() end)
+        if not active or trainers.ballInventory~=state then return end
+        state.pending=nil
+        state.counts=nil
+        state.retryAt=os.clock()+2
+        if not ok or type(items)~="table" then return end
+        local counts=trainers.cellInventoryCounts(items,trainers.cellLabels)
+        if counts then state.counts,state.at=counts,os.clock() end
+    end)
+    return nil,"Checking ball inventory"
 end
 local digitOffsets={["6,6"]="0",["133,6"]="1",["207,6"]="2",["338,6"]="3",["455,6"]="4",["590,6"]="5",["6,145"]="6",["122,145"]="7",["261,145"]="8",["379,145"]="9"}
 local function movePP(v)
@@ -1592,9 +1670,6 @@ local function battleStep()
     if action=="protect" then say(not trainers.shinyCatchAllowed(enemy) and "Shiny not selected • attacks paused" or "Shiny • attacks paused"); return end
     if action=="catch" then
         say(wanted and "Catching "..enemy.Name or "Shiny • one catch attempt only")
-        local ball=rarity=="shiny" and opt.shinyCell or opt.catchCell
-        local ballName=trainers.cellLabels and trainers.cellLabels[ball]
-        if not ballName then say("Select a valid Catch Ball"); return end
         local previous=throwHistory[enemy]
         if previous then
             if not drop and (previous.shiny or rarity=="shiny") then
@@ -1621,7 +1696,7 @@ local function battleStep()
         if not remote or not remote:IsA("RemoteEvent") then say("Battle_ThrowBall unavailable"); return end
         if not canCatch() or not ready() then return end
         if pendingThrow and pendingThrow.enemy~=enemy then pendingThrow=nil end
-        if opt.weaken and wanted and rarity=="normal" and not visible(picker) then
+        if opt.weaken and wanted and rarity=="normal" and not trainers.wildSignatureCatch(enemy) and not visible(picker) then
             local hp,max=soften.hp(panel)
             if not hp or hp<=0 then say("Waiting for HP"); return end
             if not soften.state or soften.state.enemy~=enemy then
@@ -1631,7 +1706,8 @@ local function battleStep()
             if os.clock()<s.wait then return end
             if hp and hp*100>max*opt.catchHP then
                 local function guard()
-                    return opt.weaken and not paused and canCatch() and (drop or selected(enemy) or trainers.wildCatch(enemy)) and readRarity()=="normal"
+                    return opt.weaken and not paused and canCatch() and not trainers.wildSignatureCatch(enemy)
+                        and (drop or selected(enemy) or trainers.wildCatch(enemy)) and readRarity()=="normal"
                         and soften.hp(panel)==hp and not enemy:GetAttribute("BattleCaught")
                 end
                 local ok,handled=pcall(chooseSoftMove,b,panel,enemy,moves,s,hp,max,guard)
@@ -1640,6 +1716,9 @@ local function battleStep()
                 if not canCatch() then return end
             end
         end
+        local ball,reason=trainers.catchBall(rarity=="shiny")
+        if not ball then say(reason); return end
+        local ballName=trainers.cellLabels[ball]
         if not visible(picker) and not usable(at(b,"Buttons","Catch")) and not usable(at(moves,"BackBtn")) then
             say("Waiting to throw "..ballName)
             return
@@ -1648,6 +1727,7 @@ local function battleStep()
         pendingThrow={enemy=enemy,at=os.clock()}
         throwHistory[enemy]={at=pendingThrow.at,shiny=rarity=="shiny"}
         local ok,err=pcall(function() remote:FireServer(ball) end)
+        trainers.ballInventory=nil
         local record=getgenv().AquaCombatRecord
         if type(record)=="function" then pcall(record,remote.Name,ok,err,ball) end
         if not ok then throwHistory[enemy]=nil; pendingThrow=nil; say(ballName.." throw failed"); warn("[Aqua Catch] "..tostring(err)); return end
@@ -4823,7 +4903,7 @@ farm:Dropdown({Title="Wild Farm Modes",Desc="Multi-select OR: keep any matching 
     trainers.wild.session=nil
     trainers.held,trainers.alerted,trainers.sent,trainers.seenCount=nil,false,false,""
 end})
-farm:Paragraph({Title="Wild mode targets",Desc="Shiny/Legend modes auto-catch matching single enemies with your Catch Ball settings. Legend uses the game's Legendary tag. Item keeps enemies carrying loot or held equipment; enable Auto Battle to fight them. Horde requires multiple enemies. Protected horde targets pause for manual catching. Modes override Run from Hordes; trainer/raid/event battles are unchanged."})
+farm:Paragraph({Title="Wild mode targets",Desc="Shiny/Legend/Signature modes auto-catch matching single enemies. Signature uses the actual rolled ability and throws balls without attacking, even with Weaken enabled. Missing ability data waits. Legend uses the game's Legendary tag. Item keeps loot carriers for Auto Battle; Horde requires multiple enemies. Protected horde targets pause for manual catching. Modes combine with OR and override Run from Hordes; trainer/raid/event battles are unchanged."})
 do
     local picker,zone,refreshing,checkAt,last
     local function refresh(force)
@@ -5084,17 +5164,53 @@ do
         end
     end
     trainers.cellLabels=labels
-    shiny:Dropdown({Title="Shiny Catch Ball",Desc="Only for shiny encounters.",Values=names,Value=labels[opt.shinyCell],Multi=false,Callback=function(v)
-        local name=type(v)=="table" and v[1] or v
-        if ids[name] then opt.shinyCell=ids[name]; pcall(saveConfig) end
-    end})
-    shiny:Dropdown({Title="Catch Ball",Desc="Used for selected non-shiny species. No automatic substitution. Rare cells are consumed if selected.",Values=names,Value=labels[opt.catchCell],Multi=false,Callback=function(value)
-        local name=type(value)=="table" and value[1] or value
-        if ids[name] and opt.catchCell~=ids[name] then
-            opt.catchCell=ids[name]
+    local order={}
+    for _,name in ipairs(names) do table.insert(order,ids[name]) end
+    local function priorityUI(title,key,legacy)
+        opt[key]=trainers.normalizeCatchCells(opt[key],opt[legacy],labels)
+        local picker,promoter,refreshing
+        local function describe()
+            local lines={}
+            for i,id in ipairs(opt[key]) do table.insert(lines,i..". "..labels[id]) end
+            return #lines>0 and table.concat(lines," → ") or "No valid ball selected • catch paused"
+        end
+        local info=shiny:Paragraph({Title=title.." order",Desc=describe()})
+        local initial={}
+        for _,id in ipairs(opt[key]) do table.insert(initial,labels[id]) end
+        local function changed()
+            opt[legacy]=opt[key][1] or opt[legacy]
+            info:SetDesc(describe())
+            local selected={}
+            for _,id in ipairs(opt[key]) do table.insert(selected,labels[id]) end
+            refreshing=true
+            if picker then picker:Select(selected) end
+            if promoter then promoter:Refresh(selected);promoter:Select(selected[1]) end
+            refreshing=false
             pcall(saveConfig)
         end
-    end})
+        picker=shiny:Dropdown({Title=title,Desc="Use the first stocked ball; only switch when empty. Only selected types may be used, including rare balls.",Values=names,Value=initial,Multi=true,AllowNone=false,Callback=function(value)
+            if refreshing or type(value)~="table" then return end
+            local selected={}
+            for k,v in pairs(value) do
+                local id=ids[v==true and k or v]
+                if id then selected[id]=true end
+            end
+            local list=trainers.mergeCatchCells(opt[key],selected,order)
+            if #list==0 then changed();return end
+            opt[key]=list
+            changed()
+        end})
+        promoter=shiny:Dropdown({Title=title.." • move to first",Desc="Choose a selected ball to move it to priority 1. Repeat to arrange the order shown above.",Values=initial,Value=labels[opt[key][1]],Multi=false,Callback=function(value)
+            if refreshing then return end
+            local id=ids[type(value)=="table" and value[1] or value]
+            local index=id and table.find(opt[key],id)
+            if not index or index==1 then return end
+            table.remove(opt[key],index);table.insert(opt[key],1,id)
+            changed()
+        end})
+    end
+    priorityUI("Shiny Catch Ball","shinyCells","shinyCell")
+    priorityUI("Catch Ball","catchCells","catchCell")
 end
 toggle(shiny,"Weaken Before Catch","weaken","Normal targets only. Max damage must be below HP. Critical hits can KO. Retries missed catches.")
 slider(shiny,"Target HP (%)","catchHP",1,60)
@@ -8825,10 +8941,10 @@ function trainers.wildSnapshot(kind)
     local members,names={},{}
     local function add(mon)
         local ok,tags=pcall(state.data.TagsOf,mon)
-        local facts=trainers.wildMonFacts(mon,ok and tags or nil)
+        local facts=trainers.wildMonFacts(mon,ok and tags or nil,state.data)
         table.insert(members,facts)
-        if facts["Legend Mode"] or facts["Shiny Mode"] then
-            table.insert(names,(facts["Shiny Mode"] and "Shiny " or "Legend ")..tostring(mon.name))
+        if facts["Legend Mode"] or facts["Shiny Mode"] or facts["Signature Mode"] then
+            table.insert(names,(facts["Shiny Mode"] and "Shiny " or facts["Signature Mode"] and "Signature " or "Legend ")..tostring(mon.name))
         end
     end
     local enemy
@@ -8891,8 +9007,10 @@ function trainers.wildModeStep()
     halt()
     if paused or not ready() then return true end
     local signature=table.concat(opt.wildModes,"|")
+    local signatureMode=table.find(opt.wildModes,"Signature Mode")~=nil
     local session=state.session
-    if not session or session.signature~=signature or session.kind~=kind or session.decision~="keep" then
+    if not session or session.signature~=signature or session.kind~=kind or session.decision~="keep"
+        or (signatureMode and session.facts["Signature Mode"]==nil) then
         local ok,snapshot=pcall(trainers.wildSnapshot,kind)
         if not ok or not snapshot then
             say("Wild modes • checking encounter")
@@ -8905,7 +9023,7 @@ function trainers.wildModeStep()
         session.decision=trainers.wildModeDecision(opt.wildModes,session.facts)
         state.session=session
     end
-    if session.decision=="wait" then
+    if session.decision=="wait" or (signatureMode and session.facts["Signature Mode"]==nil) then
         say("Wild modes • waiting for encounter data")
         trainers.advanceBattle()
         return true
@@ -8926,8 +9044,9 @@ function trainers.wildModeStep()
                 and trainers.wildModeDecision(opt.wildModes,current.facts)=="run"
         end)
     end
-    if kind=="horde" and session.facts["Legend Mode"] and table.find(opt.wildModes,"Legend Mode") then
-        say("Horde • legend target, catch manually")
+    if kind=="horde" and ((session.facts["Legend Mode"] and table.find(opt.wildModes,"Legend Mode"))
+        or (session.facts["Signature Mode"] and table.find(opt.wildModes,"Signature Mode"))) then
+        say("Horde • protected target, catch manually")
         trainers.hordeAlert(session.names)
         return true
     end
@@ -8939,6 +9058,12 @@ function trainers.wildCatch(enemy)
         or session.decision~="keep" or session.model~=enemy then return false end
     return (table.find(opt.wildModes,"Shiny Mode")~=nil and session.facts["Shiny Mode"]==true)
         or (table.find(opt.wildModes,"Legend Mode")~=nil and session.facts["Legend Mode"]==true)
+        or (table.find(opt.wildModes,"Signature Mode")~=nil and session.facts["Signature Mode"]==true)
+end
+function trainers.wildSignatureCatch(enemy)
+    local session=trainers.wild.session
+    return trainers.wildCatch(enemy) and table.find(opt.wildModes,"Signature Mode")~=nil
+        and session.facts["Signature Mode"]==true
 end
 function trainers.hordeCheck(fx)
     if not fx.active() then return "wait" end

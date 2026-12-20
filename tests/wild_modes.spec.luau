@@ -1,12 +1,12 @@
 -- Pass the controller source; no Roblox client or controller startup is needed.
 return function(source)
-    local labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}
+    local labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}
     local function extract(name)
         local first=assert(source:find("function trainers."..name.."(",1,true),name)
         local last=assert(source:find("\nend",first,true),name.." end")
         return source:sub(first,last+3)
     end
-    local pieces={"local trainers={wild={labels={\"Shiny Mode\",\"Legend Mode\",\"Item Mode\",\"Horde Mode\"}}}"}
+    local pieces={"local trainers={wild={labels={\"Shiny Mode\",\"Legend Mode\",\"Signature Mode\",\"Item Mode\",\"Horde Mode\"}}}"}
     for _,name in ipairs({"normalizeWildModes","wildModeDecision","wildMonFacts","wildGroupFacts"}) do
         table.insert(pieces,extract(name))
     end
@@ -17,10 +17,10 @@ return function(source)
         checks+=1
         assert(value,message)
     end
-    for selected=0,15 do
+    for selected=0,31 do
         local modes={}
         for i,label in ipairs(labels) do if bit32.band(selected,2^(i-1))~=0 then table.insert(modes,label) end end
-        for observed=0,15 do
+        for observed=0,31 do
             local facts={}
             for i,label in ipairs(labels) do facts[label]=bit32.band(observed,2^(i-1))~=0 end
             local expected=selected==0 and "off" or (bit32.band(selected,observed)~=0 and "keep" or "run")
@@ -41,6 +41,23 @@ return function(source)
     check(facts["Shiny Mode"]==false and facts["Legend Mode"]==false and facts["Item Mode"]==false,"ordinary encounter")
     check(helpers.wildMonFacts({},{})["Item Mode"]==nil,"incomplete payload is unknown, not itemless")
     check(helpers.wildMonFacts(normal,nil)["Legend Mode"]==nil,"missing tag metadata waits")
+    local data={Anidex={[160]={ability="SniperKing"}},Abilities={IronWall={tier="common"},OtherSignature={tier="signature"}}}
+    local mon={speciesId=160,name="Longnose",ability="IronWall"}
+    check(helpers.wildMonFacts(mon,{},data)["Signature Mode"]==false,"live Longnose IronWall sample is not species signature SniperKing")
+    mon.ability="Signature"
+    check(helpers.wildMonFacts(mon,{},data)["Signature Mode"]==true,"native Signature sentinel")
+    mon.ability="SniperKing"
+    check(helpers.wildMonFacts(mon,{},data)["Signature Mode"]==true,"actual rolled ability equals species signature")
+    mon.ability="OtherSignature"
+    check(helpers.wildMonFacts(mon,{},data)["Signature Mode"]==true,"signature tier is recognized")
+    for _,ability in ipairs({false,"","Unknown",12}) do
+        mon.ability=ability
+        check(helpers.wildMonFacts(mon,{},data)["Signature Mode"]==nil,"unknown ability waits: "..tostring(ability))
+    end
+    mon.ability=nil
+    check(helpers.wildMonFacts(mon,{},data)["Signature Mode"]==nil,"species signature definition alone never proves the actual roll")
+    check(helpers.wildGroupFacts({{["Signature Mode"]=false},{}},true)["Signature Mode"]==nil,"missing horde member ability prevents fleeing")
+    check(helpers.wildGroupFacts({{["Signature Mode"]=true},{}},true)["Signature Mode"]==true,"any confirmed signature protects the horde")
     check(helpers.wildMonFacts(normal,{"legendary"})["Legend Mode"]==true,"game Legendary tag")
     check(helpers.wildMonFacts(normal,{"mythic"})["Legend Mode"]==false,"Mythic is not silently treated as Legendary")
     check(helpers.wildMonFacts(normal,{"shiny"})["Shiny Mode"]==true,"shiny tag")
@@ -60,7 +77,7 @@ return function(source)
     check(group["Horde Mode"] and group["Shiny Mode"],"aggregate any shiny in a horde")
     check(helpers.wildGroupFacts({facts},true)["Horde Mode"]==false,"one foe is not a horde")
     check(helpers.wildGroupFacts({facts,{}},true)["Item Mode"]==nil,"unknown group member cannot cause a false rejection")
-    local runtime={extract("wildModeActive"),extract("wildModeStep"),extract("wildCatch"),extract("skipHorde")}
+    local runtime={extract("wildModeActive"),extract("wildModeStep"),extract("wildCatch"),extract("wildSignatureCatch"),extract("skipHorde")}
     local factory=assert(loadstring([[return function(ctx)
         local trainers,opt,player=ctx.trainers,ctx.opt,ctx.player
         local paused=false
@@ -157,6 +174,24 @@ return function(source)
     ctx.attrs.BattleKind="wild";ctx.opt.wildModes={"Shiny Mode"};t.wild.session=nil
     t.shinyCatchAllowed=function() return true end
     check(not t.wildModeStep() and t.wildCatch(ctx.model),"selected shiny still reaches the normal catch path")
+    ctx.opt.shinyFilter=false;ctx.opt.wildModes={"Signature Mode"};t.wild.session=nil
+    ctx.facts={["Signature Mode"]=true,["Shiny Mode"]=false}
+    check(not t.wildModeStep() and t.wildCatch(ctx.model),"signature mode catches matching single enemies without species selection")
+    check(t.wildSignatureCatch(ctx.model) and not t.wildSignatureCatch({}),"only the accepted signature target bypasses weakening")
+    check(source:find('rarity=="normal" and not trainers.wildSignatureCatch(enemy) and not visible(picker)',1,true)~=nil,"Signature Mode never attacks to weaken, even when Weaken is enabled")
+    ctx.attrs.BattleKind="horde";t.wild.session=nil
+    local alerts=ctx.alerts
+    check(t.wildModeStep() and ctx.alerts==alerts+1,"signature horde pauses for manual catching")
+    ctx.attrs.BattleKind="wild";t.wild.session=nil;ctx.facts={}
+    local before=ctx.runs
+    check(t.wildModeStep() and ctx.runs==before,"missing signature roll waits instead of running")
+    t.wild.session=nil;ctx.facts={["Signature Mode"]=false};ctx.beforeEscape={["Signature Mode"]=true}
+    check(t.wildModeStep() and ctx.escapeBlocked and ctx.runs==before,"late signature metadata cancels a pending flee")
+    ctx.opt.wildModes={"Signature Mode","Item Mode"};t.wild.session=nil
+    ctx.facts={["Item Mode"]=true}
+    check(t.wildModeStep() and ctx.runs==before,"Item OR match cannot authorize an attack while signature metadata is missing")
+    ctx.facts={["Signature Mode"]=true,["Item Mode"]=true,["Shiny Mode"]=false}
+    check(not t.wildModeStep() and t.wildSignatureCatch(ctx.model),"cached OR keep refreshes missing signature data and switches to catch without attacking")
     local escapeFactory=assert(loadstring([[return function(ctx)
         local paused=false
         local pg=ctx.pg
@@ -202,5 +237,5 @@ return function(source)
     check(ui.continued==1,"continue the Run confirmation dialogue")
     ui.ready=false;ui.clicks={};escape("test")
     check(#ui.clicks==0,"no UI input while not ready")
-    return {passed=checks,modeCombinations=256}
+    return {passed=checks,modeCombinations=1024}
 end
