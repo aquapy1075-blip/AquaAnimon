@@ -188,7 +188,7 @@ return function(source)
         local world={SharedRooms={}}
         local function halt() end
         trainers.pawnNote=function() end
-        ]]..extract('pawnRoomName')..'\n'..extract('pawnInside')..'\n'..extract('pawnPlace')..'\n'..extract('pawnEnterGate')..'\n'..extract('pawnApproach')..'\n'..extract('pawnVisit')..[[
+        ]]..extract('currentRoomName')..'\n'..extract('pawnRoomName')..'\n'..extract('pawnInside')..'\n'..extract('pawnPlace')..'\n'..extract('pawnEnterGate')..'\n'..extract('pawnApproach')..'\n'..extract('pawnVisit')..[[
         return trainers.pawnVisit,Vector3,CFrame
     end]]))()
     ctx={events={}}

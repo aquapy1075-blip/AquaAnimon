@@ -7,6 +7,8 @@ return function(source)
         local last=assert(source:find('\nend',first,true))
         return source:sub(first,last+3)
     end
+    local helperFirst=assert(source:find('function trainers.currentRoomName(',1,true))
+    local roomHelper=source:sub(helperFirst,assert(source:find('\nend',helperFirst,true))+3)
     local full=assert(loadstring('local recovery={}\n'..extract('full')..'\nreturn recovery.full'))()
     local function party() return {{hp=20,maxHp=20,moves={{pp=5,maxPp=5},{pp=10,maxPp=10}}}} end
     check(full(party()),'full HP and PP accepted')
@@ -60,7 +62,9 @@ return function(source)
         local world={SharedRooms={['Room(AniCenter)']={Nurse={HumanoidRootPart=nurse,ClickDetector=detector},AniDoor=door}},FindFirstChild=function() return nil end}
         local player={Character={GetPivot=function() return cf(root.Position.X) end}}
         player.GetAttribute=function(_,name)
-            if name=='InIndoorArea' then return ctx.indoor end
+            if name=='InIndoorArea' then return ctx.indoor or ctx.regionLighting end
+            if name=='CurrentRoom' then return ctx.room or (ctx.indoor and 'Room(AniCenter)' or nil) end
+            if name=='RestoreRoom' then return ctx.restoreRoom end
             if name=='CurrentMap' then return ctx.currentMap end
             if name=='InRaid' then return ctx.raid end
         end
@@ -115,7 +119,7 @@ return function(source)
             return {Status='success',ComputeAsync=function() end,GetWaypoints=function() return {{Position=vec(ctx.indoor and (ctx.full and 1000 or 1032) or 0)}} end,Destroy=function() end}
         end}
         local Enum={PathStatus={Success='success'},PathWaypointAction={Jump='jump'}}
-        ]]..extract('nurseRefused')..'\n'..extract('settleNurse')..'\n'..extract('directNurse')..'\n'..extract('perform')..'\n'..extract('run')..[[
+        ]]..roomHelper..'\n'..extract('nurseRefused')..'\n'..extract('settleNurse')..'\n'..extract('directNurse')..'\n'..extract('perform')..'\n'..extract('run')..[[
         return {run=function() return recovery.run(ctx.hunt and function() return true end or nil,ctx.hunt and function() return ctx.full end or nil) end,recovery=recovery}
     end]]))()
     local function index(events,name)
@@ -177,6 +181,22 @@ return function(source)
     check(api.run() and #ctx.events==0,'already full outdoors does not enter nurse house unnecessarily')
     ctx={hunt=true,enabled=false,walkSpeed=60};api=factory(ctx)
     check(api.run(),'raid healing runs with farm Auto Heal off and normalizes indoor walk speed')
+    ctx={hunt=true,regionLighting=true};api=factory(ctx)
+    check(api.run() and index(ctx.events,'entrance') and index(ctx.events,'healed') and index(ctx.events,'home'),'post-Krampus cave lighting does not block AniCenter entry, confirmed healing and exact return')
+    check(ctx.regionLighting==true and not ctx.indoor and api.recovery.visit==nil,'return accepts the native cave lighting flag without forcing it off')
+    ctx={hunt=true,regionLighting=true,neverHeal=true};api=factory(ctx)
+    check(not api.run() and ctx.indoor and not index(ctx.events,'home'),'lighting-region fix cannot bypass full HP/PP verification')
+    ctx={hunt=true,regionLighting=true,full=true};api=factory(ctx)
+    check(api.run() and ctx.clicks==0 and #ctx.events==0,'already full in a cave lighting region skips nurse like other map areas')
+    ctx={hunt=true,regionLighting=true,noRoute=true};api=factory(ctx)
+    check(api.run() and index(ctx.events,'direct-nurse') and index(ctx.events,'home'),'cave without streamed center retains direct nurse flow and saved return')
+    ctx={hunt=true,startInside=true,regionLighting=true};api=factory(ctx)
+    check(api.run() and index(ctx.events,'exit'),'leaving nurse into an indoor-lighting region does not wait forever for InIndoorArea=false')
+    ctx={hunt=true,room='Room(Other)',regionLighting=true};api=factory(ctx)
+    check(not api.run() and ctx.clicks==0 and not index(ctx.events,'entrance'),'a real non-nurse CurrentRoom still blocks healing')
+    ctx={hunt=true,restoreRoom='Room(Other)',noRoute=true};api=factory(ctx)
+    check(not api.run() and not index(ctx.events,'direct-nurse'),'RestoreRoom also blocks the direct fallback from another actual room')
+    check(not extract('perform'):find('SetAttribute',1,true),'heal never clears native room, indoor or raid flags')
 
     local prepareFirst=assert(source:find('local function prepare(b,profile,valid',1,true))
     local prepare=source:sub(prepareFirst,assert(source:find('function H.pick',prepareFirst,true))-1)
@@ -184,7 +204,7 @@ return function(source)
     local updateFirst=assert(source:find('local function update()',1,true))
     local update=source:sub(updateFirst)
     check(update:find('if recovery.running then return end',1,true)<update:find('if trainers.hunt.tick()',1,true),'heal owns movement before hunt, dialogue and farming updates')
-    check(update:find('if not player:GetAttribute("InIndoorArea") and (not recovery.home',1,true)~=nil,'never record the shared nurse room as an outdoor return position')
+    check(update:find('if not trainers.currentRoomName() and (not recovery.home',1,true)~=nil,'actual room metadata excludes nurse rooms while preserving cave-area return positions')
     check(not extract('perform'):find('directHeal',1,true),'no remote-only heal fallback outside a real AniCenter visit')
     check(not extract('perform'):find('followMaps(',1,true),'healing outbound and return never visit a chain of map gates')
     check(not update:find('staying inside; toggle Auto Heal',1,true),'raid errors never demand the unrelated farm Auto Heal toggle')

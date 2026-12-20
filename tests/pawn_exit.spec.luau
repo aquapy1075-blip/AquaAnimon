@@ -23,7 +23,7 @@ return function(source)
             if not ctx.noClear then ctx.attrs.CurrentRoom=nil;ctx.attrs.RestoreRoom=nil end
             return true
         end
-    ]]..extract('pawnRoomName')..'\n'..extract('pawnLeave')..[[
+    ]]..extract('currentRoomName')..'\n'..extract('pawnRoomName')..'\n'..extract('pawnLeave')..[[
         return {t=trainers,leave=function() return trainers.pawnLeave(function() return ctx.allowed~=false end,.3) end}
     end]]))()
     local checks=0

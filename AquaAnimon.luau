@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.51" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.51",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.52" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.52",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,11 +108,17 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.51",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.52",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
 trainers.coop={generation=0}
+function trainers.currentRoomName()
+    for _,key in ipairs({"CurrentRoom","RestoreRoom"}) do
+        local name=player:GetAttribute(key)
+        if type(name)=="string" and name~="" then return name end
+    end
+end
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false, fastBattle=true, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0,
     pawnAuto=false,pawnMode="Remote",pawnItems={},pawnRarities={"common","uncommon","rare","epic","legendary"},pawnQuantity=1,pawnReserve=0,pawnDone={},pawnLedger={},pawnRetryAfter=0,
@@ -6042,7 +6048,7 @@ function recovery.perform(huntValid,huntCheck)
     end
     if not origin or not root or not allowed() then return end
     local alreadyFull=recovery.confirmed(huntCheck)
-    if alreadyFull and not player:GetAttribute("InIndoorArea") then
+    if alreadyFull and not trainers.currentRoomName() then
         trainers.debug("Heal","full","Party already recovered")
         if home and home.cf and (root.Position-home.cf.Position).Magnitude>15 then
             if not allowed() then return false end
@@ -6061,7 +6067,15 @@ function recovery.perform(huntValid,huntCheck)
     local function inside()
         local r=rig()
         local nurse=roomParts()
-        return player:GetAttribute("InIndoorArea")==true and r and nurse and (r.Position-nurse.Position).Magnitude<160
+        local name=trainers.currentRoomName()
+        return (not name or name=="Room(AniCenter)") and player:GetAttribute("InIndoorArea")==true and r and nurse and (r.Position-nurse.Position).Magnitude<160
+    end
+    local function outsideRoom()
+        return not trainers.currentRoomName() and not inside()
+    end
+    if not inside() and trainers.currentRoomName() then
+        trainers.debug("Heal","other-room","Exit the current room before healing",true)
+        return false,"Exit the current room before healing"
     end
     -- Caves have no streamed outdoor AniCenter. Keep the original shared-nurse
     -- visit there; requiring a door in an unloaded map can never succeed.
@@ -6114,10 +6128,6 @@ function recovery.perform(huntValid,huntCheck)
         return not arrived or arrived()
     end
     if not inside() then
-        if player:GetAttribute("InIndoorArea") then
-            trainers.debug("Heal","other-room","Exit the current room before healing",true)
-            return false
-        end
         phase("finding entrance")
         local m=currentMap()
         local entrance=m and healDoor(m)
@@ -6206,10 +6216,10 @@ function recovery.perform(huntValid,huntCheck)
     if inside() then
         if not door then return false end
         phase("leaving AniCenter")
-        if not walkTo(door.Position,function() return not player:GetAttribute("InIndoorArea") end,30) then
-            if player:GetAttribute("InIndoorArea") then return false end
+        if not walkTo(door.Position,outsideRoom,30) then
+            if not outsideRoom() then return false end
         end
-        if not waitFor(function() return not player:GetAttribute("InIndoorArea") end,20) then return false end
+        if not waitFor(outsideRoom,20) then return false end
         if not waitFor(function() local r,h=rig(); return r and h and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") end,15) then return false end
     end
     if not home then
@@ -6224,7 +6234,7 @@ function recovery.perform(huntValid,huntCheck)
     trainers.debug("Heal","back","Returning to "..home.zone)
     if not home.cf or not allowed() then return false end
     player.Character:PivotTo(home.cf)
-    if not waitFor(function() local r=rig(); return r and (r.Position-home.cf.Position).Magnitude<15 and not player:GetAttribute("InIndoorArea") end,8) then return false,"Direct return position not confirmed" end
+    if not waitFor(function() local r=rig(); return r and (r.Position-home.cf.Position).Magnitude<15 and not trainers.currentRoomName() end,8) then return false,"Direct return position not confirmed" end
     if huntValid then return recovery.confirmed(huntCheck) end
     recovery.checkAt=nil
     recovery.home=nil
@@ -6237,7 +6247,7 @@ function recovery.run(huntValid,huntCheck)
     if recovery.running or inBattle() or player:GetAttribute("InRaid")==true then return false end
     local owner=huntValid and "raid" or "farm"
     if not recovery.visit or recovery.visit.owner~=owner then
-        local home=not player:GetAttribute("InIndoorArea") and {cf=player.Character:GetPivot(),zone=player:GetAttribute("CurrentMap")} or nil
+        local home=not trainers.currentRoomName() and {cf=player.Character:GetPivot(),zone=player:GetAttribute("CurrentMap")} or nil
         recovery.visit={owner=owner,home=home}
     end
     recovery.running=true
@@ -7386,7 +7396,7 @@ local function travelHeal()
         return active and not paused and not inBattle() and not player:GetAttribute("InRaid") and root and h and h.Health>0
     end
     if not allowed() then notify("Finish battle or resume first."); return end
-    if player:GetAttribute("InIndoorArea") then
+    if trainers.currentRoomName() then
         local nurse=at(world,"SharedRooms","Room(AniCenter)","Nurse","HumanoidRootPart")
         local root=rig()
         if #path==0 and nurse and (nurse.Position-root.Position).Magnitude<250 then
@@ -7462,10 +7472,7 @@ function trainers.pawnWalk(position,arrived,allowed,seconds)
     return arrived()
 end
 function trainers.pawnRoomName()
-    for _,key in ipairs({"CurrentRoom","RestoreRoom"}) do
-        local name=player:GetAttribute(key)
-        if type(name)=="string" and name~="" then return name end
-    end
+    return trainers.currentRoomName()
 end
 function trainers.pawnInside()
     return player:GetAttribute("CurrentMap")=="Map2(Shibuya)" and player:GetAttribute("CurrentRoom")=="Room(PawnShop)" and player:GetAttribute("InIndoorArea")==true
@@ -9434,14 +9441,14 @@ local function update()
             if recovery.last and os.clock()-recovery.last<30 then say("Auto Heal • cooldown"); return end
             local m=currentMap()
             if not m then return end
-            if player:GetAttribute("InIndoorArea") then
+            if trainers.currentRoomName() then
                 local nurse=at(world,"SharedRooms","Room(AniCenter)","Nurse","HumanoidRootPart")
                 if not nurse then
                     trainers.debug("Heal","indoor-wait","Waiting for AniCenter nurse",true)
                     return
                 end
             end
-            if not player:GetAttribute("InIndoorArea") and (not recovery.home or (not recovery.home.inTransit and recovery.home.zone~=m.Name)) then
+            if not trainers.currentRoomName() and (not recovery.home or (not recovery.home.inTransit and recovery.home.zone~=m.Name)) then
                 recovery.home={cf=player.Character:GetPivot(),zone=m.Name}
             end
             if recovery.home then
@@ -9459,7 +9466,7 @@ local function update()
             return
         end
         local m=currentMap()
-        if m and not root.Anchored and not player:GetAttribute("InIndoorArea") and not player:GetAttribute("InCutscene") then
+        if m and not root.Anchored and not trainers.currentRoomName() and not player:GetAttribute("InCutscene") then
             recovery.home={cf=player.Character:GetPivot(),zone=m.Name,sea=player.Character:GetAttribute("Surfing")==true}
         end
     end

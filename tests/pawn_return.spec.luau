@@ -5,7 +5,7 @@ return function(source)
         return source:sub(first,assert(source:find('\nend',first,true))+3)
     end
     local code={}
-    for _,name in ipairs({'pawnRoomName','pawnFarmValid','pawnSaveFarm','pawnRestoreFarm','pawnResumeFarm'}) do table.insert(code,extract(name)) end
+    for _,name in ipairs({'currentRoomName','pawnRoomName','pawnFarmValid','pawnSaveFarm','pawnRestoreFarm','pawnResumeFarm'}) do table.insert(code,extract(name)) end
     local factory=assert(loadstring([[return function(ctx)
         ctx.clock=0;ctx.pos=ctx.pos or 10;ctx.map=ctx.map or 'FarmMap';ctx.events={}
         local function event(s) table.insert(ctx.events,s) end

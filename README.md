@@ -10,7 +10,13 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.51**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.52**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Healing from Krampus / cave lighting areas
+
+**v2.2.52** extends actual-room detection to raid and farm healing. `InIndoorArea=true` alone no longer causes an endless `Exit the current room before healing` retry when standing in Christmas Cave after Krampus. Healing can enter the native AniCenter, confirm every party member's HP/PP, leave the real room and restore the saved cave position even if the area's indoor-lighting flag stays true. Real `CurrentRoom` / `RestoreRoom` values still block healing from unrelated rooms; the direct shared-nurse fallback cannot bypass that guard. Already-full teams in non-room cave regions do not make an unnecessary nurse trip. Native room/indoor flags are never forced off.
+
+This is distinct from team validation: logs showing `lineup submitted` and `battle active` prove those earlier attempts entered the lobby. The partner's reported v2.2.51 loop was failing at the subsequent healing step, not at saved-team lookup. Saved teams and macros are unchanged. Simulated healing/room regression tests pass; the fix has not been verified on the partner's machine.
 
 ## Post-Krampus Pawn Shop travel
 
