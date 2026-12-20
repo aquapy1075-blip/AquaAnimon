@@ -75,7 +75,7 @@ return function(source)
         check(readerApi.combat(),boss.." uses the same active RaidFx lifetime")
     end
 
-    local target=section("    local function raidTarget(valid)","    local timer=page:Paragraph(")
+    local target=section("    local function raidTarget(valid)","    local timer=trainers.statusChannel(")
     local targetFactory=assert(loadstring([[return function(ctx,rules)
         local H={}
         local trainers={remoteRaidAvailability=rules.remoteRaidAvailability,

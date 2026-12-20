@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.53" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.53",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.54" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.54",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.53",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.54",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -573,6 +573,24 @@ opt.raidTargets=trainers.normalizeRaidTargets(opt.raidTargets)
 if opt.coopRole~="Host" and opt.coopRole~="Member" then opt.coopRole="Off" end
 if opt.coopPeerId<0 or opt.coopPeerId%1~=0 or opt.coopPeerId==player.UserId then opt.coopPeerId=0 end
 local status,prevStatus="Ready",""
+trainers.statusBoard={fields={},times={}}
+function trainers.statusChannel(key,initial)
+    local board=trainers.statusBoard
+    if initial~=nil then board.fields[key]=initial end
+    return {SetDesc=function(_,message)
+        if board.fields[key]~=message then board.fields[key]=message;board.times[key]=os.clock() end
+    end}
+end
+function trainers.formatStatusBoard(snapshot)
+    local lines={"Now: "..(snapshot.paused and "Paused • F8 to resume" or snapshot.activity),"Location: "..snapshot.location}
+    table.insert(lines,"Co-op: "..snapshot.coop)
+    table.insert(lines,"Hunt note: "..snapshot.hunt)
+    if snapshot.heal then table.insert(lines,"Heal: "..snapshot.heal) end
+    if snapshot.shop then table.insert(lines,"Shop note: "..snapshot.shop) end
+    local events={}
+    for _,entry in ipairs(snapshot.events) do table.insert(events,entry) end
+    return table.concat(lines,"\n"),table.concat(events,"\n")
+end
 local conns={}
 local function connect(event,cb) table.insert(conns,event:Connect(cb)) end
 local function say(s) status=s end
@@ -4271,6 +4289,12 @@ function drops.inspect(x)
     if not part then return end
     local v=obj
     local event,loot,label,known
+    local folder=obj.Parent
+    if not prompt and obj:IsA("Model") and obj.Name=="Present" and folder and folder.Name=="Present Spawn"
+        and folder.Parent and folder.Parent.Name=="Map(Christmas)" then
+        if os.clock()<(drops.presentBlockedUntil or 0) then return end
+        event,known,label=true,true,"Christmas Present"
+    end
     while v and v~=world do
         local name=v.Name:lower():gsub("%W","")
         if name=="npcs" or name=="sharedrooms" or name=="battlescenes" or name=="rooms" or name=="shootingstar"
@@ -4302,6 +4326,22 @@ function drops.inspect(x)
     end
     local title=label or (hint and hint.ObjectText~="" and hint.ObjectText) or obj.Name
     return {part=part,obj=obj,input=x,prompt=prompt,title=title,auto=not not (known or loot or pickup)}
+end
+function drops.presentSummary()
+    local map=at(world,"Maps","Map(Christmas)") or at(world,"Map(Christmas)")
+    local folder=map and map:FindFirstChild("Present Spawn")
+    if not folder then return "Christmas Presents: map/spots not loaded" end
+    local activeCount,spots=0,0
+    for _,model in ipairs(folder:GetChildren()) do
+        if model:IsA("Model") and model.Name=="Present" then
+            spots+=1
+            local input=model:FindFirstChildWhichIsA("ClickDetector")
+            if input and input.MaxActivationDistance>0 then activeCount+=1 end
+        end
+    end
+    local blocked=os.clock()<(drops.presentBlockedUntil or 0)
+    return "Christmas Presents: "..activeCount.." collectible / "..spots.." loaded spots"
+        ..(blocked and " • inventory full, retry later" or "")
 end
 function drops.lair(map)
     if not map then return end
@@ -4471,7 +4511,7 @@ env.AquaAnimonClose=unload
 trainers.bindFastWildIntro()
 trainers.bindFastFlee()
 env.AquaAnimonStatus=function()
-    return {build=trainers.version,battleEnabled=opt.battle,autoHeal=opt.autoHeal,slot=opt.healSlot,npc=trainers.on,healPending=recovery.pending,healing=recovery.locked,status=status,focus=trustedFocus(),inputReady=ready(),paused=paused,chosen=tostring(chosenCell),pending=pendingThrow~=nil,picker=visible(mainUI("AniCellSelect_Ui")),coopRole=opt.coopRole,coopPeer=opt.coopPeerName,coopStatus=trainers.coop.message}
+    return {build=trainers.version,battleEnabled=opt.battle,autoHeal=opt.autoHeal,slot=opt.healSlot,npc=trainers.on,healPending=recovery.pending,healing=recovery.locked,status=status,overview=trainers.statusBoard.snapshot,focus=trustedFocus(),inputReady=ready(),paused=paused,chosen=tostring(chosenCell),pending=pendingThrow~=nil,picker=visible(mainUI("AniCellSelect_Ui")),coopRole=opt.coopRole,coopPeer=opt.coopPeerName,coopStatus=trainers.coop.message}
 end
 win:OnDestroy(stop)
 menuFrame=win.UIElements.Main
@@ -4643,6 +4683,66 @@ function side.setup(page)
     if event then connect(event.OnClientEvent,side.receive) end
     side.refresh()
 end
+function drops.presentReceipt(kind,mask)
+    if type(mask)~="number" then return end
+    if kind=="full" then
+        drops.presentBlockedUntil=os.clock()+60
+        trainers.statusBoard.fields.presentReceipt="Inventory full (server confirmed)"
+    elseif kind=="collect" then
+        drops.presentBlockedUntil=nil
+        trainers.statusBoard.fields.presentReceipt="Present collected (server confirmed)"
+    elseif kind=="santa" then
+        trainers.statusBoard.fields.presentReceipt="Santa refreshed present availability"
+    end
+end
+function trainers.statusRefresh()
+    local board=trainers.statusBoard
+    local fields=board.fields
+    local now=os.clock()
+    local function note(key,value)
+        local age=board.times[key] and now-board.times[key]
+        return tostring(value or "Waiting for update")..(age and age>=15 and " ("..math.floor(age).."s ago)" or "")
+    end
+    local hunt=opt.huntGiant or opt.huntDabura or opt.huntKrampus or opt.huntRaid or opt.huntNote or opt.huntStar
+    local coop=opt.coopRole=="Off" and "Off" or opt.coopRole.." @"..tostring(opt.coopPeerName).." • "..note("coop",trainers.coop.message or fields.coop)
+    local heal
+    if recovery.retry then
+        heal=(recovery.phase or "Recovery").." • retry in "..math.max(0,math.ceil(recovery.retry.at-now)).."s"
+    elseif recovery.running or recovery.pending or recovery.locked then heal=recovery.phase or "Pending" end
+    local pawn=trainers.pawn
+    local rs=game:GetService("ReplicatedStorage")
+    local activeEvent=tostring(world:GetAttribute("ActiveEvent") or "")
+    local eventId=activeEvent:lower():gsub("%W","")
+    local current=status
+    if recovery.running then current=recovery.phase or "Healing"
+    elseif pawn and pawn.busy then current=pawn.message or "Pawn Shop processing" end
+    local events={
+        "World event: "..(activeEvent~="" and activeEvent or "not reported"),
+        "Death Note: "..((eventId=="deathnote" or world:FindFirstChild("DeathNoteEventFX")) and "observed" or "not observed"),
+        "Comet Shower: "..((eventId=="starstudent" or eventId=="cometshower" or eventId=="cometstar" or world:FindFirstChild("StarEventFX")) and "observed" or "not observed"),
+        "Meteor Crash: "..tostring(fields.meteor or "Checking"),
+        "Ancient Giant: "..tostring(fields.giant or "Checking"),
+        "Snowfall (Route 1): "..((eventId=="snowfall" or rs:FindFirstChild("SnowfallEventAssets")) and "observed" or "not observed"),
+        "Santa Flyover: "..((eventId=="santa" or rs:FindFirstChild("SantaEventAssets")) and "observed" or "not observed"),
+        drops.presentSummary(),
+    }
+    if fields.presentReceipt then table.insert(events,"Last gift update: "..fields.presentReceipt) end
+    local snapshot={activity=current,paused=paused,location=tostring(player:GetAttribute("CurrentMap") or "Loading"),
+        coop=coop,hunt=hunt and note("hunt",trainers.hunt.message or fields.hunt) or "Off",
+        heal=heal,shop=pawn and (pawn.busy or opt.pawnAuto) and note("shop",pawn.message or fields.shop) or nil,events=events}
+    local activity,eventText=trainers.formatStatusBoard(snapshot)
+    board.snapshot=snapshot
+    if board.activityUI then board.activityUI:SetDesc(activity) end
+    if board.eventsUI then board.eventsUI:SetDesc(eventText) end
+end
+do
+    local overview=win:Tab({Title="Overview",Icon="eye"})
+    trainers.statusBoard.activityUI=overview:Paragraph({Title="Live status",Desc="Starting • current activity, co-op, hunt and recovery appear here"})
+    trainers.statusBoard.eventsUI=overview:Paragraph({Title="World & events",Desc="Checking native event state"})
+    overview:Paragraph({Title="Reading this panel",Desc="Now is the current activity or blocker. Hunt/Shop notes are the latest subsystem updates; older notes show their age. Other tabs contain settings, not duplicate status panels. Right Shift: menu • F8: pause • F6: stop Auto Hop."})
+    local receipt=at(game:GetService("ReplicatedStorage"),"Remotes","ChristmasRemotes","ChristmasPresent_State")
+    if receipt then connect(receipt.OnClientEvent,drops.presentReceipt) end
+end
 local farm=win:Tab({Title="Farming",Icon="leaf"})
 local npcPage=win:Tab({Title="Trainers",Icon="users"})
 local chat=win:Tab({Title="Battle",Icon="swords"})
@@ -4665,7 +4765,8 @@ do
     end)
     toggle(events,"Auto Death Note","huntNote","Travel to Shibuya, collect the book and fight. Highest priority.")
     toggle(events,"Auto Comet Shower","huntStar","Travel to Route 1 and collect comets. Takes priority over Meteor Crash and Giant.")
-    toggle(events,"Auto Collect Events","eventAuto","Teleport to nearby event drops and interact. Waits during battles, dialogue and travel.")
+    toggle(events,"Auto Collect Events","eventAuto","Collect nearby event drops, including active Christmas Presents on the loaded island. Waits during battles, dialogue and travel; no automatic gift purchases or opening.")
+    events:Paragraph({Title="Christmas events",Desc="Santa Flyover refreshes Christmas Presents on Christmas Island. Auto Collect Events uses only present spots the game enables for your account. Snowflakes are Wild reward currency, not ground pickups: the native seasonal reward table lists 10–20 on Christmas Island, or 10 in Route 1 during Snowfall. Reward eligibility is controlled by the game. View availability in Overview; existing Wild modes still decide whether to catch, fight or run."})
 end
 local arcade=win:Tab({Title="Arcade",Icon="gamepad-2"})
 local esp=win:Tab({Title="Player ESP",Icon="eye"})
@@ -6774,8 +6875,8 @@ function trainers.hunt.setup()
         if not result then return nil,"Raid state or boss ID not ready; retrying" end
         return result.key
     end
-    local timer=page:Paragraph({Title="Ancient Giant",Desc="Waiting for Dawn Island"})
-    local info=page:Paragraph({Title="Hunt status",Desc="Idle"})
+    local timer=trainers.statusChannel("giant","Waiting for Dawn Island")
+    local info=trainers.statusChannel("hunt","Idle")
     local function describe(ui,msg) pcall(function() ui:SetDesc(msg) end) end
     function H.recoveryStatus(message)
         H.message=message
@@ -6799,7 +6900,7 @@ function trainers.hunt.setup()
     button(page,"Apply Raid Partner","Both accounts must be Roblox friends with joins enabled. No cloud, cookies or external server required.",function()
         trainers.coopApplyPartner(trainers.coop.candidate or opt.coopPeerName)
     end)
-    trainers.coop.ui=page:Paragraph({Title="Co-op status",Desc=opt.coopRole=="Off" and "Co-op disabled" or (opt.coopRole.." • @"..opt.coopPeerName)})
+    trainers.coop.ui=trainers.statusChannel("coop",opt.coopRole=="Off" and "Co-op disabled" or (opt.coopRole.." • @"..opt.coopPeerName))
     page:Paragraph({Title="Co-op lobby timing",Desc="Member readies after finding Host and its own lineup. Host waits for that exact Member to Ready. If the game's lobby timer gets too low, leave and retry together. Friends presence may lag by about 30 seconds; only Host enables server hopping."})
     trainers.coopBind()
     for _,boss in ipairs({"Dabura","Krampus","Raid","Giant"}) do
@@ -6822,7 +6923,7 @@ function trainers.hunt.setup()
                 local map=workspace:GetAttribute("MeteorCrashMap")
                 return map and map~="" and "ACTIVE" or "INACTIVE"
             end
-            local eventInfo=page:Paragraph({Title="Meteor Crash",Desc=eventText()})
+            local eventInfo=trainers.statusChannel("meteor",eventText())
             H.refreshMeteor=function() describe(eventInfo,eventText()) end
             connect(workspace:GetAttributeChangedSignal("MeteorCrashMap"),function()
                 H.meteorRound=H.meteorRound+1
@@ -7885,7 +7986,7 @@ function trainers.pawnSetup()
         end
     end
     table.sort(p.labels)
-    p.ui=trainers.pawnPage:Paragraph({Title="Pawn Shop status",Desc=opt.pawnAuto and "Enabled • waiting for bosses/events to finish; processed stock waits for reset" or "Disabled • selected purchases only; Deals are never sold"})
+    p.ui=trainers.statusChannel("shop",opt.pawnAuto and "Enabled • waiting for bosses/events to finish; processed stock waits for reset" or "Disabled • selected purchases only; Deals are never sold")
     toggle(trainers.pawnPage,"Auto Buy Pawn Shop","pawnAuto","Only after enabled bosses/events are unavailable, before Auto Hop. Purchases cost Berry.")
     trainers.pawnPage:Dropdown({Title="Pawn Shop Buy Mode",Values={"Remote","Visit Pawn Shop"},Value=opt.pawnMode,Multi=false,Callback=function(value)
         local mode=type(value)=="table" and value[1] or value
@@ -9634,6 +9735,11 @@ connect(UIS.WindowFocused,function() if active then performance(false) end end)
 connect(Run.PreSimulation,movement)
 connect(Run.Heartbeat,function()
     local now=os.clock()
+    if active and now>=(trainers.statusBoard.nextAt or 0) then
+        trainers.statusBoard.nextAt=now+.5
+        local ok,err=pcall(trainers.statusRefresh)
+        if not ok then trainers.debug("Status","refresh",tostring(err)) end
+    end
     if active and loaded and now-(trainers.savedAt or 0)>=5 then
         trainers.savedAt=now
         local ok=pcall(saveConfig)
@@ -9671,5 +9777,5 @@ connect(Run.Heartbeat,function()
     running=false
 end)
 env.AquaAnimonBoot=nil
-print("[Aqua] "..trainers.version.." • 14 tabs ready • Boss Hunt",opt.zone,table.concat(species(opt.zone),", "),table.concat(picks(),", "))
+print("[Aqua] "..trainers.version.." • 15 tabs ready • Overview",opt.zone,table.concat(species(opt.zone),", "),table.concat(picks(),", "))
 

@@ -22,7 +22,7 @@ return function(source)
     check(table.concat(helpers.pawnBulkItems(all,{'rare','legendary'},definitions,true),',')=='A,C,D,E','Select All is sorted, deduplicated and idempotent')
     local factory=assert(loadstring([[return function(ctx,bulk)
         local opt=ctx.opt
-        local trainers={pawnBulkItems=bulk}
+        local trainers={pawnBulkItems=bulk,statusChannel=function() return {} end}
         local page={}
         trainers.pawnPage=page
         page.Paragraph=function() return {} end

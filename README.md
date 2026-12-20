@@ -10,7 +10,17 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.53**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.54**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Overview and Christmas pickups
+
+**v2.2.54** puts **Overview** first. Two cards group current activity/location, co-op role/partner, the latest hunt/shop notes, healing phase/retry countdown, boss timers and world events. Separate Hunt status, Co-op status, Pawn Shop status, Ancient Giant timer and Meteor Crash cards no longer scatter across settings tabs; their existing writers feed central channels instead. **Now** shows the current activity/blocker (or pause); older subsystem notes show their age. Running healing/shop operations take precedence over stale hunt notes. Refresh is isolated from the farming scheduler and performs no remote requests. Existing settings, priorities, saved profiles, macros and private webhook configuration are unchanged.
+
+**Auto Collect Events** / **Event ESP** now recognize the exact native `Map(Christmas)/Present Spawn/Present` models. Only account-enabled native ClickDetectors are eligible; masked-out spots, starter props, shops and similarly named objects elsewhere are excluded. Existing battle/dialogue/travel guards and local-map collection behavior remain. Native `ChristmasPresent_State` receipts confirm collection or a full inventory; a full bag backs off for a minute instead of repeatedly clicking. No auto-purchase, opening, Snowflake spending or automatic new travel is added. Overview distinguishes collectible presents from total loaded spots and reports unstreamed spots as unknown, not zero.
+
+The native Christmas configs also define **Santa Flyover**, which refreshes present availability, and **Snowfall** in Route 1. **Snowflakes** are seasonal Wild reward currency, not a ground pickup: the native reward table lists 10–20 on Christmas Island and 10 in Route 1 during Snowfall; actual reward eligibility is server-controlled. Existing Wild catch/fight/run filters remain unchanged, so enabling Auto Collect Events does not silently enable a Snowflake battle farm. Overview shows observed world IDs/assets, not a claim that rewards have been received.
+
+Read-only live inspection found **3 enabled presents among 11 loaded spots** on aquachillguy1's Christmas Island. The updated overview and actual auto-collection have not yet been verified in a live reloaded controller; offline regression tests cover centralized state, stale/disabled notes, gift scope, native visibility, acknowledgements, full-bag backoff and unloaded maps.
 
 ## Signature catches and ball priorities
 
