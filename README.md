@@ -10,7 +10,13 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.48**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.49**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Faster hop retries
+
+**v2.2.49** reduces ordinary retry backoff from 10/20/40/60 seconds to **1/2/4/8 seconds**, capped at eight. Explicit rejected/full targets advance after **0.15 seconds** instead of one second. The initial teleport observation loop returns after 0.5 seconds instead of three; the pending request and late-failure listener remain active, so this does not fire duplicate teleports. Server-list requests poll every 0.1 seconds with a ten-second timeout instead of fifteen seconds.
+
+HTTP 429 and teleport Flooded/throttling errors use a separate 30–120 second backoff; numeric server `Retry-After` headers can extend that wait. HTTP 429 does not trigger another transport request, and Cancel/pressing Hop does not bypass an active rate limit. The existing 60-second confirmation window for an accepted Roblox teleport is unchanged. Boss/event/shop priorities, co-op partner checks, two-slot Host selection and Member follow behavior are unchanged. These changes reduce script-side waiting, not Roblox loading or network transit time.
 
 ## Faster flee presentation
 

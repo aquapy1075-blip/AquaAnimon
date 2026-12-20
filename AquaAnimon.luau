@@ -38,8 +38,8 @@ assert(game.GameId == 9936837729, "Only available in Anímon")
 do
     local env=getgenv()
     local boot=env.AquaAnimonBoot
-    if type(boot)=="table" and boot.build=="v2.2.48" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.48",at=os.clock()}
+    if type(boot)=="table" and boot.build=="v2.2.49" and os.clock()-boot.at<150 then return end
+    env.AquaAnimonBoot={build="v2.2.49",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -108,7 +108,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.48",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.49",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Item Mode","Horde Mode"}}
@@ -5652,8 +5652,14 @@ function trainers.coopTick()
     trainers.coopNote("Together in server • "..opt.coopRole.." • @"..opt.coopPeerName)
     return false
 end
-function trainers.hopRetryDelay(failures)
-    return math.min(60,10*2^math.min(3,math.max(0,failures-1)))
+function trainers.hopSlowReason(reason)
+    local text=tostring(reason or ""):lower()
+    return text:find("429",1,true)~=nil or text:find("flood",1,true)~=nil or text:find("throttl",1,true)~=nil
+        or text:find("too many requests",1,true)~=nil or text:find("too many teleport",1,true)~=nil
+end
+function trainers.hopRetryDelay(failures,reason)
+    if trainers.hopSlowReason(reason) then return math.min(120,30*2^math.min(2,math.max(0,failures-1))) end
+    return math.min(8,2^math.min(3,math.max(0,failures-1)))
 end
 function trainers.hopNote(message)
     say(message)
@@ -5663,7 +5669,10 @@ end
 function trainers.scheduleHopRetry(auto,reason)
     if not active then return end
     trainers.hopFailures=(trainers.hopFailures or 0)+1
-    local delay=trainers.hopRetryDelay(trainers.hopFailures)
+    local delay=trainers.hopRetryDelay(trainers.hopFailures,reason)
+    delay=math.max(delay,(trainers.hopRateLimitUntil or 0)-os.clock())
+    delay=math.ceil(delay)
+    if trainers.hopSlowReason(reason) then trainers.hopRateLimitUntil=os.clock()+delay end
     trainers.hopRetry={auto=auto,at=os.clock()+delay,reason=reason}
     if auto then trainers.hunt.next=os.clock()+delay;trainers.hunt.wantHop=nil end
     trainers.hopNote("Hop • "..tostring(reason).." • retry in "..delay.."s")
@@ -5694,6 +5703,13 @@ function trainers.fetchHopServers(url,serial)
                         local decoded,value=pcall(function() return http:JSONDecode(response.Body) end)
                         if decoded and type(value)=="table" and type(value.data)=="table" then return value end
                         failure="request returned invalid server data"
+                    elseif status==429 then
+                        local retryAfter=30
+                        for key,value in pairs(type(response.Headers)=="table" and response.Headers or {}) do
+                            if tostring(key):lower()=="retry-after" then retryAfter=math.max(30,tonumber(value) or 30) end
+                        end
+                        trainers.hopRateLimitUntil=os.clock()+retryAfter
+                        error("HTTP 429 • server list rate limited",0)
                     else failure="HTTP "..tostring(status or "unknown") end
                 else failure=tostring(response):sub(1,120) end
             end
@@ -5704,8 +5720,8 @@ function trainers.fetchHopServers(url,serial)
         done=true
     end)
     trainers.hopFetch=thread
-    local deadline=os.clock()+15
-    while not done and active and (trainers.hopSerial or 0)==serial and os.clock()<deadline do task.wait(.25) end
+    local deadline=os.clock()+10
+    while not done and active and (trainers.hopSerial or 0)==serial and os.clock()<deadline do task.wait(.1) end
     if trainers.hopFetch==thread then trainers.hopFetch=nil end
     if not done and type(task.cancel)=="function" then pcall(task.cancel,thread) end
     if not active or (trainers.hopSerial or 0)~=serial then return nil,"cancelled" end
@@ -5757,6 +5773,10 @@ function trainers.hopTick()
 end
 function trainers.hop(auto)
     if trainers.hopPending then return false end
+    if os.clock()<(trainers.hopRateLimitUntil or 0) then
+        if not trainers.hopRetry then trainers.scheduleHopRetry(auto,"HTTP 429 • server list rate limited") end
+        return false
+    end
     if trainers.hopRetry and os.clock()<trainers.hopRetry.at then
         if auto then trainers.hunt.next=trainers.hopRetry.at end
         return false
@@ -5820,7 +5840,7 @@ function trainers.hop(auto)
             local conn=service.TeleportInitFailed:Connect(function(who,result,msg,place,options)
                 if who==player and place==game.PlaceId and (not options or options.ServerInstanceId=="" or options.ServerInstanceId==id) then
                     if tostring(result):find("IsTeleporting",1,true) then processing=true
-                    else failed=true;pending.failed=tostring(msg) end
+                    else failed=true;pending.failed=tostring(result).." • "..tostring(msg) end
                     trainers.debug("Travel","hop"..attempt,tostring(result).." • "..tostring(msg),true)
                 end
             end)
@@ -5829,8 +5849,8 @@ function trainers.hop(auto)
             trainers.hopPending=pending
             local ok,err=pcall(function() service:TeleportToPlaceInstance(game.PlaceId,id,player) end)
             if not ok and tostring(err):lower():find("previous teleport",1,true) then processing=true end
-            local deadline=os.clock()+3
-            while active and ok and not failed and not processing and os.clock()<deadline do task.wait(.25) end
+            local deadline=os.clock()+.5
+            while active and ok and not failed and not processing and os.clock()<deadline do task.wait(.05) end
             if not active or (trainers.hopSerial or 0)~=serial then
                 conn:Disconnect()
                 if trainers.hopPending==pending then trainers.hopPending=nil end
@@ -5844,13 +5864,15 @@ function trainers.hop(auto)
             if trainers.hopPending==pending then trainers.hopPending=nil end
             opt.huntVisited[id]=os.time()
             if not ok then trainers.debug("Travel","hop"..attempt,tostring(err),true) end
-            task.wait(1)
+            local reason=pending.failed or tostring(err)
+            if trainers.hopSlowReason(reason) then trainers.scheduleHopRetry(auto,reason);return end
+            task.wait(.15)
         end
         trainers.scheduleHopRetry(auto,"Could not join another server")
     end)
     return true
 end
-button(travelPage,"Hop Server","Join a different public server. Automatically retries temporary failures with backoff.",function() trainers.hop(false) end)
+button(travelPage,"Hop Server","Fast retries: 1–8s after ordinary failures; explicit rejected targets move on after 0.15s. Rate limits and pending Roblox teleports are still respected.",function() trainers.hop(false) end)
 button(travelPage,"Cancel Hop Retry","Stop scheduled hop retries. A teleport already processing in Roblox may still complete.",function() trainers.cancelHop() end)
 function trainers.bossTravel(giant)
     if paused or opt.fly or inBattle() or player:GetAttribute("InRaid") then notify("Resume, turn off Fly and finish battle first."); return end
