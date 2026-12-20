@@ -10,7 +10,13 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.44**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F8** pauses, and **End** unloads. Current build: **v2.2.45**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Fast Wild encounters and shiny notifications
+
+**v2.2.45** extends **Fast Battle** to shorten the actual automatic Wild entry/reveal cutscene, rather than only the waiting camera. It preserves the native reveal/completion callbacks and server handoff; shiny/item checks still precede Run/catch decisions. Manual, trainer, raid, horde and special-story intros remain unchanged. Turning Fast Battle off delegates to the original presentation, and unloading restores the native functions. On one live client, encounter start to visible battle buttons measured about 9.8 seconds before and 5.4–5.6 seconds with the new adapter; these are sample timings, not guaranteed rates.
+
+In **Battle → Discord Webhook • Shiny Caught**, optionally enter a webhook URL for the current session. It sends once per enemy only after `BattleCaught` confirms a shiny capture, including manually caught horde members. Encountering a shiny or a protected horde does not send a webhook. Horde warnings remain local only. The separate boss rewards webhook is unchanged; URLs are not published or included in clipboard exports.
 
 ## Automation priority
 
