@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.62",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.63",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.62",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.63",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -876,16 +876,34 @@ function trainers.shinyCatchAction(action,rarity,enemy)
     if rarity=="shiny" and not trainers.shinyCatchAllowed(enemy) then return "protect" end
     return action
 end
+local function hordeModels()
+    local ok,fx=pcall(function()
+        return require(at(game:GetService("ReplicatedStorage"),"Modules","BattleGuiModules","HordeFx"))
+    end)
+    if not ok or type(fx)~="table" or type(fx.member)~="function" then return nil end
+    local models={}
+    for slot=1,12 do
+        local ok2,mon,model=pcall(fx.member,slot)
+        if not ok2 then return nil end
+        if mon==nil and model==nil then break end
+        if model then table.insert(models,model) end
+    end
+    return models
+end
 local function selectedInGroup()
-    for _,m in ipairs(world:GetChildren()) do
-        if m:GetAttribute("BattleOwner")==player.UserId and not m:GetAttribute("BattleFainted") and selected(m) then return true end
+    local models=hordeModels()
+    if not models then return false end
+    for _,m in ipairs(models) do
+        if not m:GetAttribute("BattleFainted") and selected(m) then return true end
     end
     return false
 end
 local function groupRarity(panel)
+    local models=hordeModels()
+    if not models then return "unknown" end
     local count,unknown=0,false
-    for _,m in ipairs(world:GetChildren()) do
-        if m:IsA("Model") and m:GetAttribute("BattleOwner")==player.UserId and not m:GetAttribute("BattleFainted") then
+    for _,m in ipairs(models) do
+        if not m:GetAttribute("BattleFainted") then
             local r=identify(m,panel)
             if r=="shiny" then return "shiny" end
             if r~="normal" or m:GetAttribute("BattleEnding") then unknown=true end

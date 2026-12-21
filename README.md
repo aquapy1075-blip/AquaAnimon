@@ -10,7 +10,11 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.62**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.63**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Horde target detection fix
+
+**v2.2.63** fixes Auto Battle pausing on a horde whose enemies do not match Target Species when your own active Animon has a targeted species name. Horde target and shiny/rarity checks now read the game's real `HordeFx` member models instead of scanning every workspace model owned by the player. A horde that actually contains a selected species or shiny still pauses for manual catching; your own active Animon and fainted horde members no longer count. If `HordeFx` is unavailable, target detection fails safe without scanning workspace allies. Verified live on `v2.2.62`: a Pirate Hunter horde was paused because the player's own lead `King of Curses` was matched against `Target Species → Route 2`.
 
 ## Multi-slot Auto Heal
 
