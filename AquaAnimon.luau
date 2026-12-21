@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.64",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.65",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.64",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.65",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -200,6 +200,7 @@ function trainers.wildMonFacts(mon,tags,data)
     local facts={}
     if type(tags)=="table" then
         facts["Legend Mode"]=table.find(tags,"legendary")~=nil
+            or table.find(tags,"mythic")~=nil or table.find(tags,"limited")~=nil
         facts["Shiny Mode"]=table.find(tags,"shiny")~=nil
     end
     if mon.shiny==true or mon.isShiny==true then facts["Shiny Mode"]=true

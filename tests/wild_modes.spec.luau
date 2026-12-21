@@ -59,7 +59,15 @@ return function(source)
     check(helpers.wildGroupFacts({{["Signature Mode"]=false},{}},true)["Signature Mode"]==nil,"missing horde member ability prevents fleeing")
     check(helpers.wildGroupFacts({{["Signature Mode"]=true},{}},true)["Signature Mode"]==true,"any confirmed signature protects the horde")
     check(helpers.wildMonFacts(normal,{"legendary"})["Legend Mode"]==true,"game Legendary tag")
-    check(helpers.wildMonFacts(normal,{"mythic"})["Legend Mode"]==false,"Mythic is not silently treated as Legendary")
+    check(helpers.wildMonFacts(normal,{"mythic"})["Legend Mode"]==true,"Mythic counts as Legend Mode")
+    check(helpers.wildMonFacts(normal,{"limited"})["Legend Mode"]==true,"Limited counts as Legend Mode")
+    for _,tags in ipairs({{"mythic"},{"limited"},{"mythic","limited"},{"legendary","prerelease"}}) do
+        local legendFacts=helpers.wildMonFacts(normal,tags)
+        check(helpers.wildModeDecision({"Legend Mode"},legendFacts)=="keep","expanded legend tags never flee")
+        local hordeFacts=helpers.wildGroupFacts({facts,legendFacts},true)
+        check(hordeFacts["Legend Mode"]==true,"expanded legend tags protect horde")
+    end
+    check(helpers.wildMonFacts(normal,{"prerelease","event"})["Legend Mode"]==false,"other tags do not imply legend")
     check(helpers.wildMonFacts(normal,{"shiny"})["Shiny Mode"]==true,"shiny tag")
     for _,item in ipairs({"Haki","ShadowCell"}) do
         local mon=table.clone(normal); mon.heldItem=item
