@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.68",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.69",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.68",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.69",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -5916,7 +5916,7 @@ local function followMaps(path,dest,zone,heal,keepGoing)
         local outbound=gate=="Conductor"
         local train=outbound or gate=="WaPieceGreeter"
         local ticket=outbound and "Wa Piece Train -> Route 2" or "Wa Piece Train -> Shibuya Station"
-        local confirmTransition=train or (leg and (leg.path.surf or gate=="ChristmasPortalTrigger")) or gate=="ToSecretLair" or gate=="ToRoute1Cave" or gate=="TunnelEnter" or (gate=="ToShibuya" and expected=="Map2(Tunnel)")
+        local confirmTransition=leg~=nil
         local attempts,retryAt=0,0
         local untilTime=os.clock()+120
         local stable,previous,previousRoot,previousMap
@@ -9627,7 +9627,10 @@ function side.shadowStep(root,h,map,stage)
         side.approach(best,root,h,false)
         return true
     end
-    if now-run.loadedAt<15 then side.wait("Checking remaining Shadow trainers • "..name); return true end
+    if now-run.loadedAt<15 then
+        side.wait(("Checking remaining Shadow trainers • %s • %ds"):format(name,math.ceil(15-(now-run.loadedAt))))
+        return true
+    end
     run.checked[name]=true
     local other=name=="Map1(TimberTown)" and "Map2(Shibuya)" or "Map1(TimberTown)"
     if not run.checked[other] then side.shadowTravel(other); return true end
