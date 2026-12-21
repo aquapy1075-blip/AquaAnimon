@@ -10,9 +10,17 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.60**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.61**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Route 2 direct approach restored
+
+**v2.2.61** corrects the scope of v2.2.60: **land trainers, including Dawn Route2Pair trainers, keep their original direct placement beside the NPC. They do not walk or use encounter-avoidance pathfinding.** Only swimming trainers inside `Section(Route3)` use native Surf plus seaweed detours. Trainer Surf speed control (16–60, default 40), native shore entry, Wild farming, trainer selections and event-return logic are unchanged. The obsolete land avoidance planner is removed.
+
+Read-only diagnosis of the user's v2.2.60 session confirmed the selected `Route2Pair1 / Islander13` was about 789 studs away with a positive native input range, while the unnecessary land avoidance guide chose an elevated intermediate surface and native navigation returned `NoPath`. The correction restores the requested direct approach rather than trying to improve walking the user never requested. Regression tests execute the actual production trainer step for distant Route 2, swimming Route 3 and non-swimming Route 3 trainers. No personal settings were changed and no controller was live-reloaded during diagnosis.
 
 ## Trainer encounter avoidance and Surf speed
+
+The following describes **v2.2.60's historical implementation**; its land walking behavior is superseded by v2.2.61 above.
 
 **v2.2.60** routes Auto NPC travel around loaded native `WildEncounters` grass/moss/seaweed models and parts. Rotated bounds receive a conservative 5-stud horizontal margin. Land approach now walks through native navigation instead of placing the character beside the trainer; every native path segment is checked against encounter bounds. Failed navigation has no direct-through-grass fallback. Surf keeps native shore entry and the existing Route 3 corridor, adding bounded detours around encounter patches without repositioning an active surfer. Loaded bounds refresh after map changes and periodically during travel. Missing routes, destinations inside padded patches or starting inside a patch stop movement rather than force a crossing; move into clear ground/water if necessary. This uses loaded geometry, not an encounter-disabling switch or a guarantee against every server encounter.
 

@@ -25,16 +25,7 @@ return function(source)
         local os={clock=function() return ctx.now or 0 end}
         local function updateMap() map=ctx.map end
         local function flat(a,b) local d=a-b;return math.sqrt(d.X*d.X+d.Z*d.Z) end
-        local Enum={PathStatus={Success='Success'},Material={Water='Water'}}
-        local RaycastParams={new=function() return {} end}
-        local player={Character={}}
-        local world={Raycast=function(_,origin) if ctx.noGround then return nil end;return {Position=Vector3.new(origin.X,-3,origin.Z),Normal=Vector3.new(0,1,0)} end}
-        local Paths={CreatePath=function()
-            return {Status=ctx.pathFail and 'Fail' or 'Success',ComputeAsync=function(self,a,b) self.a,self.b=a,b;if ctx.throwPath then error('native navigation failed') end end,
-                GetWaypoints=function(self) return ctx.nativePoints or {{Position=self.a},{Position=self.b}} end,
-                Destroy=function() ctx.destroyed=(ctx.destroyed or 0)+1 end}
-        end}
-        ]]..extract('function trainers.encounterBoxes(')..'\n'..extract('function trainers.encounterClear(')..'\n'..extract('function trainers.encounterRoute(')..'\n'..extract('function trainers.encounterPath(')..'\n'..extract('function trainers.surfTravelSpeed(')..'\n'..extract('function trainers.stopSurfDrive(')..'\nreturn trainers end'))()
+        ]]..extract('function trainers.encounterBoxes(')..'\n'..extract('function trainers.encounterClear(')..'\n'..extract('function trainers.encounterRoute(')..'\n'..extract('function trainers.surfTravelSpeed(')..'\n'..extract('function trainers.stopSurfDrive(')..'\nreturn trainers end'))()
     local ctx={vector=vector,map={},opt={trainerSurfSpeed=40}}
     local t=factory(ctx)
     local function point(x,z,y) return vector.new(x,y or 0,z) end
@@ -79,21 +70,6 @@ return function(source)
     check(#t.encounterBoxes()==0,'removed encounter regions expire out of the cache')
     ctx.removed=false;ctx.now=2;ctx.map={}
     check(t.encounterBoxes()~=bounds,'map change invalidates old geometry')
-    t.encounterBoxes=function() return blocks end
-    local path=t.encounterPath(from,to)
-    check(path~=nil and ctx.destroyed>0,'land detour is computed through native navigation')
-    for i=2,#path do check(t.encounterClear(path[i-1].Position,path[i].Position,blocks),'all native path edges are revalidated') end
-    ctx.nativePoints={{Position=from},{Position=point(0,0)}}
-    check(t.encounterPath(from,to)==nil,'native navigation cannot cut across grass despite an avoiding guide')
-    ctx.nativePoints=nil;ctx.pathFail=true
-    check(t.encounterPath(from,to)==nil,'native navigation failure does not fall back to a straight goal')
-    ctx.pathFail=false;ctx.throwPath=true
-    local destroyed=ctx.destroyed
-    check(t.encounterPath(from,to)==nil and ctx.destroyed>destroyed,'native exception destroys its path and blocks movement')
-    ctx.throwPath=false;ctx.noGround=true
-    check(t.encounterPath(from,to)==nil,'intermediate land legs without walkable ground are rejected')
-    ctx.noGround=false
-    check(t.encounterPath(from,to,function() return false end)==nil,'preempted planning is cancelled')
     check(t.surfTravelSpeed(100,false)==40,'trainer Surf defaults to 40 studs per second')
     check(t.surfTravelSpeed(5,false)==16,'Surf brakes as it approaches a corner or trainer')
     check(t.surfTravelSpeed(1,false)==0 and t.surfTravelSpeed(0,false)==0,'Surf does not overshoot its stop radius')
@@ -113,10 +89,9 @@ return function(source)
     t.stopSurfDrive()
     check(t.surfDriven==nil,'Surf cleanup is idempotent')
     local step=extract('function trainers.step(')
-    check(step:find('go(root,h,stand,nil,true)',1,true)~=nil,'Auto Trainer land travel opts into guarded navigation')
-    check(not step:find('root.CFrame=',1,true),'land approach no longer repositions directly next to a trainer')
-    check(extract('local function drivePath('):find('not route or not trainers.encounterClear',1,true)~=nil,'heartbeat blocks unsafe or absent trainer paths')
-    check(extract('local function go('):find('avoidEncounters~=(not not avoid)',1,true)~=nil,'switching between Wild and Trainer invalidates prior movement policy')
+    check(step:find('root.CFrame=CFrame.lookAt(stand',1,true)~=nil,'land trainer approach retains its direct placement')
+    check(not step:find('go(root,h,stand',1,true) and not step:find('avoiding encounters',1,true),'land trainers do not walk an encounter avoidance path')
+    check(not source:find('function trainers.encounterPath(',1,true),'obsolete land avoidance planner is removed')
     check(extract('function trainers.weedStep('):find('encounterRoute',1,true)==nil,'Wild seaweed movement is not routed away from its encounter targets')
     check(extract('function trainers.sail('):find('trainers.encounterRoute(here,aim,boxes)',1,true)~=nil,'Surf routes around encounter bounds inside the existing corridor')
     check(source:find('if not wild and not trainers.encounterClear(root.Position,state.aim,trainers.encounterBoxes())',1,true)~=nil,'Surf revalidates the current leg without affecting Wild encounters')
@@ -169,35 +144,44 @@ return function(source)
     t.weed={patch={Parent=true},aim=point(40,0),expires=10}
     c,velocity=sim({wild=true,map='Map3(DawnIsland)',blocked=true})
     check(velocity.VectorVelocity.Magnitude==28,'runtime Wild Surf still deliberately enters seaweed at its original speed')
-    local driveFactory=assert(loadstring([[return function(ctx)
-        local trainers=ctx.trainers
-        local avoidEncounters=ctx.avoid~=false
-        local goal=ctx.goal
-        local route,step=ctx.route,1
-        local planning=false
-        local lastPos,lastProgress=ctx.root.Position,0
-        local issued,issuedAt,moving=nil,0,true
-        local travelling=ctx.travelling
-        local recovery={}
-        local player={GetAttribute=function() return 'Dawn' end}
-        local Enum={PathWaypointAction={Jump='Jump'}}
-        local function flat(a,b) local d=a-b;return math.sqrt(d.X*d.X+d.Z*d.Z) end
+    local approachFactory=assert(loadstring([[return function(ctx)
+        local trainers={on=true,zone='Dawn',seen={},retryNPC={},nextAt=0}
+        local opt={npcChoices={Dawn={'Selected'}}}
+        local Vector3=ctx.vector
+        local CFrame={new=function() return {} end,lookAt=function(p) return {Position=p} end}
+        local root={Position=Vector3.zero,Anchored=false}
+        local h={WalkSpeed=16}
+        local player={Character={},GetAttribute=function() return nil end}
+        local npc={Name='Selected',HumanoidRootPart={Position=Vector3.new(80,32,1114)}}
+        npc.HumanoidRootPart.CFrame=setmetatable({},{__mul=function() return {Position=npc.HumanoidRootPart.Position} end})
+        function npc:GetAttribute(k) if k=='Swimming' then return ctx.swimming end end
+        function npc:FindFirstAncestor(name) return name=='Section(Route3)' and ctx.route3 end
+        function npc:FindFirstChild(k) return self[k] end
+        function npc:FindFirstChildWhichIsA() return {MaxActivationDistance=15} end
+        function npc:GetFullName() return 'Selected' end
+        trainers.groups=function() return {true} end
+        trainers.list=function() return {npc} end
+        trainers.label=function() return 'Selected' end
+        trainers.debug=function() end
+        trainers.startSurf=function() ctx.started=true;return true end
+        trainers.sail=function() ctx.sailed=true end
+        local function currentMap() return {Name='Dawn'} end
         local function halt() ctx.halted=true end
         local function say(value) ctx.status=value end
-        ]]..extract('local function drivePath(')..'\ndrivePath(ctx.root,ctx.h,0) end'))()
-    local function drive(flags)
-        local d={trainers=t,root={Position=from},goal=to}
-        d.h={WalkSpeed=16,WalkToPoint=from,MoveTo=function(_,p) d.moved=p end}
-        for k,v in pairs(flags or {}) do d[k]=v end
-        t.on=true;t.zone='Dawn';t.eventFight=nil;t.eventLoot=nil;t.hunt={}
-        t.encounterBoxes=function() return blocks end
-        driveFactory(d)
-        return d
-    end
-    check(drive().moved==from,'absent trainer path explicitly stops rather than moving toward the direct goal')
-    check(drive({route={{Position=to}}}).moved==from,'unsafe native waypoint is stopped by the real land driver')
-    check(drive({route={{Position=point(-40,40)}}}).moved.Z==40,'land driver follows a clear avoiding waypoint')
-    check(drive({travelling=true}).halted,'event travel preempts the actual land driver')
-    check(drive({avoid=false}).moved==to,'ordinary Wild navigation retains its existing direct-goal fallback')
+        local os={clock=function() return 100 end}
+        local RaycastParams={new=function() return {} end}
+        local world={Raycast=function() return {Position=Vector3.new(80,29,1114),Normal=Vector3.new(0,1,0)} end}
+        ]]..step..'\ntrainers.step(root,h);return root,trainers end'))()
+    local land={vector=vector,route3=false}
+    local landRoot,landTrainer=approachFactory(land)
+    check(landRoot.CFrame and landRoot.CFrame.Position.X==80 and landRoot.CFrame.Position.Z==1114,'actual production step teleports to the distant Route 2 trainer without pathfinding')
+    check(not land.started and not land.sailed and landTrainer.target,'Route 2 selects its trainer without starting Surf')
+    check(landRoot.AssemblyLinearVelocity==vector.zero,'land approach clears old velocity after placement')
+    local sea={vector=vector,route3=true,swimming=true}
+    local seaRoot=approachFactory(sea)
+    check(sea.started and sea.sailed and not seaRoot.CFrame,'actual production step uses native Surf rather than placement for swimming Route 3 trainers')
+    local dryRoute3={vector=vector,route3=true,swimming=false}
+    local dryRoot=approachFactory(dryRoute3)
+    check(dryRoot.CFrame and not dryRoute3.sailed,'non-swimming trainers retain placement even inside Route 3')
     return {passed=checks}
 end

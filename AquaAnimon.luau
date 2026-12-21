@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.60",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.61",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.60",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.61",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -1947,7 +1947,7 @@ local function flat(a,b)
     local d=a-b
     return math.sqrt(d.X*d.X+d.Z*d.Z)
 end
--- Trainer travel only: conservative world-space encounter bounds, padded for
+-- Trainer Surf only: conservative world-space encounter bounds, padded for
 -- character/Surf width. No encounter flags, touch handlers or Wild routes change.
 function trainers.encounterBoxes()
     updateMap()
@@ -2001,8 +2001,8 @@ end
 function trainers.encounterRoute(from,to,boxes)
     if trainers.encounterClear(from,to,boxes) then return {from,to} end
     if not trainers.encounterClear(from,from,boxes) or not trainers.encounterClear(to,to,boxes) then return nil end
-    -- Bounded 8-neighbour A*, followed by collision-checked smoothing. Land
-    -- segments still go through native navigation; this grid is not a navmesh.
+    -- Bounded 8-neighbour Surf A*, followed by collision-checked smoothing.
+    -- Land trainers retain their direct approach and never use this grid.
     local spacing=10
     local margin=180
     local minX,maxX=math.min(from.X,to.X)-margin,math.max(from.X,to.X)+margin
@@ -2077,43 +2077,7 @@ function trainers.encounterRoute(from,to,boxes)
     end
     return nil
 end
-function trainers.encounterPath(from,to,valid)
-    local boxes=trainers.encounterBoxes()
-    local guide=trainers.encounterRoute(from,to,boxes)
-    if not guide or #guide>24 then return nil end
-    local result={{Position=from}}
-    for i=2,#guide do
-        if valid and not valid() then return nil end
-        local destination=guide[i]
-        if i<#guide then
-            local params=RaycastParams.new()
-            params.FilterDescendantsInstances={player.Character}
-            params.RespectCanCollide=true
-            local ground=world:Raycast(destination+Vector3.new(0,64,0),Vector3.new(0,-128,0),params)
-            if not ground or ground.Normal.Y<.6 or ground.Material==Enum.Material.Water then return nil end
-            destination=ground.Position+Vector3.new(0,3,0)
-        end
-        local path=Paths:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=4})
-        local ok,points=pcall(function()
-            path:ComputeAsync(result[#result].Position,destination)
-            if path.Status==Enum.PathStatus.Success then return path:GetWaypoints() end
-        end)
-        path:Destroy()
-        if valid and not valid() then return nil end
-        if not ok or not points or #points==0 then return nil end
-        for _,point in ipairs(points) do
-            if not trainers.encounterClear(result[#result].Position,point.Position,boxes) then return nil end
-            table.insert(result,point)
-        end
-    end
-    if not trainers.encounterClear(result[#result].Position,to,boxes) then return nil end
-    table.insert(result,{Position=to})
-    return result
-end
-local avoidEncounters=false
 local function drivePath(root,h,now)
-    if avoidEncounters and (not trainers.on or travelling or recovery.pending or recovery.running
-        or trainers.zone~=player:GetAttribute("CurrentMap") or trainers.eventFight or trainers.eventLoot or trainers.hunt.session) then halt();return end
     if not goal or (planning and not route) then return end
     local pos=root.Position
     if flat(pos,lastPos)>1 then lastPos,lastProgress=pos,now end
@@ -2125,22 +2089,15 @@ local function drivePath(root,h,now)
     end
     local point=route and route[step]
     local targetPos=point and point.Position or goal
-    if avoidEncounters and (not route or not trainers.encounterClear(pos,targetPos,trainers.encounterBoxes())) then
-        if moving then h:MoveTo(pos) end
-        route,issued,moving=nil,nil,false
-        say("Auto NPC • no clear encounter-free path; retrying")
-        return
-    end
     if not issued or (targetPos-issued).Magnitude>0.25 or now-issuedAt>2 or (h.WalkToPoint-targetPos).Magnitude>1 then
         if point and point.Action==Enum.PathWaypointAction.Jump then h.Jump=true end
         issued,issuedAt,moving=targetPos,now,true
         h:MoveTo(targetPos)
     end
 end
-local function go(root,h,to,strict,avoid)
+local function go(root,h,to,strict)
     local now=os.clock()
-    local changed=not goal or (to-goal).Magnitude>1 or avoidEncounters~=(not not avoid)
-    avoidEncounters=not not avoid
+    local changed=not goal or (to-goal).Magnitude>1
     if changed or (not planning and now-lastProgress>1.2) then
         serial=serial+1
         local seq=serial
@@ -2148,19 +2105,6 @@ local function go(root,h,to,strict,avoid)
         goal,lastPos,lastProgress,planning=to,root.Position,now,true
         local from=root.Position
         task.spawn(function()
-            if avoid then
-                local ok,points=pcall(trainers.encounterPath,from,to,function() return seq==serial and active and trainers.on and not paused and not travelling end)
-                if seq==serial and active then
-                    planning=false
-                    if ok and points then route,step=points,2 else
-                        route=nil
-                        h:MoveTo(root.Position)
-                        issued,moving=nil,false
-                        say("Auto NPC • no clear encounter-free path; retrying")
-                    end
-                end
-                return
-            end
             local path=Paths:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=7})
             local ok=pcall(function() path:ComputeAsync(from,to) end)
             if seq==serial and active then
@@ -2641,6 +2585,7 @@ function trainers.interact(npc,detector,hit,dist)
 end
 trainers.retryNPC=setmetatable({},{__mode="k"})
 function trainers.step(root,h)
+    halt()
     local now=os.clock()
     local map=currentMap()
     if not map or root.Anchored or h.WalkSpeed<=0 or player:GetAttribute("InCutscene") or player:GetAttribute("InRaid") then
@@ -2720,7 +2665,7 @@ function trainers.step(root,h)
         if trainers.startSurf(map,root,h) then trainers.sail(root,h,best) end
         return
     end
-    trainers.nextAt=now+.3
+    trainers.nextAt=now+1.5
     local part=best.HumanoidRootPart
     local pos=(part.CFrame*CFrame.new(0,0,-4)).Position
     local params=RaycastParams.new()
@@ -2729,13 +2674,9 @@ function trainers.step(root,h)
     local ground=world:Raycast(pos+Vector3.new(0,2,0),Vector3.new(0,-10,0),params)
     if not ground or ground.Normal.Y<0.6 then halt();trainers.retryNPC[best]=now+8; trainers.debug("NPC","ground"..best.Name,"No safe ground • "..best.Name,true); return end
     local stand=ground.Position+Vector3.new(0,3,0)
-    if (root.Position-stand).Magnitude>3 then
-        go(root,h,stand,nil,true)
-        say("Approaching trainer • avoiding encounters • "..best.Name)
-        return
-    end
-    halt()
     trainers.target,trainers.clicks=best,0
+    root.CFrame=CFrame.lookAt(stand,Vector3.new(part.Position.X,stand.Y,part.Position.Z))
+    root.AssemblyLinearVelocity=Vector3.zero
     say("Approaching trainer • "..best.Name)
 end
 function trainers.weedStep(root,h)
