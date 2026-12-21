@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.59",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.60",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.59",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.60",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -127,7 +127,7 @@ function trainers.currentRoomName()
     end
 end
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
-    showDamage=true, catchOnce=false, fastBattle=true, fastNPCDialogue=true, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0,
+    showDamage=true, catchOnce=false, fastBattle=true, fastNPCDialogue=true, trainerSurfSpeed=40, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0,
     pawnAuto=false,pawnMode="Remote",pawnItems={},pawnRarities={"common","uncommon","rare","epic","legendary"},pawnQuantity=1,pawnReserve=0,pawnDone={},pawnLedger={},pawnRetryAfter=0,
     huntKrampus=false,catchKrampus=true,KrampusLoader="1",huntPresents=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catchCells={}, shinyCells={}, catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
@@ -1913,6 +1913,7 @@ local function index(x)
         local section=x.Parent.Parent
         local id=x.Name:gsub("%s*%(G%d+%)$","")
         bushes[x]=trainers.encounterLabel(id,section and section.Name or "Map")
+        trainers.encounterCache=nil
     end
 end
 local function updateMap()
@@ -1920,6 +1921,7 @@ local function updateMap()
     if map==m then return end
     if added then added:Disconnect(); added=nil end
     map,items,bushes,anchor,lockedArea=m,{},{},nil,nil
+    trainers.encounterCache=nil
     if m then
         added=m.DescendantAdded:Connect(index)
         for _,x in ipairs(m:GetDescendants()) do index(x) end
@@ -1945,7 +1947,173 @@ local function flat(a,b)
     local d=a-b
     return math.sqrt(d.X*d.X+d.Z*d.Z)
 end
+-- Trainer travel only: conservative world-space encounter bounds, padded for
+-- character/Surf width. No encounter flags, touch handlers or Wild routes change.
+function trainers.encounterBoxes()
+    updateMap()
+    local cached=trainers.encounterCache
+    if cached and cached.map==map and os.clock()<cached.untilAt then return cached.boxes end
+    local boxes={}
+    for obj in pairs(bushes) do
+        if map and obj:IsDescendantOf(map) then
+            local ok,cf,size=pcall(function()
+                if obj:IsA("BasePart") then return obj.CFrame,obj.Size end
+                if obj:IsA("Model") then return obj:GetBoundingBox() end
+            end)
+            if ok and cf and size then
+                local half=size*.5
+                local r,u,l=cf.RightVector,cf.UpVector,cf.LookVector
+                local ex=math.abs(r.X)*half.X+math.abs(u.X)*half.Y+math.abs(l.X)*half.Z+5
+                local ez=math.abs(r.Z)*half.X+math.abs(u.Z)*half.Y+math.abs(l.Z)*half.Z+5
+                local ey=math.abs(r.Y)*half.X+math.abs(u.Y)*half.Y+math.abs(l.Y)*half.Z
+                local p=cf.Position
+                table.insert(boxes,{x1=p.X-ex,x2=p.X+ex,z1=p.Z-ez,z2=p.Z+ez,y1=p.Y-ey-12,y2=p.Y+ey+12})
+            end
+        end
+    end
+    trainers.encounterCache={map=map,untilAt=os.clock()+.75,boxes=boxes}
+    return boxes
+end
+function trainers.encounterClear(a,b,boxes)
+    for _,box in ipairs(boxes) do
+        if math.max(a.Y,b.Y)>=box.y1 and math.min(a.Y,b.Y)<=box.y2
+            and math.max(a.X,b.X)>=box.x1 and math.min(a.X,b.X)<=box.x2
+            and math.max(a.Z,b.Z)>=box.z1 and math.min(a.Z,b.Z)<=box.z2 then
+            local lo,hi=0,1
+            local dx,dz=b.X-a.X,b.Z-a.Z
+            if math.abs(dx)<1e-6 then
+                if a.X<box.x1 or a.X>box.x2 then hi=-1 end
+            else
+                local p,q=(box.x1-a.X)/dx,(box.x2-a.X)/dx
+                lo,hi=math.max(lo,math.min(p,q)),math.min(hi,math.max(p,q))
+            end
+            if math.abs(dz)<1e-6 then
+                if a.Z<box.z1 or a.Z>box.z2 then hi=-1 end
+            else
+                local p,q=(box.z1-a.Z)/dz,(box.z2-a.Z)/dz
+                lo,hi=math.max(lo,math.min(p,q)),math.min(hi,math.max(p,q))
+            end
+            if lo<=hi then return false end
+        end
+    end
+    return true
+end
+function trainers.encounterRoute(from,to,boxes)
+    if trainers.encounterClear(from,to,boxes) then return {from,to} end
+    if not trainers.encounterClear(from,from,boxes) or not trainers.encounterClear(to,to,boxes) then return nil end
+    -- Bounded 8-neighbour A*, followed by collision-checked smoothing. Land
+    -- segments still go through native navigation; this grid is not a navmesh.
+    local spacing=10
+    local margin=180
+    local minX,maxX=math.min(from.X,to.X)-margin,math.max(from.X,to.X)+margin
+    local minZ,maxZ=math.min(from.Z,to.Z)-margin,math.max(from.Z,to.Z)+margin
+    local nearby={}
+    for _,b in ipairs(boxes) do
+        if b.x2>=minX and b.x1<=maxX and b.z2>=minZ and b.z1<=maxZ
+            and b.y2>=math.min(from.Y,to.Y) and b.y1<=math.max(from.Y,to.Y) then table.insert(nearby,b) end
+    end
+    boxes=nearby
+    local open,nodes={},{}
+    local function push(n)
+        table.insert(open,n)
+        local i=#open
+        while i>1 do
+            local p=math.floor(i/2)
+            if open[p].f<=n.f then break end
+            open[i]=open[p];i=p
+        end
+        open[i]=n
+    end
+    local function pop()
+        local top,last=open[1],table.remove(open)
+        if #open>0 then
+            local i=1
+            while i*2<=#open do
+                local c=i*2
+                if c<#open and open[c+1].f<open[c].f then c+=1 end
+                if open[c].f>=last.f then break end
+                open[i]=open[c];i=c
+            end
+            open[i]=last
+        end
+        return top
+    end
+    local first={x=0,z=0,p=from,g=0,f=flat(from,to)}
+    nodes["0:0"]=first;push(first)
+    for _=1,4096 do
+        if #open==0 then break end
+        local n=pop()
+        if not n.closed then
+            n.closed=true
+            if trainers.encounterClear(n.p,to,boxes) then
+                local reverse={to}
+                while n do table.insert(reverse,n.p);n=n.parent end
+                local points={reverse[#reverse]}
+                local i=#reverse
+                while i>1 do
+                    local j=1
+                    while j<i-1 and not trainers.encounterClear(reverse[i],reverse[j],boxes) do j+=1 end
+                    table.insert(points,reverse[j]);i=j
+                end
+                return points
+            end
+            for dx=-1,1 do for dz=-1,1 do
+                if dx~=0 or dz~=0 then
+                    local x,z=n.x+dx,n.z+dz
+                    local p=Vector3.new(from.X+x*spacing,from.Y,from.Z+z*spacing)
+                    if p.X>=minX and p.X<=maxX and p.Z>=minZ and p.Z<=maxZ and trainers.encounterClear(n.p,p,boxes) then
+                        local key=x..":"..z
+                        local cost=n.g+spacing*math.sqrt(dx*dx+dz*dz)
+                        local old=nodes[key]
+                        if not old or (not old.closed and cost<old.g) then
+                            if old then old.closed=true end
+                            local nextNode={x=x,z=z,p=p,g=cost,f=cost+flat(p,to),parent=n}
+                            nodes[key]=nextNode;push(nextNode)
+                        end
+                    end
+                end
+            end end
+        end
+    end
+    return nil
+end
+function trainers.encounterPath(from,to,valid)
+    local boxes=trainers.encounterBoxes()
+    local guide=trainers.encounterRoute(from,to,boxes)
+    if not guide or #guide>24 then return nil end
+    local result={{Position=from}}
+    for i=2,#guide do
+        if valid and not valid() then return nil end
+        local destination=guide[i]
+        if i<#guide then
+            local params=RaycastParams.new()
+            params.FilterDescendantsInstances={player.Character}
+            params.RespectCanCollide=true
+            local ground=world:Raycast(destination+Vector3.new(0,64,0),Vector3.new(0,-128,0),params)
+            if not ground or ground.Normal.Y<.6 or ground.Material==Enum.Material.Water then return nil end
+            destination=ground.Position+Vector3.new(0,3,0)
+        end
+        local path=Paths:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=4})
+        local ok,points=pcall(function()
+            path:ComputeAsync(result[#result].Position,destination)
+            if path.Status==Enum.PathStatus.Success then return path:GetWaypoints() end
+        end)
+        path:Destroy()
+        if valid and not valid() then return nil end
+        if not ok or not points or #points==0 then return nil end
+        for _,point in ipairs(points) do
+            if not trainers.encounterClear(result[#result].Position,point.Position,boxes) then return nil end
+            table.insert(result,point)
+        end
+    end
+    if not trainers.encounterClear(result[#result].Position,to,boxes) then return nil end
+    table.insert(result,{Position=to})
+    return result
+end
+local avoidEncounters=false
 local function drivePath(root,h,now)
+    if avoidEncounters and (not trainers.on or travelling or recovery.pending or recovery.running
+        or trainers.zone~=player:GetAttribute("CurrentMap") or trainers.eventFight or trainers.eventLoot or trainers.hunt.session) then halt();return end
     if not goal or (planning and not route) then return end
     local pos=root.Position
     if flat(pos,lastPos)>1 then lastPos,lastProgress=pos,now end
@@ -1957,15 +2125,22 @@ local function drivePath(root,h,now)
     end
     local point=route and route[step]
     local targetPos=point and point.Position or goal
+    if avoidEncounters and (not route or not trainers.encounterClear(pos,targetPos,trainers.encounterBoxes())) then
+        if moving then h:MoveTo(pos) end
+        route,issued,moving=nil,nil,false
+        say("Auto NPC • no clear encounter-free path; retrying")
+        return
+    end
     if not issued or (targetPos-issued).Magnitude>0.25 or now-issuedAt>2 or (h.WalkToPoint-targetPos).Magnitude>1 then
         if point and point.Action==Enum.PathWaypointAction.Jump then h.Jump=true end
         issued,issuedAt,moving=targetPos,now,true
         h:MoveTo(targetPos)
     end
 end
-local function go(root,h,to,strict)
+local function go(root,h,to,strict,avoid)
     local now=os.clock()
-    local changed=not goal or (to-goal).Magnitude>1
+    local changed=not goal or (to-goal).Magnitude>1 or avoidEncounters~=(not not avoid)
+    avoidEncounters=not not avoid
     if changed or (not planning and now-lastProgress>1.2) then
         serial=serial+1
         local seq=serial
@@ -1973,6 +2148,19 @@ local function go(root,h,to,strict)
         goal,lastPos,lastProgress,planning=to,root.Position,now,true
         local from=root.Position
         task.spawn(function()
+            if avoid then
+                local ok,points=pcall(trainers.encounterPath,from,to,function() return seq==serial and active and trainers.on and not paused and not travelling end)
+                if seq==serial and active then
+                    planning=false
+                    if ok and points then route,step=points,2 else
+                        route=nil
+                        h:MoveTo(root.Position)
+                        issued,moving=nil,false
+                        say("Auto NPC • no clear encounter-free path; retrying")
+                    end
+                end
+                return
+            end
             local path=Paths:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=7})
             local ok=pcall(function() path:ComputeAsync(from,to) end)
             if seq==serial and active then
@@ -2012,6 +2200,7 @@ local function interact(prompt)
 end
 local bush,avoid,stuckAt,tries=nil,nil,0,{}
 function trainers.stop()
+    halt()
     trainers.shore=nil; trainers.shoreTries=0; trainers.sailing=nil; trainers.shoreClick=nil
     trainers.fastNPCSession=nil
     trainers.npcHome=nil
@@ -2330,30 +2519,62 @@ function trainers.sail(root,h,npc)
             break
         end
     end
+    local boxes=trainers.encounterBoxes()
+    if not state.routeGoal or flat(state.routeGoal,aim)>1 or not state.route
+        or not trainers.encounterClear(here,state.route[state.routeStep] or aim,boxes) then
+        state.route=trainers.encounterRoute(here,aim,boxes)
+        state.routeStep=2
+        state.routeGoal=aim
+    end
+    if not state.route then
+        state.aim=nil
+        trainers.nextAt=now+1
+        say("Surf • no clear route around seaweed; waiting")
+        return
+    end
+    while state.route[state.routeStep+1] and flat(here,state.route[state.routeStep])<3 do state.routeStep+=1 end
+    aim=state.route[state.routeStep] or aim
     local delta=Vector3.new(aim.X-here.X,0,aim.Z-here.Z)
     state.aim=here+delta
     state.expires=now+.8
     trainers.nextAt=now+.3
     say("Surf • "..npc.Name.." • "..math.floor(distance).." studs")
 end
+function trainers.stopSurfDrive()
+    local previous=trainers.surfDriven
+    if previous and previous.Parent then previous.VectorVelocity=Vector3.zero end
+    trainers.surfDriven=nil
+end
+function trainers.surfTravelSpeed(distance,wild)
+    local speed=tonumber(opt.trainerSurfSpeed)
+    if not speed or speed~=speed then speed=40 end
+    local limit=wild and 28 or math.clamp(speed,16,60)
+    local stopAt=wild and .5 or 1
+    return math.min(limit,math.max(0,(distance-stopAt)*4))
+end
 connect(game:GetService("RunService").PreSimulation,function()
     local wild=trainers.wildSea()
     local state=wild and trainers.weed or trainers.sailing
-    if not state or not state.aim or not active or paused or travelling or os.clock()>state.expires then return end
+    if not state or not state.aim or not active or paused or travelling or os.clock()>state.expires then trainers.stopSurfDrive();return end
     if wild then
-        if not state.patch or not state.patch.Parent or recovery.pending or player:GetAttribute("CurrentMap")~="Map3(DawnIsland)" then return end
-    elseif not trainers.on or not state.npc.Parent or player:GetAttribute("CurrentMap")~=trainers.zone then return end
+        if not state.patch or not state.patch.Parent or recovery.pending or player:GetAttribute("CurrentMap")~="Map3(DawnIsland)" then trainers.stopSurfDrive();return end
+    elseif not trainers.on or not state.npc.Parent or recovery.pending or player:GetAttribute("CurrentMap")~=trainers.zone then trainers.stopSurfDrive();return end
     local c=player.Character
     if not c or not c:GetAttribute("Surfing") or player:GetAttribute("InBattle") or player:GetAttribute("InCutscene")
-        then return end
+        then trainers.stopSurfDrive();return end
     local root=at(c,"HumanoidRootPart")
     local velocity=at(root,"LinearVelocity")
-    if not velocity or not at(root,"SurfAttachment") or root.Anchored or velocity.RelativeTo~=Enum.ActuatorRelativeTo.World then return end
+    if not velocity or not at(root,"SurfAttachment") or root.Anchored or velocity.RelativeTo~=Enum.ActuatorRelativeTo.World then trainers.stopSurfDrive();return end
+    trainers.surfDriven=velocity
+    if not wild and not trainers.encounterClear(root.Position,state.aim,trainers.encounterBoxes()) then
+        velocity.VectorVelocity=Vector3.zero
+        state.aim=nil;state.route=nil
+        return
+    end
     local offset=state.aim-root.Position
     local flatDelta=Vector3.new(offset.X,0,offset.Z)
     local dist=flatDelta.Magnitude
-    local stopAt=wild and 0.5 or 5
-    velocity.VectorVelocity=dist>stopAt and flatDelta.Unit*math.min(28,(dist-stopAt)*4) or Vector3.zero
+    velocity.VectorVelocity=dist>0 and flatDelta.Unit*trainers.surfTravelSpeed(dist,wild) or Vector3.zero
 end)
 function trainers.noteResponse(stage)
     local npc=trainers.target
@@ -2420,10 +2641,10 @@ function trainers.interact(npc,detector,hit,dist)
 end
 trainers.retryNPC=setmetatable({},{__mode="k"})
 function trainers.step(root,h)
-    halt()
     local now=os.clock()
     local map=currentMap()
     if not map or root.Anchored or h.WalkSpeed<=0 or player:GetAttribute("InCutscene") or player:GetAttribute("InRaid") then
+        halt()
         trainers.debug("NPC","blockedStep","Step blocked: map="..tostring(map and map.Name)..", anchored="..tostring(root.Anchored)..", ws="..tostring(h.WalkSpeed)..", cutscene="..tostring(player:GetAttribute("InCutscene"))..", raid="..tostring(player:GetAttribute("InRaid")),true)
         trainers.nextAt=now+2
         return
@@ -2434,7 +2655,7 @@ function trainers.step(root,h)
         trainers.stop();say("Auto NPC stopped • map changed");return
     end
     if now<trainers.nextAt then return end
-    if #trainers.groups(map)==0 then say("Waiting for trainers"); trainers.nextAt=now+3; return end
+    if #trainers.groups(map)==0 then halt();say("Waiting for trainers"); trainers.nextAt=now+3; return end
     local npc=trainers.target
     if npc and npc:GetAttribute("Swimming") and not player.Character:GetAttribute("Surfing") then
         trainers.seen[npc:GetFullName()]=nil
@@ -2452,6 +2673,7 @@ function trainers.step(root,h)
                 return
             end
             if detector.MaxActivationDistance>0 and dist<=detector.MaxActivationDistance and trainers.clicks<3 then
+                halt()
                 trainers.interact(npc,detector,hit,dist)
                 return
             end
@@ -2475,6 +2697,7 @@ function trainers.step(root,h)
         end
     end
     if not best then
+        halt()
         if retry then say("NPC • waiting to retry"); trainers.nextAt=now+1; return end
         if not next(trainers.seen) then
             say("No available trainers • retrying in 5s")
@@ -2493,21 +2716,26 @@ function trainers.step(root,h)
     end
     local sea=best:GetAttribute("Swimming")==true and best:FindFirstAncestor("Section(Route3)")
     if sea then
+        halt()
         if trainers.startSurf(map,root,h) then trainers.sail(root,h,best) end
         return
     end
-    trainers.nextAt=now+1.5
+    trainers.nextAt=now+.3
     local part=best.HumanoidRootPart
     local pos=(part.CFrame*CFrame.new(0,0,-4)).Position
     local params=RaycastParams.new()
     params.FilterDescendantsInstances={player.Character,best}
     params.RespectCanCollide=true
     local ground=world:Raycast(pos+Vector3.new(0,2,0),Vector3.new(0,-10,0),params)
-    if not ground or ground.Normal.Y<0.6 then trainers.retryNPC[best]=now+8; trainers.debug("NPC","ground"..best.Name,"No safe ground • "..best.Name,true); return end
-    trainers.target,trainers.clicks=best,0
+    if not ground or ground.Normal.Y<0.6 then halt();trainers.retryNPC[best]=now+8; trainers.debug("NPC","ground"..best.Name,"No safe ground • "..best.Name,true); return end
     local stand=ground.Position+Vector3.new(0,3,0)
-    root.CFrame=CFrame.lookAt(stand,Vector3.new(part.Position.X,stand.Y,part.Position.Z))
-    root.AssemblyLinearVelocity=Vector3.zero
+    if (root.Position-stand).Magnitude>3 then
+        go(root,h,stand,nil,true)
+        say("Approaching trainer • avoiding encounters • "..best.Name)
+        return
+    end
+    halt()
+    trainers.target,trainers.clicks=best,0
     say("Approaching trainer • "..best.Name)
 end
 function trainers.weedStep(root,h)
@@ -4587,6 +4815,7 @@ function drops.step(root,h)
     return true
 end
 local function stop()
+    trainers.stopSurfDrive()
     trainers.restoreFastWildIntro()
     trainers.restoreFastFlee()
     if trainers.cancelHop then trainers.cancelHop(true) end
@@ -5185,6 +5414,7 @@ end
 toggle(npcPage,"Fast NPC Dialogue","fastNPCDialogue","Skip typing and continue only the selected Auto NPC trainer's active dialogue. Rematch Yes keeps its existing checks. Manual, quest, shop, nurse, raid and story dialogue are unchanged.")
 toggle(npcPage,"Repeat NPC","repeatNPC","Repeat the route when rematches are available.")
 slider(npcPage,"Round Delay (seconds)","npcDelay",1,600)
+slider(npcPage,"Trainer Surf Speed (studs/s)","trainerSurfSpeed",16,60)
 toggle(chat,"Auto Battle","battle","In Double battles, prefer attacks that can damage both remaining foes. Otherwise use the highest estimated damage. Skips immune attacks and empty PP; raid macros stay unchanged.")
 toggle(chat,"Fast Battle","fastBattle","Shorten automatic Wild entry/reveal, confirmed Wild/Horde flee recall and exit fades. Keeps native battle handoff and shiny/item verification. Manual, raid and story intros are unchanged.")
 choice(chat,"Move Learning","learnMode",{"Manual","Smart","Skip"})
@@ -5733,6 +5963,8 @@ local function travelTask(callback)
     if travelling then notify("Travelling"); return end
     trainers.npcSaveHome()
     travelling=true
+    halt()
+    trainers.stopSurfDrive()
     task.spawn(function()
         local ok,err=pcall(callback)
         travelling=false

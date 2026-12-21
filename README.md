@@ -10,7 +10,15 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.59**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.60**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Trainer encounter avoidance and Surf speed
+
+**v2.2.60** routes Auto NPC travel around loaded native `WildEncounters` grass/moss/seaweed models and parts. Rotated bounds receive a conservative 5-stud horizontal margin. Land approach now walks through native navigation instead of placing the character beside the trainer; every native path segment is checked against encounter bounds. Failed navigation has no direct-through-grass fallback. Surf keeps native shore entry and the existing Route 3 corridor, adding bounded detours around encounter patches without repositioning an active surfer. Loaded bounds refresh after map changes and periodically during travel. Missing routes, destinations inside padded patches or starting inside a patch stop movement rather than force a crossing; move into clear ground/water if necessary. This uses loaded geometry, not an encounter-disabling switch or a guarantee against every server encounter.
+
+In **Trainers → Trainer Surf Speed (studs/s)**, choose **16–60**, default **40** (previous trainer drive cap: 28). The drive brakes near its next waypoint or trainer. Actual movement remains subject to the game's constraints. Intentional Wild grass/seaweed farming keeps its existing routing and Surf speed. Pausing, battles, travel, healing, stale steering and unloading clear the script's last Surf drive instead of leaving its old velocity active. Existing profiles, private webhooks and farming priorities are unchanged.
+
+All offline suites and wrapped compilation pass, including **81 trainer-travel checks** for rotated/overlapping regions, detours, blocked routes, native path failures, live-leg revalidation, speed bounds/braking, Wild isolation and movement cleanup. A read-only production-planner check on loaded Dawn Island found **95 encounter patches** and produced collision-clear sample land and sea detours. No updated controller was installed for that check: complete trainer navigation, increased Surf speed in motion, battle selection and event-return cycles still need end-to-end live verification.
 
 ## Double spread moves and trainer-trip recovery
 
