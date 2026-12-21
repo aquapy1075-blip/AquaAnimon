@@ -14,14 +14,20 @@ local function decision(kind, rarity, confirmed, opt)
     if (kind == "wild" or kind == "horde") and rarity ~= "normal" and not confirmed then return "verify" end
     return "fight"
 end
-local function bestMove(list)
+local function bestMove(list,preferSpread)
+    local spread=false
+    if preferSpread then
+        for _,v in ipairs(list) do
+            if v.pp>0 and v.fallback>0 and (v.spreadTargets or 0)>=2 then spread=true;break end
+        end
+    end
     local complete=true
     for _,v in ipairs(list) do
-        if v.pp>0 and v.fallback>0 and not v.low then complete=false end
+        if v.pp>0 and v.fallback>0 and (not spread or (v.spreadTargets or 0)>=2) and not v.low then complete=false end
     end
     local best,score=nil,0
     for _,v in ipairs(list) do
-        if v.pp>0 and v.fallback>0 then
+        if v.pp>0 and v.fallback>0 and (not spread or (v.spreadTargets or 0)>=2) then
             local value=complete and (v.low+v.high)/2 or v.fallback
             if value>score or (value==score and best and v.fallback>best.fallback) then
                 best,score=v,value
@@ -40,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.58",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.59",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -109,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.58",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.59",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -1584,6 +1590,31 @@ function trainers.doubleUI(b)
     end
     return moves,slot,targets,fight
 end
+function trainers.doubleLivePanels(b)
+    local panels={}
+    for _,name in ipairs({"EnemyPanel","EnemyPanel2"}) do
+        local panel=at(b,name)
+        if visible(panel) then
+            local hp=soften.hp(panel)
+            if hp~=0 and hp~=-1 then table.insert(panels,panel) end
+        end
+    end
+    return panels
+end
+function trainers.doubleSpreadScore(move,panels,scoreMove,data)
+    local definition=data and data.Moves and data.Moves[move:GetAttribute("MoveId")]
+    if not definition or definition.target~="allAdjacentFoes" or #panels<2 then return end
+    local fallback,low,high,targets,complete=0,0,0,0,true
+    for _,panel in ipairs(panels) do
+        local base,lo,hi=scoreMove(move,panel)
+        base=tonumber(base) or 0
+        fallback+=base
+        if base>0 then targets+=1 end
+        if lo==nil or hi==nil then complete=false
+        else low+=lo;high+=hi end
+    end
+    return {fallback=fallback,low=complete and low or nil,high=complete and high or nil,spreadTargets=targets}
+end
 local function battleStep()
     trainers.quietBattleIntro()
     local b=battleUI()
@@ -1794,21 +1825,33 @@ local function battleStep()
     end
     local list={}
     local scoreMove=moveScorer(b,slot)
+    local spreadPanels,moveData
+    if dual then
+        spreadPanels=trainers.doubleLivePanels(b)
+        local ok,data=pcall(function()
+            trainers.battleMoveData=trainers.battleMoveData or require(game:GetService("ReplicatedStorage").Data.AnimonData)
+            return trainers.battleMoveData
+        end)
+        if ok then moveData=data end
+    end
     for i=1,4 do
         local v=at(moves,"Move"..i)
         if usable(v) then
             local fallback,low,high=scoreMove(v)
+            local spread
             if dual then
                 -- Target buttons use screen order. Score the first remaining foe.
                 local base,lo,hi=scoreMove(v,panel)
                 if lo then fallback,low,high=base,lo,hi end
+                spread=trainers.doubleSpreadScore(v,spreadPanels,scoreMove,moveData)
+                if spread then fallback,low,high=spread.fallback,spread.low,spread.high end
             end
-            table.insert(list,{button=v,pp=movePP(v) or 0,fallback=fallback,low=low,high=high})
+            table.insert(list,{button=v,pp=movePP(v) or 0,fallback=fallback,low=low,high=high,spreadTargets=spread and spread.spreadTargets})
         end
     end
     if #list>0 or (macro and visible(moves)) then
         local move,sent
-        if macro then move,sent=trainers.hunt.pick(moves,list) else move=bestMove(list) end
+        if macro then move,sent=trainers.hunt.pick(moves,list) else move=bestMove(list,dual) end
         if not move then
             if macro and trainers.hunt.session.macroFinished then say("Raid macro finished • all configured units used")
             elseif recovery.pp and recovery.pp.macroFrom then say("Raid macro • switching to next teammate")
@@ -1971,6 +2014,7 @@ local bush,avoid,stuckAt,tries=nil,nil,0,{}
 function trainers.stop()
     trainers.shore=nil; trainers.shoreTries=0; trainers.sailing=nil; trainers.shoreClick=nil
     trainers.fastNPCSession=nil
+    trainers.npcHome=nil
     trainers.on=false
     trainers.target=nil
 end
@@ -2018,6 +2062,14 @@ function trainers.fastNPCStep(bubble)
     local ok=pcall(function() close:Fire() end)
     return ok
 end
+function trainers.npcDisplayMap()
+    if trainers.on and type(trainers.zone)=="string" and trainers.zone~="" then
+        local map=currentMap()
+        if map and map.Name==trainers.zone then return map end
+        return nil
+    end
+    return currentMap()
+end
 function trainers.groups(m)
     local cache=trainers.groupCache
     if cache and cache.map==m and os.clock()<cache.expires then return cache.groups end
@@ -2034,7 +2086,7 @@ function trainers.groups(m)
     add(at(m,"Section(Route3)","Trainers"))
     if m then
         for _,v in ipairs(m:GetDescendants()) do
-            if v.Name=="Trainers" then add(v) end
+            if v.Name=="Trainers" or v.Name=="DoubleBattles" then add(v) end
         end
     end
     trainers.groupCache={map=m,groups=groups,expires=os.clock()+5}
@@ -2064,16 +2116,18 @@ end
 function trainers.valid(v)
     if not v:IsA("Model") or not (v:GetAttribute("TrainerParty") or v:GetAttribute("TrainerSpeciesId")) or not v:FindFirstChild("HumanoidRootPart") then return false end
     local d=v:FindFirstChildWhichIsA("ClickDetector",true)
-    return d and d.MaxActivationDistance>0
+    -- Availability is transient during battle/cooldown; keep catalog selections
+    -- visible and let step() check the native interaction distance before input.
+    return d~=nil
 end
 function trainers.rematch(box)
     local npc=trainers.target
     if not npc and trainers.on and not inBattle() then
+        local m=currentMap()
         local choices=m and opt.npcChoices[m.Name]
         if not choices or #choices==0 then
             trainers.debug("NPC","noChoices","Auto NPC on, but no NPCs selected for "..(m and m.Name or "unknown"),true)
         end
-        local m=currentMap()
         local r=rig()
         if m and r and m.Name==trainers.zone then
             for _,candidate in ipairs(trainers.list(m)) do
@@ -2374,7 +2428,11 @@ function trainers.step(root,h)
         trainers.nextAt=now+2
         return
     end
-    if map.Name~=trainers.zone or opt.fly then trainers.stop(); say("Auto NPC stopped • map changed or Fly enabled"); return end
+    if opt.fly then trainers.stop();say("Auto NPC stopped • Fly enabled");return end
+    if map.Name~=trainers.zone then
+        if trainers.npcHome then say("Auto NPC • waiting to return to "..trainers.zone);return end
+        trainers.stop();say("Auto NPC stopped • map changed");return
+    end
     if now<trainers.nextAt then return end
     if #trainers.groups(map)==0 then say("Waiting for trainers"); trainers.nextAt=now+3; return end
     local npc=trainers.target
@@ -2393,7 +2451,7 @@ function trainers.step(root,h)
                 trainers.target=nil
                 return
             end
-            if dist<=detector.MaxActivationDistance and trainers.clicks<3 then
+            if detector.MaxActivationDistance>0 and dist<=detector.MaxActivationDistance and trainers.clicks<3 then
                 trainers.interact(npc,detector,hit,dist)
                 return
             end
@@ -5066,7 +5124,7 @@ do
     local function refresh(force)
         if not force and checkAt and os.clock()<checkAt then return end
         checkAt=os.clock()+4
-        local m=currentMap()
+        local m=trainers.npcDisplayMap()
         if not m then return end
         local names={}
         for _,v in ipairs(trainers.list(m)) do table.insert(names,trainers.label(v)) end
@@ -5081,7 +5139,7 @@ do
         refreshing=false
         last=key
     end
-    picker=npcPage:Dropdown({Title="Trainers",Desc="Choose one or more trainers. Selections are saved per map.",Values={},Value={},Multi=true,AllowNone=true,Callback=function(v)
+    picker=npcPage:Dropdown({Title="Trainers",Desc="Saved per map. While Auto NPC runs, this list stays pinned to its farming map through event trips. Locked/cooldown trainers remain listed but are not clicked.",Values={},Value={},Multi=true,AllowNone=true,Callback=function(v)
         if refreshing or not zone or type(v)~="table" then return end
         opt.npcChoices[zone]=table.clone(v)
         trainers.target=nil
@@ -5091,7 +5149,7 @@ do
     end})
     trainers.refresh=refresh
     refresh(true)
-    button(npcPage,"Refresh Trainers","Scan the current map.",function() refresh(true) end)
+    button(npcPage,"Refresh Trainers","Refresh the Auto NPC farming map while active; otherwise scan the current map. Turn Auto NPC off to choose another farming location.",function() refresh(true) end)
 end
 switches.npc={value=false}
 switches.npc.ui=npcPage:Toggle({Title="Auto NPC",Desc="Visit selected trainers and accept rematches. Enable Auto Battle to fight.",Value=false,Callback=function(v)
@@ -5127,7 +5185,7 @@ end
 toggle(npcPage,"Fast NPC Dialogue","fastNPCDialogue","Skip typing and continue only the selected Auto NPC trainer's active dialogue. Rematch Yes keeps its existing checks. Manual, quest, shop, nurse, raid and story dialogue are unchanged.")
 toggle(npcPage,"Repeat NPC","repeatNPC","Repeat the route when rematches are available.")
 slider(npcPage,"Round Delay (seconds)","npcDelay",1,600)
-toggle(chat,"Auto Battle","battle","Prefer the highest estimated damage. Skip immune targets and empty moves.")
+toggle(chat,"Auto Battle","battle","In Double battles, prefer attacks that can damage both remaining foes. Otherwise use the highest estimated damage. Skips immune attacks and empty PP; raid macros stay unchanged.")
 toggle(chat,"Fast Battle","fastBattle","Shorten automatic Wild entry/reveal, confirmed Wild/Horde flee recall and exit fades. Keeps native battle handoff and shiny/item verification. Manual, raid and story intros are unchanged.")
 choice(chat,"Move Learning","learnMode",{"Manual","Smart","Skip"})
 chat:Paragraph({Title="Level-up moves",Desc="Smart upgrades similar attacks and skips uncertain choices. Skip keeps your four moves. Manual leaves the decision to you."})
@@ -5661,14 +5719,70 @@ local function followMaps(path,dest,zone,heal,keepGoing)
     notify((heal and "At AniCenter • " or "Arrived • ")..zone)
     return true
 end
+function trainers.npcSaveHome()
+    if not trainers.on or trainers.npcHome or opt.sideQuest or inBattle() or trainers.currentRoomName() then return end
+    local map=currentMap()
+    if not map or map.Name~=trainers.zone or not player.Character then return end
+    trainers.npcHome={map=trainers.zone,cf=player.Character:GetPivot(),character=player.Character,job=game.JobId}
+    trainers.target=nil
+    trainers.fastNPCSession=nil
+    trainers.sailing,trainers.shore,trainers.shoreClick=nil,nil,nil
+    trainers.shoreTries=0
+end
 local function travelTask(callback)
     if travelling then notify("Travelling"); return end
+    trainers.npcSaveHome()
     travelling=true
     task.spawn(function()
         local ok,err=pcall(callback)
         travelling=false
         if not ok then warn(tostring(err)); notify("Travel interrupted") end
     end)
+end
+function trainers.npcHomeValid(home)
+    return home and trainers.on and trainers.zone==home.map and home.job==game.JobId and home.character==player.Character
+end
+function trainers.npcResume()
+    local home=trainers.npcHome
+    if not home then return false end
+    if not trainers.npcHomeValid(home) then trainers.npcHome=nil;return false end
+    if paused or not active or travelling or inBattle() or player:GetAttribute("InRaid") or recovery.running or recovery.pending
+        or trainers.hunt.busy or trainers.hunt.session or trainers.raidDrop or trainers.hopPending then return false end
+    local function allowed()
+        return active and not paused and trainers.npcHome==home and trainers.npcHomeValid(home) and not opt.fly
+            and not inBattle() and not player:GetAttribute("InRaid") and not recovery.running and not recovery.pending
+            and not trainers.hunt.busy and not trainers.hunt.session and not trainers.raidDrop
+            and not drops.watch() and not trainers.eventFight and not trainers.eventLoot
+            and (not opt.huntPresents or (trainers.presents and trainers.presents.done))
+    end
+    if not allowed() then return false end
+    if currentMap() and currentMap().Name==home.map then trainers.npcHome=nil;trainers.nextAt=0;return false end
+    if trainers.currentRoomName() then say("Auto NPC • leave the current room to return to farming");return true end
+    if os.clock()<(home.retryAt or 0) then say("Auto NPC • waiting to retry farming return");return true end
+    travelTask(function()
+        if not allowed() then return end
+        say("Auto NPC • returning to "..home.map)
+        local route=mapPath(home.map)
+        local returned=route and followMaps(route,home.map,"Auto NPC farming map",false,allowed)
+        if returned and allowed() then
+            local root,h=rig()
+            if root and h and h.Health>0 and h.WalkSpeed>0 and not root.Anchored and not trainers.currentRoomName() then
+                halt()
+                player.Character:PivotTo(home.cf)
+                root.AssemblyLinearVelocity=Vector3.zero
+                task.wait(.3)
+                if allowed() and currentMap() and currentMap().Name==home.map and (player.Character:GetPivot().Position-home.cf.Position).Magnitude<8 then
+                    trainers.npcHome=nil
+                    trainers.target=nil
+                    trainers.nextAt=0
+                    say("Auto NPC • back at farming location")
+                    return
+                end
+            end
+        end
+        if trainers.npcHome==home then home.retryAt=os.clock()+5;say("Auto NPC • farming return pending; retrying") end
+    end)
+    return true
 end
 function trainers.queueLoader()
     if trainers.hunt.queued then return true end
@@ -9809,6 +9923,7 @@ local function update()
     if trainers.coopTick() then halt(); return end
     if trainers.hunt.tick() then halt(); return end
     if trainers.pawnIdle() then return end
+    if trainers.npcResume() then return end
     drops.scan(rig())
     if not opt.eventAuto or paused or inBattle() or travelling then drops.pending=nil end
     if travelling then halt(); return end
@@ -9837,8 +9952,10 @@ local function update()
     if not opt.farm or (not travelling and not inBattle() and player:GetAttribute("CurrentMap")~="Map3(DawnIsland)") then trainers.seaFarm=nil; trainers.weed=nil end
     if inBattle() and trainers.weed then trainers.weed.aim=nil end
     if trainers.on and inBattle() then
-        trainers.noteResponse("battle started")
-        if trainers.sailing then
+        local ownTrainerBattle=not trainers.eventFight and not trainers.eventLoot and not trainers.raidDrop
+            and not trainers.hunt.session and not player:GetAttribute("InRaid")
+        if ownTrainerBattle then trainers.noteResponse("battle started") end
+        if ownTrainerBattle and trainers.sailing then
             local npc=trainers.sailing.npc
             if npc and npc.Parent and npc:FindFirstChild("HumanoidRootPart") and root and flat(root.Position,npc.HumanoidRootPart.Position)<25 then
                 trainers.seen[npc:GetFullName()]=true

@@ -10,7 +10,17 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.58**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.59**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Double spread moves and trainer-trip recovery
+
+**v2.2.59** gives Auto Battle's **Double** fights a preference for native foe-only spread attacks (`target=allAdjacentFoes`, such as Malevolent Shrine) when both visible, non-fainted foes have positive per-foe effectiveness scores and the move has PP. Among eligible spread moves, existing damage/fallback estimates decide. If only one foe remains, one is immune, metadata is missing or spread PP is exhausted, normal selection remains available. Multi-hit attacks on a single target and ally-hitting moves receive no spread priority. This does not override saved raid macros, catching/weakening or single-fight choices.
+
+The Trainers catalog now discovers native **DoubleBattles** groups as well as nested **Trainers** groups. Read-only execution of the updated production catalog on Dawn Island found **21 trainers: 13 regular and 8 double trainers**, including `MapBuilds.Npcs.DoubleBattles.Route2Pair1`–`Route2Pair4`. Existing selection labels remain stable. Temporarily disabled native ClickDetectors no longer remove trainer choices from the dropdown, but movement/interaction still requires positive native activation distance; templates without inputs and hidden battle/unspawned copies stay excluded.
+
+While Auto NPC is running, the trainer selector stays pinned to its farm map: a temporary event trip does not refresh it into the destination's list or clear selections. Script-managed travel saves the original NPC map/position and retains route progress. Once higher-priority event/gift/boss/shop work and rewards finish, Auto NPC returns and continues without toggling itself off for a temporary map mismatch. Nested trips cannot overwrite the original origin. Turning Auto NPC off or changing its farming session cancels return; unmanaged manual map changes keep their prior stop behavior. To intentionally select another farming location, turn Auto NPC off first. Saved profiles, private webhooks and automation priorities are unchanged.
+
+All offline suites and wrapped compilation pass, including Double-only spread preference, PP/immunity/fainted-target fallbacks, Dawn catalog coverage, pinned selections, event return, interruption/cancellation and retry cases. The live catalog count is verified; updated battle selection and a complete event-to-NPC return have not yet been tested end-to-end on a running updated controller.
 
 ## Fast NPC Dialogue
 
