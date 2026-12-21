@@ -10,7 +10,18 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.61**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.62**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Multi-slot Auto Heal
+
+**v2.2.62** replaces the single Party Slot slider with **Auto Heal Slots**, a multi-select dropdown (Slots 1–5). Auto Heal triggers after battle when **any selected slot** is fainted or has no remaining PP on its attack moves. Unselected slots neither trigger nor block healing, and clearing every slot is refused so at least one remains selected.
+
+- Old single-slot configs, imports and saved profiles migrate to a one-slot selection (legacy `healSlot` is retained as a mirror of the first selected slot).
+- Party snapshots are re-checked for the selected slots during battle; changing the selection cancels stale in-flight checks and any unstarted pending heal while leaving an active heal visit untouched.
+- Unknown party data fails closed and retries; duplicate on-screen species are not guessed as the active slot, so PP triggers wait for the next native party snapshot.
+- Export/import validates the slot list (non-empty, unique integers 1–5).
+
+All offline suites and wrapped compilation pass, including **80 multi-slot heal checks** and updated config-transfer coverage.
 
 ## Route 2 direct approach restored
 

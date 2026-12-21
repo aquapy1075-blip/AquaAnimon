@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.61",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.62",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.61",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.62",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -127,7 +127,7 @@ function trainers.currentRoomName()
     end
 end
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
-    showDamage=true, catchOnce=false, fastBattle=true, fastNPCDialogue=true, trainerSurfSpeed=40, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0,
+    showDamage=true, catchOnce=false, fastBattle=true, fastNPCDialogue=true, trainerSurfSpeed=40, healSlots={}, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0,
     pawnAuto=false,pawnMode="Remote",pawnItems={},pawnRarities={"common","uncommon","rare","epic","legendary"},pawnQuantity=1,pawnReserve=0,pawnDone={},pawnLedger={},pawnRetryAfter=0,
     huntKrampus=false,catchKrampus=true,KrampusLoader="1",huntPresents=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catchCells={}, shinyCells={}, catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
@@ -165,6 +165,18 @@ local function loadConfig()
     end
     paused=data.paused==true
     if type(data.custom)=="string" then opt.custom=Color3.fromHex(data.custom) end
+end
+function trainers.normalizeHealSlots(value,legacy)
+    local result={}
+    for slot=1,5 do
+        if type(value)=="table" and table.find(value,slot) then table.insert(result,slot) end
+    end
+    if #result==0 then
+        local slot=tonumber(legacy)
+        if not slot or slot~=slot or slot<1 or slot>5 or slot%1~=0 then slot=1 end
+        result[1]=slot
+    end
+    return result
 end
 function trainers.normalizeWildModes(value)
     local result={}
@@ -404,6 +416,19 @@ function trainers.prepareConfigImport(document,current,userId)
         assert(merged.coopRole=="Off" or merged.coopRole=="Host" or merged.coopRole=="Member","Invalid co-op role")
         assert(finite(merged.coopPeerId) and merged.coopPeerId>=0 and merged.coopPeerId%1==0,"Invalid partner ID")
         assert(finite(merged.healSlot) and merged.healSlot>=1 and merged.healSlot<=5 and merged.healSlot%1==0,"Invalid healing slot")
+        if clean.healSlots~=nil then
+            assert(type(clean.healSlots)=="table" and #clean.healSlots>=1 and #clean.healSlots<=5,"Select at least one healing slot")
+            local seen,n={},0
+            for key,slot in pairs(clean.healSlots) do
+                assert(finite(key) and key%1==0 and key>=1 and key<=#clean.healSlots
+                    and finite(slot) and slot%1==0 and slot>=1 and slot<=5 and not seen[slot],"Invalid healing slots")
+                seen[slot]=true
+                n+=1
+            end
+            assert(n==#clean.healSlots,"Invalid healing slots")
+        end
+        merged.healSlots=trainers.normalizeHealSlots(clean.healSlots,merged.healSlot)
+        merged.healSlot=merged.healSlots[1]
         if merged.pawnMode~=nil then
             assert(merged.pawnMode=="Remote" or merged.pawnMode=="Visit Pawn Shop","Invalid Pawn Shop mode")
             assert(finite(merged.pawnQuantity) and merged.pawnQuantity>=1 and merged.pawnQuantity<=99 and merged.pawnQuantity%1==0,"Invalid purchase quantity")
@@ -575,6 +600,8 @@ function trainers.raidPacketFighting(packet,userId)
 end
 local loaded,loadError=pcall(loadConfig)
 if not loaded then warn("[Aqua] "..tostring(loadError)) end
+opt.healSlots=trainers.normalizeHealSlots(opt.healSlots,opt.healSlot)
+opt.healSlot=opt.healSlots[1]
 opt.wildModes=trainers.normalizeWildModes(opt.wildModes)
 opt.raidTargets=trainers.normalizeRaidTargets(opt.raidTargets)
 if opt.coopRole~="Host" and opt.coopRole~="Member" then opt.coopRole="Off" end
@@ -979,6 +1006,22 @@ local function movePP(v)
     return tonumber(v:GetAttribute("MovePP"))
 end
 local recovery={home=nil,last=nil,pending=false,locked=false,swap=false,waitUntil=0}
+function recovery.slots()
+    return trainers.normalizeHealSlots(opt.healSlots,opt.healSlot)
+end
+function recovery.slotKey()
+    return table.concat(recovery.slots(),",")
+end
+function recovery.selectSlots(slots)
+    opt.healSlots=trainers.normalizeHealSlots(slots,opt.healSlot)
+    opt.healSlot=opt.healSlots[1]
+    recovery.checkAt,recovery.checking,recovery.checkedSlots=nil,nil,nil
+    recovery.battleCheck,recovery.battleSlots,recovery.battleCheckAt=nil,nil,nil
+    recovery.checkFailed=nil
+    if not recovery.running and not recovery.locked and not recovery.visit and not recovery.retry then
+        recovery.pending,recovery.swap=false,false
+    end
+end
 function recovery.enabled()
     return opt.autoHeal and (opt.battle or trainers.on or opt.farm)
 end
@@ -1041,24 +1084,36 @@ function recovery.available(card)
 end
 function recovery.needs(party,slot)
     local unit=party and party[slot]
-    if not unit or tonumber(unit.hp)==nil then return nil end
+    if type(unit)~="table" or tonumber(unit.hp)==nil then return nil end
     if tonumber(unit.hp)<=0 then return true end
-    local attacks=0
+    local attacks,unknown=0,false
     for _,move in ipairs(unit.moves or {}) do
         local power=recovery.power(move.power,move.id)
         if not power and tonumber(move.pp)~=0 then return false end
+        if not power and tonumber(move.pp)==0 then unknown=true end
         if power and power>0 then
             if tonumber(move.pp)~=0 then return false end
             attacks=attacks+1
         end
     end
+    if attacks==0 and unknown then return nil end
     return attacks>0
 end
-function recovery.checkParty()
+function recovery.selectedNeeds(party,slots)
+    local unknown=false
+    for _,slot in ipairs(slots) do
+        local need=recovery.needs(party,slot)
+        if need then return true,slot end
+        if need==nil then unknown=true end
+    end
+    if unknown then return nil end
+    return false
+end
+function recovery.checkParty(slots)
     local remote=at(game:GetService("ReplicatedStorage"),"Remotes","AniCenterRemotes","AniCenter_GetParty")
     if not remote then return nil end
     local ok,party=pcall(function() return remote:InvokeServer() end)
-    if ok and type(party)=="table" then return recovery.needs(party,opt.healSlot) end
+    if ok and type(party)=="table" then return recovery.selectedNeeds(party,slots or recovery.slots()) end
 end
 function recovery.full(party)
     if type(party)~="table" or #party<1 or #party>5 then return false end
@@ -1084,31 +1139,54 @@ function recovery.preflight()
     if not recovery.enabled() or inBattle() or player:GetAttribute("InRaid") then return false end
     if recovery.pending then return false end
     local now=os.clock()
+    local slots=recovery.slots()
+    local key=table.concat(slots,",")
     if recovery.checking then
-        if now-recovery.checking<10 then return true end
-        recovery.checking=nil
-        recovery.checkAt=now+3
-        recovery.checkFailed=true
+        if recovery.checkedSlots~=key then recovery.checking=nil
+        elseif now-recovery.checking<10 then return true
+        else
+            recovery.checking=nil
+            recovery.checkAt=now+3
+            recovery.checkFailed=true
+        end
     end
-    if now<(recovery.checkAt or 0) and recovery.checkedSlot==opt.healSlot then return recovery.pending or recovery.checkFailed end
-    recovery.checkedSlot=opt.healSlot
+    if now<(recovery.checkAt or 0) and recovery.checkedSlots==key then return recovery.pending or recovery.checkFailed end
+    recovery.checkedSlots=key
     recovery.checking=now
+    local request={}
+    recovery.checkRequest=request
     task.spawn(function()
-        local need=recovery.checkParty()
-        if recovery.checking~=now then return end
+        local need,slot=recovery.checkParty(slots)
+        if recovery.checking~=now or recovery.checkRequest~=request then return end
         recovery.checking=nil
-        if not active or inBattle() or not recovery.enabled() or recovery.checkedSlot~=opt.healSlot then return end
+        if not active or inBattle() or not recovery.enabled() or key~=recovery.slotKey() then return end
         recovery.checkFailed=need==nil
         recovery.checkAt=os.clock()+(need==nil and 4 or 30)
         if need then
             recovery.pending=true
             recovery.waitUntil=os.clock()+.5
-            trainers.debug("Heal","pending","Slot "..opt.healSlot.." needs HP or attack PP")
+            trainers.debug("Heal","pending","Slot "..slot.." needs HP or attack PP")
         elseif need==nil then
-            trainers.debug("Heal","unknown","Cannot read slot "..opt.healSlot.." • retrying",true)
+            trainers.debug("Heal","unknown","Cannot read selected slots "..key.." • retrying",true)
         end
     end)
     return true
+end
+function recovery.activeSlot(panel)
+    local label=at(panel,"NameLabel")
+    if not label then return nil end
+    local match
+    for slot=1,5 do
+        local card=at(mainUI("PartyV2_Ui"),"Main","Overview","Card"..slot)
+        local species=card and card:GetAttribute("Species")
+        if type(species)=="string" and species~="" and label.Text:lower():find(species:lower(),1,true) then
+            -- Duplicate species cannot identify a party slot from its name.
+            -- Use the periodic native party snapshot instead of guessing.
+            if match then return nil end
+            match=slot
+        end
+    end
+    return match
 end
 function recovery.watch()
     if not recovery.enabled() then
@@ -1118,12 +1196,17 @@ function recovery.watch()
     end
     if not inBattle() then recovery.swap=false; recovery.battleCheck=nil; return end
     recovery.checkAt,recovery.checking=nil,nil
-    if not recovery.battleCheck and not player:GetAttribute("InRaid") then
+    local slots=recovery.slots()
+    local key=table.concat(slots,",")
+    if not player:GetAttribute("InRaid") and (not recovery.battleCheck or recovery.battleSlots~=key or os.clock()>=(recovery.battleCheckAt or 0)) then
         local id={}
         recovery.battleCheck=id
+        recovery.battleSlots=key
+        recovery.battleCheckAt=os.clock()+5
         task.spawn(function()
-            local need=recovery.checkParty()
-            if need and active and recovery.battleCheck==id and recovery.enabled() then
+            local need=recovery.checkParty(slots)
+            if need and active and recovery.battleCheck==id and recovery.enabled() and key==recovery.slotKey()
+                and not player:GetAttribute("InRaid") then
                 recovery.pending=true
                 recovery.waitUntil=os.clock()+2
             end
@@ -1133,9 +1216,6 @@ function recovery.watch()
     local b=battleUI()
     local panel=at(b,"PlayerPanel")
     local view=at(pg,"Battle","SwapBattle","Main","Overview")
-    local card=at(mainUI("PartyV2_Ui"),"Main","Overview","Card"..opt.healSlot)
-    local species=card and card:GetAttribute("Species")
-    local label=at(panel,"NameLabel")
     local hp=at(panel,"HPNumbers")
     local function request()
         recovery.pending=true
@@ -1144,11 +1224,12 @@ function recovery.watch()
     if visible(view) then
         for i=1,5 do
             local c=at(view,"Card"..i)
-            if visible(c) and c:GetAttribute("Fainted")==true and ((species and species~="" and c:GetAttribute("Species")==species and c:GetAttribute("SwapIndex")==opt.healSlot) or (not species and c:GetAttribute("SwapIndex")==opt.healSlot)) then request() end
+            if visible(c) and c:GetAttribute("Fainted")==true and table.find(slots,c:GetAttribute("SwapIndex")) then request() end
         end
     end
     if not visible(panel) then return end
-    if not label or not species or species=="" or not label.Text:lower():find(species:lower(),1,true) then recovery.swap=false; return end
+    local activeSlot=recovery.activeSlot(panel)
+    if not activeSlot or not table.find(slots,activeSlot) then recovery.swap=false; return end
     if hp and hp.Text:match("^%s*0%s*/") then request(); return end
     local moves=at(b,"MovePanel")
     if not visible(moves) then return end
@@ -4792,7 +4873,7 @@ env.AquaAnimonClose=unload
 trainers.bindFastWildIntro()
 trainers.bindFastFlee()
 env.AquaAnimonStatus=function()
-    return {build=trainers.version,battleEnabled=opt.battle,autoHeal=opt.autoHeal,slot=opt.healSlot,npc=trainers.on,healPending=recovery.pending,healing=recovery.locked,status=status,overview=trainers.statusBoard.snapshot,focus=trustedFocus(),inputReady=ready(),paused=paused,chosen=tostring(chosenCell),pending=pendingThrow~=nil,picker=visible(mainUI("AniCellSelect_Ui")),coopRole=opt.coopRole,coopPeer=opt.coopPeerName,coopStatus=trainers.coop.message}
+    return {build=trainers.version,battleEnabled=opt.battle,autoHeal=opt.autoHeal,slot=opt.healSlot,slots=recovery.slots(),npc=trainers.on,healPending=recovery.pending,healing=recovery.locked,status=status,overview=trainers.statusBoard.snapshot,focus=trustedFocus(),inputReady=ready(),paused=paused,chosen=tostring(chosenCell),pending=pendingThrow~=nil,picker=visible(mainUI("AniCellSelect_Ui")),coopRole=opt.coopRole,coopPeer=opt.coopPeerName,coopStatus=trainers.coop.message}
 end
 win:OnDestroy(stop)
 menuFrame=win.UIElements.Main
@@ -5395,8 +5476,31 @@ if env.AquaResumeHealOnce then
     env.AquaResumeHealOnce=nil
     opt.autoHeal=true
 end
-toggle(farm,"Auto Heal","autoHeal","Return after battle if this slot faints or runs out of attack PP. Works with Auto Battle, Auto Farm and Auto NPC.")
-slider(farm,"Party Slot","healSlot",1,5)
+toggle(farm,"Auto Heal","autoHeal","Return after battle if ANY selected party slot faints or runs out of attack PP. Works with Auto Battle, Auto Farm and Auto NPC.")
+do
+    local labels={"Slot 1","Slot 2","Slot 3","Slot 4","Slot 5"}
+    local function selectedLabels()
+        local values={}
+        for _,slot in ipairs(recovery.slots()) do table.insert(values,labels[slot]) end
+        return values
+    end
+    local picker,updating
+    updating=true
+    picker=farm:Dropdown({Title="Auto Heal Slots",Desc="Choose one or more party slots. ANY selected slot fainted or out of attack PP triggers healing after battle.",Values=labels,Value=selectedLabels(),Multi=true,AllowNone=false,Callback=function(values)
+        if updating or type(values)~="table" then return end
+        local slots={}
+        for slot,label in ipairs(labels) do if table.find(values,label) then table.insert(slots,slot) end end
+        if #slots==0 then
+            updating=true
+            picker:Select(selectedLabels())
+            updating=false
+            notify("Select at least one Auto Heal slot.")
+            return
+        end
+        recovery.selectSlots(slots)
+    end})
+    updating=false
+end
 function trainers.buildCatchCatalog(encounters,dex)
     local catalog={zones={},areas={},aliases={}}
     local function key(name)

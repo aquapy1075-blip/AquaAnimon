@@ -5,13 +5,13 @@ return function(source)
         return source:sub(first,assert(source:find('\nend',first,true))+3)
     end
     local code={'local trainers={raidBosses={"Ant King","Blood Commander"},wild={labels={"Shiny Mode","Item Mode"}}}'}
-    for _,name in ipairs({'buildRaidProfile','normalizeWildModes','normalizeRaidTargets','exportConfigData','prepareConfigImport','writeConfigImport'}) do table.insert(code,extract(name)) end
+    for _,name in ipairs({'normalizeHealSlots','buildRaidProfile','normalizeWildModes','normalizeRaidTargets','exportConfigData','prepareConfigImport','writeConfigImport'}) do table.insert(code,extract(name)) end
     table.insert(code,'return trainers')
     local helpers=assert(loadstring(table.concat(code,'\n')))()
     local checks=0
     local function check(value,message) checks+=1;assert(value,message) end
     local function config()
-        return {battle=true,healSlot=1,coopRole='Member',coopPeerId=555,coopPeerName='Partner',paused=false,
+        return {battle=true,healSlot=1,healSlots={1},coopRole='Member',coopPeerId=555,coopPeerName='Partner',paused=false,
             dropWebhook='private-channel-secret',rollAbilities={},wildModes={'Shiny Mode'},raidTargets={'Ant King'},dropTargets={'Ant King'},
             npcChoices={Town={'Trainer'}},targets={Town={'Unit'}},huntVisited={server=123},healLocations={Town={1,2,3}},
             raidProfiles={['Raid/Ant King']={ids={987},units={{name='Unit',moves={'Move1'},order='11111'}}}},custom='ABCDEF',
@@ -42,6 +42,14 @@ return function(source)
     check(not helpers.prepareConfigImport(documentWith('huntVisited',{server='time'}),current,123),'invalid server history cannot break hop scheduling')
     check(not helpers.prepareConfigImport(documentWith('custom','not-a-color'),current,123),'custom color is checked before Color3 conversion')
     check(not helpers.prepareConfigImport(documentWith('healSlot',0),current,123),'invalid party slot is rejected')
+    local multi=assert(helpers.prepareConfigImport(documentWith('healSlots',{2,4}),current,123))
+    check(multi.healSlots[1]==2 and multi.healSlots[2]==4 and multi.healSlot==2,'multiple selected heal slots import and mirror the first slot')
+    local legacy=assert(helpers.prepareConfigImport(documentWith('healSlots',nil),current,123))
+    check(legacy.healSlots[1]==1 and #legacy.healSlots==1,'older exports without a slot list fall back to the single slot')
+    for _,bad in ipairs({{},{1,1},{0},{6},{1.5},{'1'},{1,2,3,4,5,6}}) do
+        check(not helpers.prepareConfigImport(documentWith('healSlots',bad),current,123),'invalid heal slot list is rejected')
+    end
+    check(not helpers.prepareConfigImport(documentWith('healSlots',true),current,123),'non-table heal slot list is rejected')
     check(not helpers.prepareConfigImport(documentWith('coopRole','Unknown'),current,123),'invalid co-op role is rejected')
     check(not helpers.prepareConfigImport(documentWith('coopPeerId',-1),current,123),'invalid partner ID is rejected')
     check(not helpers.prepareConfigImport(documentWith('pawnQuantity',0),current,123),'invalid shop quantity is rejected')
