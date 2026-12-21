@@ -10,7 +10,11 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.69**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.70**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Remaining Shadow trainers fixed
+
+**v2.2.70** fixes the incorrect assumption that ShadowTrainer6–10 are all on the main Shibuya map: **1–5 are in Timber Town, 6–8 in Shibuya, 9 in Shibuya Mall, and 10 in Shibuya Station**. Mall #9 and Station #10 were located directly in the live game with enabled native ClickDetectors. The controller now reads all ten boolean results from the native `Trainer_GetDefeated` batch query, travels to the maps of the actual remaining IDs, scans the map's descendants, and returns to the giver only after the server reports 10/10. Missing/incomplete/stale progress waits rather than guessing completion. Remaining unloaded targets show their ID and map instead of a generic repeated countdown. Existing quest selection, teleport approaches, battle toggle and sacrifice protections are unchanged. Live diagnosis confirmed 8/10 with #9 and #10 still false; a complete automated two-trainer victory run has not yet been verified.
 
 **v2.2.69** requires destination-map confirmation for every map-travel leg, including Tunnel → Timber Town. A missed initial touch now retries from outside the gate instead of advancing to a final destination wait without re-touching. Existing attempt/time limits remain. Shadow trainer streaming checks show the remaining seconds of their 15-second grace period.
 

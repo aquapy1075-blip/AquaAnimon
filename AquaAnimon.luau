@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.69",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.70",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.69",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.70",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -5022,6 +5022,17 @@ function side.receive(data)
     side.ready=true
     side.render()
 end
+function side.shadowDecode(raw)
+    if type(raw)~="table" then return nil end
+    local state={count=0,defeated={},remaining={}}
+    for id=1,10 do
+        local key="ShadowTrainer"..id
+        if type(raw[key])~="boolean" then return nil end
+        state.defeated[key]=raw[key]
+        if raw[key] then state.count+=1 else table.insert(state.remaining,id) end
+    end
+    return state
+end
 function side.refresh()
     if side.loading then return end
     side.loading=true
@@ -5043,6 +5054,18 @@ function side.refresh()
             local data=rem.Quest_GetState:InvokeServer()
             if not active then return end
             if rev==side.revision then side.receive(data) else side.render() end
+            if opt.sideId=="adaptation" then
+                local defeated=at(rs,"Remotes","Trainer_GetDefeated")
+                if defeated then
+                    local names={}
+                    for i=1,10 do names[i]="ShadowTrainer"..i end
+                    local result=defeated:InvokeServer(names)
+                    if active then
+                        side.shadowProgress=side.shadowDecode(result)
+                        side.shadowProgressAt=os.clock()
+                    end
+                end
+            end
         end)
         side.loading=false
         if not ok then warn("[Aqua] Side quests: "..tostring(err)) end
@@ -9562,10 +9585,15 @@ function side.wait(msg)
     say("Side quest • "..msg)
     side.nextAt=os.clock()+1.5
 end
+function side.shadowMap(id)
+    if id>=1 and id<=5 then return "Map1(TimberTown)" end
+    if id>=6 and id<=8 then return "Map2(Shibuya)" end
+    if id==9 then return "Map2(ShibuyaMall)" end
+    if id==10 then return "Map2(ShibuyaStation)" end
+end
 function side.shadowCandidate(npc,mapName)
     local id=tonumber(npc.Name:match("^ShadowTrainer(%d+)$"))
-    local first=mapName=="Map1(TimberTown)" and 1 or mapName=="Map2(Shibuya)" and 6 or nil
-    if not first or not id or id<first or id>first+4 or not npc:IsA("Model") then return false end
+    if not id or side.shadowMap(id)~=mapName or not npc:IsA("Model") then return false end
     if npc:GetAttribute("Defeated")==true or npc:GetAttribute("Fainted")==true then return false end
     local cd=npc:FindFirstChildWhichIsA("ClickDetector",true)
     return npc:FindFirstChild("HumanoidRootPart")~=nil and cd~=nil and cd.MaxActivationDistance>0
@@ -9593,23 +9621,39 @@ function side.shadowStep(root,h,map,stage)
         return false
     end
     if not opt.battle then side.wait("Enable Auto Battle for Shadow trainers"); return true end
-    -- Never enter rooms or confirm the ritual from the trainer automation.
-    local room=player:GetAttribute("CurrentRoom")
-    if type(room)=="string" and room~="" then return false end
-    local name=map.Name
-    if name~="Map1(TimberTown)" and name~="Map2(Shibuya)" then
-        side.shadowTravel("Map1(TimberTown)"); return true
-    end
     local now=os.clock()
+    local progress=side.shadowProgress
+    if not progress or now-(side.shadowProgressAt or 0)>30 then
+        side.refreshAt=0
+        side.wait("Loading Shadow trainer progress from server")
+        return true
+    end
+    local room=player:GetAttribute("CurrentRoom")
+    local name=map.Name
+    if progress.count==10 then
+        side.shadowRun=nil
+        if type(room)=="string" and room~="" then return false end
+        if name~="Map1(TimberTown)" then side.shadowTravel("Map1(TimberTown)"); return true end
+        return false
+    end
+    if type(room)=="string" and room~="" then
+        local area=at(map,"Rooms",room) or at(world,"SharedRooms",room)
+        local exit=area and side.exit(area)
+        if exit then side.approach(exit,root,h,true) else side.wait("Leave "..room.." to find remaining Shadow trainers") end
+        return true
+    end
+    local dest=side.shadowMap(progress.remaining[1])
+    for _,id in ipairs(progress.remaining) do
+        if side.shadowMap(id)==name then dest=name; break end
+    end
+    if name~=dest then side.shadowTravel(dest); return true end
     local run=side.shadowRun
-    if not run then run={checked={},map=name,loadedAt=now}; side.shadowRun=run end
-    if run.returning then return false end
+    if not run then run={map=name,loadedAt=now}; side.shadowRun=run end
     if run.map~=name then run.map=name; run.loadedAt=now; side.goal=nil; side.attempts=0 end
-    local folder=at(map,"NPCs","Trainers","ShadowTrainers")
-    if not folder then side.wait("Loading ShadowTrainers • "..name); return true end
     local best,distance
-    for _,npc in ipairs(folder:GetChildren()) do
-        if side.shadowCandidate(npc,name) and not side.seen[npc:GetFullName()] then
+    for _,npc in ipairs(map:GetDescendants()) do
+        if side.shadowCandidate(npc,name) and progress.defeated[npc.Name]==false
+            and not npc:FindFirstAncestor("BattleScenes") and not npc:FindFirstAncestor("Unspawned") then
             local d=(npc.HumanoidRootPart.Position-root.Position).Magnitude
             if not distance or d<distance then best,distance=npc,d end
         end
@@ -9627,17 +9671,13 @@ function side.shadowStep(root,h,map,stage)
         side.approach(best,root,h,false)
         return true
     end
-    if now-run.loadedAt<15 then
-        side.wait(("Checking remaining Shadow trainers • %s • %ds"):format(name,math.ceil(15-(now-run.loadedAt))))
-        return true
+    local missing={}
+    for _,id in ipairs(progress.remaining) do
+        if side.shadowMap(id)==name then table.insert(missing,"#"..id) end
     end
-    run.checked[name]=true
-    local other=name=="Map1(TimberTown)" and "Map2(Shibuya)" or "Map1(TimberTown)"
-    if not run.checked[other] then side.shadowTravel(other); return true end
-    -- Exhausting the loaded NPCs is not proof of quest completion; ask the giver.
-    if name~="Map1(TimberTown)" then side.shadowTravel("Map1(TimberTown)"); return true end
-    run.returning=true
-    return false
+    side.wait(("Shadow trainers %d/10 • waiting for %s in %s"):format(progress.count,table.concat(missing,", "),name))
+    side.nextAt=now+3
+    return true
 end
 function side.step(root,h)
     local now=os.clock()
