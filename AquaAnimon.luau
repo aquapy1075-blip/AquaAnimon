@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.71",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.72",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.71",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.72",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -129,7 +129,7 @@ end
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false, fastBattle=true, fastNPCDialogue=true, trainerSurfSpeed=40, healSlots={}, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0,
     pawnAuto=false,pawnMode="Remote",pawnItems={},pawnRarities={"common","uncommon","rare","epic","legendary"},pawnQuantity=1,pawnReserve=0,pawnDone={},pawnLedger={},pawnRetryAfter=0,
-    huntKrampus=false,catchKrampus=true,KrampusLoader="1",huntPresents=false,
+    huntKrampus=false,catchKrampus=true,KrampusLoader="1",huntPresents=false,huntClown=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catchCells={}, shinyCells={}, catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
     esp=false, names=true, health=true, dist=true, limit=350, custom=nil, color="Mint",
@@ -830,6 +830,9 @@ local function picks()
 end
 local function selected(m)
     if not m then return false end
+    if opt.huntClown and player:GetAttribute("CurrentMap")=="Map3(BigTop)"
+        and tostring(player:GetAttribute("BattleKind")):lower()=="wild"
+        and m:GetAttribute("ScoutSpecies")==209 then return true end
     local name=m.Name:gsub("%s*%(Shiny%)$","")
     return table.find(picks(),name)~=nil
 end
@@ -1344,7 +1347,9 @@ local function autoSwap()
     say("Choosing a teammate")
     local hp=at(battleUI(),"PlayerPanel","HPNumbers")
     local fainted=hp and hp.Text:match("^%s*0%s*/")~=nil
-    if not (trainers.eventFight or opt.swap or trainers.hunt.session or opt.battle or (not trainers.on and (recovery.swap or (opt.farm and fainted)))) then return true end
+    if not (trainers.eventFight or opt.swap or trainers.hunt.session or opt.battle
+        or (opt.huntClown and player:GetAttribute("CurrentMap")=="Map3(BigTop)")
+        or (not trainers.on and (recovery.swap or (opt.farm and fainted)))) then return true end
     if chosenSwap and chosenSwap.Parent==view and chosenSwap:GetAttribute("Fainted")==false and os.clock()-swapAt<5 then
         if os.clock()-swapAt>1 and os.clock()-swapAt<5 and chosenSwap:GetAttribute("Fainted")==false then
             if click(at(view,"Swap")) then swapAt=os.clock()+1; if recovery.pp then recovery.pp.submitted=true end end
@@ -1639,6 +1644,7 @@ end
 function trainers.advanceBattle()
     trainers.quietBattleIntro()
     if not (trainers.eventFight or trainers.raidDrop or trainers.hunt.session or opt.ending or opt.sideQuest or trainers.on
+        or (opt.huntClown and player:GetAttribute("CurrentMap")=="Map3(BigTop)")
         or (opt.farm and #opt.wildModes>0)) or not ready() or os.clock()<busyUntil then return false end
     if visible(at(mainUI("ConfirmBox_Ui"),"Box")) or visible(mainUI("AniCellSelect_Ui"))
         or visible(at(pg,"Battle","SwapBattle","Main","Overview")) then return false end
@@ -1736,18 +1742,19 @@ local function battleStep()
     local session=trainers.hunt.session
     local macro=kind=="raid" and session and not drop
     local automatic=opt.battle or macro or drop~=nil or trainers.eventFight
+        or (opt.huntClown and player:GetAttribute("CurrentMap")=="Map3(BigTop)" and kind=="trainer")
     if not trainers.eventFight and not drop and kind~="double" and kind~="raid" and kind~="wild" and kind~="horde" and kind~="trainer" and kind~="story" and kind~="npc" then say("Manual battle"); return end
     local enemy=currentTarget()
     local dual=kind=="double"
     if kind=="horde" and selectedInGroup() then say("Selected target in horde • catch manually"); return end
     if not visible(b) or (not dual and enemy and enemy:GetAttribute("BattleEnding")) then
         say("Waiting for transition")
-        if opt.ending or opt.sideQuest or trainers.on then
+        if opt.ending or opt.sideQuest or trainers.on or (opt.huntClown and player:GetAttribute("CurrentMap")=="Map3(BigTop)") then
             if not advance(at(pg,"Battle","LevelUp_Ui")) then advance(at(pg,"BattleNotify")) end
         end
         return
     end
-    if not (automatic or opt.catch or #picks()>0 or trainers.wildCatch(enemy)) then say("Manual battle"); return end
+    if not (automatic or opt.catch or #picks()>0 or trainers.wildCatch(enemy) or selected(enemy)) then say("Manual battle"); return end
     local panel=at(b,"EnemyPanel")
     if dual and not visible(panel) then panel=at(b,"EnemyPanel2") end
     local settle=opt.fastBattle and .15 or 1.4
@@ -4935,6 +4942,12 @@ local function toggle(page,title,k,desc)
     switches[k].ui=page:Toggle({Title=title,Desc=desc,Value=opt[k],Callback=function(v)
         switches[k].value=v
         opt[k]=v
+        if k=="huntClown" and trainers.clown then
+            local c=trainers.clown
+            c.serial=c.serial+1
+            c.visit,c.done,c.packet,c.pending,c.blocked,c.inputAt,c.statue=nil,false,nil,nil,false,nil,nil
+            c.attempts,c.nextAt,c.nextSync=0,0,0
+        end
         if k=="farm" and v then trainers.farmMode("wild") end
         if not v and (k=="huntGiant" or k=="huntDabura" or k=="huntRaid" or k=="huntKrampus") and trainers.hunt.releaseDisabled then
             trainers.hunt.releaseDisabled()
@@ -5117,7 +5130,7 @@ function trainers.statusRefresh()
         local age=board.times[key] and now-board.times[key]
         return tostring(value or "Waiting for update")..(age and age>=15 and " ("..math.floor(age).."s ago)" or "")
     end
-    local hunt=opt.huntGiant or opt.huntDabura or opt.huntKrampus or opt.huntRaid or opt.huntNote or opt.huntStar
+    local hunt=opt.huntGiant or opt.huntDabura or opt.huntKrampus or opt.huntRaid or opt.huntNote or opt.huntStar or opt.huntClown
     local coop=opt.coopRole=="Off" and "Off" or opt.coopRole.." @"..tostring(opt.coopPeerName).." • "..note("coop",trainers.coop.message or fields.coop)
     local heal
     if recovery.retry then
@@ -5180,6 +5193,7 @@ do
         end
     end)
     toggle(events,"Auto Death Note","huntNote","Travel to Shibuya, collect the book and fight. Highest priority.")
+    toggle(events,"Auto Clown Pirate","huntClown","Enter Big Top and teleport beside the statue. Catch its wild Clown Pirate using your selected balls; fight crew only when intercepted. Locked statues wait rather than clearing every trainer.")
     toggle(events,"Auto Comet Shower","huntStar","Travel to Route 1 and collect comets. Takes priority over Meteor Crash and Giant.")
     toggle(events,"Collect Presents Per Server","huntPresents","Death Note first, then Christmas Presents before Comet, bosses/raids, Pawn Shop and Wild/NPC. Existing battles/lobbies finish first. One bounded pass per server; never wait for new gifts.")
     toggle(events,"Auto Collect Events","eventAuto","Collect nearby event drops, including active Christmas Presents on the loaded island. Waits during battles, dialogue and travel; no automatic gift purchases or opening.")
@@ -5846,6 +5860,7 @@ function trainers.updateRoutes(exits,places,start,destination,cameFrom)
         local from,to=entry.fromMap,entry.toMap
         local supported=from=="Map(Christmas)" or to=="Map(Christmas)"
             or from=="Map3(SubmarineLab)" or to=="Map3(SubmarineLab)"
+            or from=="Map3(BigTop)" or to=="Map3(BigTop)"
         local allowed=not entry.returnOnly or cameFrom==to
         if entry.returnDefault then
             for _,other in ipairs(places) do
@@ -5859,6 +5874,7 @@ function trainers.updateRoutes(exits,places,start,destination,cameFrom)
             exits[from]=exits[from] or {}
             local path=table.clone(entry.triggerPath)
             path.surf=entry.surf==true
+            path.largeGate=to=="Map3(BigTop)"
             exits[from][to]=path
         end
     end
@@ -6004,7 +6020,16 @@ local function followMaps(path,dest,zone,heal,keepGoing)
                         lastGate=leg
                         local cf=point:GetPivot()
                         local offset=leg and 2 or 1
-                        if train then
+                        if leg and leg.path.largeGate and point:IsA("BasePart") then
+                            -- Native region gates must first see the player outside their full bounds.
+                            local outside=point.Size.Z/2+18
+                            player.Character:PivotTo(cf*CFrame.new(0,0,outside))
+                            root.AssemblyLinearVelocity=Vector3.zero
+                            task.wait(2)
+                            if not active or paused or inBattle() or (keepGoing and not keepGoing()) then return end
+                            if currentMap()~=map then break end
+                            player.Character:PivotTo(cf)
+                        elseif train then
                             local detector=point:FindFirstChildWhichIsA("ClickDetector",true)
                             if not detector or point:GetAttribute("TravelNPC")~=ticket then
                                 notify("Train NPC unavailable • "..gate); return
@@ -6580,7 +6605,7 @@ function trainers.hop(auto)
             local buddy=opt.coopPeerId>0 and Players:GetPlayerByUserId(opt.coopPeerId)
             local busy=buddy and (buddy:GetAttribute("InRaid")==true or buddy:GetAttribute("InBattle")==true)
             if not trainers.coopHopAllowed(opt.coopRole,buddy~=nil and buddy~=false,busy,auto) then return false end
-            return not auto or (opt.huntHop and not drops.watch() and not trainers.eventFight
+            return not auto or (opt.huntHop and not drops.watch() and not (trainers.clownBusy and trainers.clownBusy()) and not trainers.eventFight
                 and not (trainers.eventUntil and os.clock()<trainers.eventUntil) and not paused
                 and (opt.huntNote or opt.huntGiant or opt.huntRaid or opt.huntKrampus or (opt.huntDabura and trainers.hunt.meteorPending()))
                 and trainers.hunt.signature()==auto and (not opt.huntDabura or trainers.hunt.hopMeteor==trainers.hunt.meteorPending()))
@@ -7072,6 +7097,130 @@ function drops.runPriority()
         drops.done[id]=now+60
         trainers.debug("Events",id,title.." - no more reachable pickups; recheck in 60s")
     end
+    return true
+end
+function trainers.clownPhase(packet,statueGone,clickDistance)
+    if type(packet)~="table" or type(packet.active)~="boolean" then return "wait" end
+    if not packet.active then return "inactive" end
+    if packet.statueDone==true then return "done" end
+    if packet.statueDone~=false then return "wait" end
+    if statueGone or type(clickDistance)~="number" or clickDistance<=0 then return "blocked" end
+    return "ready"
+end
+function trainers.clownPromptAllowed(line)
+    return type(line)=="string" and line:upper():match("^%s*BATTLE%s*%?%s*$")~=nil
+end
+function trainers.clownOpen()
+    local ending=tonumber(world:GetAttribute("ActiveEventEndsAt"))
+    return opt.huntClown and world:GetAttribute("EventOpen_ClownPirates")==true
+        and (not ending or world:GetServerTimeNow()<ending)
+end
+trainers.clown={serial=0}
+function trainers.clownBusy()
+    local visit=game.JobId.."|"..tostring(world:GetAttribute("ActiveEventEndsAt"))
+    return trainers.clownOpen() and (not trainers.clown.done or trainers.clown.visit~=visit)
+end
+function trainers.clownStep()
+    local c=trainers.clown
+    if not opt.huntClown or not active or paused then return false end
+    if player:GetAttribute("InRaid") or trainers.hunt.session or trainers.raidDrop then return false end
+    if inBattle() then
+        if player:GetAttribute("CurrentMap")=="Map3(BigTop)" then c.nextSync=0 end
+        return false
+    end
+    if not trainers.clownOpen() then return false end
+    local now=os.clock()
+    local visit=game.JobId.."|"..tostring(world:GetAttribute("ActiveEventEndsAt"))
+    if c.visit~=visit then
+        c.serial=c.serial+1
+        c.visit,c.done,c.packet,c.pending,c.attempts,c.blocked=visit,false,nil,nil,0,false
+        c.inputAt,c.statue=nil,nil
+        c.nextAt,c.nextSync=0,0
+    end
+    if c.done then return false end
+    if travelling then return true end
+    if opt.fly then say("Clown Pirate • turn off Fly"); return true end
+    local root,h=rig()
+    local map=currentMap()
+    if not root or not h or not map or player:GetAttribute("InCutscene") then return true end
+    if map.Name=="Map3(BigTop)" and trainers.advanceBattle and trainers.advanceBattle() then return true end
+    if map.Name=="Map3(BigTop)" and c.inputAt and now-c.inputAt<30 and c.statue and c.statue.Parent
+        and (root.Position-c.statue:GetPivot().Position).Magnitude<30 then
+        local box=at(mainUI("ConfirmBox_Ui"),"Box")
+        if visible(box) then
+            local question=at(box,"QuestionPanel","Question") or at(box,"Question")
+            if question and trainers.clownPromptAllowed(question.Text) then
+                click(at(box,"YesButton"),function()
+                    return active and not paused and trainers.clownOpen() and not inBattle()
+                        and visible(question) and trainers.clownPromptAllowed(question.Text)
+                end)
+            else say("Clown Pirate • manual confirmation required") end
+            return true
+        end
+        local bubble=at(pg,"World","DialogueBubble","Bubble")
+        if visible(bubble) then trainers.continueText(bubble);return true end
+    end
+    if now<(c.nextAt or 0) then return true end
+    if map.Name~="Map3(BigTop)" then
+        local route=mapPath("Map3(BigTop)")
+        if not route then say("Clown Pirate • no route to Big Top"); c.nextAt=now+5; return true end
+        if trainers.npcSaveHome then trainers.npcSaveHome() end
+        c.nextAt=now+6
+        travelTask(function()
+            followMaps(route,"Map3(BigTop)","Clown Pirate",false,function()
+                return active and not paused and trainers.clownOpen() and not inBattle()
+            end)
+        end)
+        return true
+    end
+    if c.pending and now-c.pending>12 then
+        c.serial=c.serial+1;c.pending=nil;c.packet=nil;c.nextSync=now+5
+    end
+    if not c.pending and now>=(c.nextSync or 0) then
+        c.serial=c.serial+1
+        local serial=c.serial
+        c.pending,c.nextSync=now,now+4
+        task.spawn(function()
+            local ok,packet=pcall(function()
+                local rem=at(game:GetService("ReplicatedStorage"),"Remotes","ClownPiratesRemotes","ClownPirates_Sync")
+                return rem and rem:InvokeServer()
+            end)
+            if not active or not opt.huntClown or c.serial~=serial or c.visit~=visit then return end
+            c.pending=nil
+            c.packet=ok and type(packet)=="table" and packet or nil
+            c.fetchedAt=os.clock()
+        end)
+    end
+    if not c.packet or now-(c.fetchedAt or 0)>12 then say("Clown Pirate • checking server statue state"); return true end
+    local statue
+    for _,x in ipairs(map:GetDescendants()) do
+        if x:IsA("Model") and x:GetAttribute("ClownStatue")==true then statue=x;break end
+    end
+    local cd=statue and statue:FindFirstChildWhichIsA("ClickDetector",true)
+    local phase=trainers.clownPhase(c.packet,statue and statue:GetAttribute("StatueGone"),cd and cd.MaxActivationDistance)
+    if phase=="done" then c.done=true;say("Clown Pirate • statue encounter used this visit");return false end
+    if phase=="inactive" then say("Clown Pirate • server reports event inactive");return true end
+    if phase~="ready" then say("Clown Pirate • statue loading or locked; no crew sweep");return true end
+    if c.blocked then say("Clown Pirate • statue did not respond; check prerequisites manually");return true end
+    local part=statue.PrimaryPart or statue:FindFirstChild("HumanoidRootPart",true)
+    if not part then say("Clown Pirate • waiting for statue root");return true end
+    halt()
+    if (root.Position-part.Position).Magnitude>math.min(10,cd.MaxActivationDistance) then
+        local pos=(part.CFrame*CFrame.new(0,0,-5)).Position
+        local params=RaycastParams.new()
+        params.FilterDescendantsInstances={player.Character,statue};params.RespectCanCollide=true
+        local ground=world:Raycast(pos+Vector3.new(0,4,0),Vector3.new(0,-18,0),params)
+        if not ground or ground.Normal.Y<0.6 then say("Clown Pirate • no safe ground beside statue");c.nextAt=now+3;return true end
+        local stand=ground.Position+Vector3.new(0,3,0)
+        root.CFrame=CFrame.lookAt(stand,Vector3.new(part.Position.X,stand.Y,part.Position.Z))
+        root.AssemblyLinearVelocity=Vector3.zero;c.nextAt=now+1
+        say("Clown Pirate • beside statue")
+        return true
+    end
+    if c.attempts>=3 then c.blocked=true;return true end
+    c.attempts=c.attempts+1;c.nextAt=now+6;c.nextSync=0;c.inputAt=now;c.statue=statue
+    pcall(fireclickdetector,cd)
+    say("Clown Pirate • starting statue encounter")
     return true
 end
 function trainers.noteHopAction(options,state)
@@ -7849,6 +7998,7 @@ function trainers.hunt.setup()
             ..(opt.huntKrampus and ("|KrampusSpawn="..tostring(rs.RaidRemotes:GetAttribute("Krampus_StartedAt"))) or "")
             .."|Presents="..tostring(opt.huntPresents)
             .."|DeathNote="..tostring(opt.huntNote)
+            .."|Clown="..tostring(opt.huntClown)
     end
     local function meteorActive()
         local map=workspace:GetAttribute("MeteorCrashMap")
@@ -8073,7 +8223,7 @@ function trainers.hunt.setup()
             H.noteSearchAt=H.noteSearchAt or now+5
             local action=trainers.noteHopAction(opt,{
                 active=active,paused=paused,battle=inBattle(),raid=player:GetAttribute("InRaid"),
-                event=drops.watch(),eventFight=trainers.eventFight,
+                event=drops.watch() or (trainers.clownBusy and trainers.clownBusy()),eventFight=trainers.eventFight,
                 eventGrace=trainers.eventUntil and now<trainers.eventUntil,
                 travelling=travelling,busy=H.busy,fly=opt.fly,cutscene=player:GetAttribute("InCutscene"),
                 mapReady=rig()~=nil and currentMap()~=nil and player:GetAttribute("WorldReady")~=false,
@@ -10397,6 +10547,7 @@ local function update()
     if trainers.rollStep() then halt(); return end
     if trainers.presentIdle() then return end
     if drops.runPriority() then halt(); return end
+    if trainers.clownStep() then halt(); return end
     if trainers.coopTick() then halt(); return end
     if trainers.hunt.tick() then halt(); return end
     if trainers.pawnIdle() then return end
@@ -10446,7 +10597,7 @@ local function update()
     if not inBattle() and trainers.refresh then trainers.refresh(false) end
     if not levelRaid and not trainers.raidDrop and learn.step() then halt(); return end
     if not paused and openStats() then return end
-    if not (trainers.eventFight or trainers.raidDrop or trainers.hunt.session or opt.eventAuto or trainers.on or opt.farm or opt.battle or opt.sideQuest or opt.catch or opt.talk or opt.swap or opt.ending or opt.collect or #picks()>0) and not paused then
+    if not (trainers.eventFight or trainers.raidDrop or trainers.hunt.session or opt.eventAuto or opt.huntClown or trainers.on or opt.farm or opt.battle or opt.sideQuest or opt.catch or opt.talk or opt.swap or opt.ending or opt.collect or #picks()>0) and not paused then
         halt()
         say("Ready")
         return

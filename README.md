@@ -10,7 +10,15 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.71**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.72**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Statue-first Auto Clown Pirate
+
+**v2.2.72** adds **Auto Clown Pirate** to Events (off by default). It uses the native event-open flag and expiry, travels to Big Top, reads `ClownPirates_Sync`, and teleports beside the available statue before using its native ClickDetector. A wild Clown Pirate (`speciesId 209`) in Big Top becomes a catch target without changing saved Target Species; existing normal/shiny ball priorities, shiny filters and Signature waiting rules remain. Intercepting trainer fights in Big Top can be handled without sweeping the full crew. Auto NPC's existing home/selection restore is preserved before an outbound trip. Status stays in Overview's activity field.
+
+Native server `statueDone` ends attempts for that visit; a sent click alone never claims success. Missing, stale, inactive or locked statue data holds rather than enabling a detector or inventing unlock progress. Up to three unacknowledged clicks are allowed; toggle the feature off/on to retry after checking prerequisites. Only the exact standard `BATTLE?` confirmation near the statue after its own click is accepted automatically. Other prompts require manual confirmation. Enabled, unfinished Clown work blocks a pending hop, while Death Note/Comet priority remains ahead of it. This does not add Clown-only server hopping.
+
+Live inspection reached Big Top and observed `active=true`, `statueDone=false`, `shiny=false`, an empty broken-panel list and a statue detector range of 24. It also exposed the entry bug: ShipEntrance is about 54 studs deep, so a 6-stud retry stays inside its bounds. Big Top travel now steps beyond the entire gate before entering; the actual transition was verified. **Whether the server permits the statue encounter without defeating any crew, and the complete automated catch, are not yet verified.** The controller waits if prerequisites remain locked; it does not claim to automate an unknown crew-unlock chain.
 
 ## Death Note-only server hopping
 
