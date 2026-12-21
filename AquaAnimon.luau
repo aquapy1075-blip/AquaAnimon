@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.63",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.64",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.63",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.64",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -912,6 +912,14 @@ local function groupRarity(panel)
     end
     if count>=2 and not unknown then return "normal" end
     return "unknown"
+end
+function trainers.wildTargeted(kind,snapshot)
+    if kind=="wild" then
+        return snapshot~=nil and snapshot.model~=nil and selected(snapshot.model) or false
+    elseif kind=="horde" then
+        return selectedInGroup()
+    end
+    return false
 end
 local function opponent()
     local found
@@ -9759,9 +9767,10 @@ function trainers.wildModeStep()
         end
         session=snapshot
         session.signature,session.kind=signature,kind
-        session.decision=trainers.wildModeDecision(opt.wildModes,session.facts)
         state.session=session
     end
+    session.decision=trainers.wildModeDecision(opt.wildModes,session.facts)
+    if session.decision=="run" and trainers.wildTargeted and trainers.wildTargeted(kind,session) then session.decision="keep" end
     if session.decision=="wait" or (signatureMode and session.facts["Signature Mode"]==nil) then
         say("Wild modes • waiting for encounter data")
         trainers.advanceBattle()
@@ -9781,6 +9790,7 @@ function trainers.wildModeStep()
                 and (kind=="horde" or not trainers.shinyCatchAllowed(current.model)) then return false end
             return ok and current~=nil and current.model==session.model
                 and trainers.wildModeDecision(opt.wildModes,current.facts)=="run"
+                and not (trainers.wildTargeted and trainers.wildTargeted(kind,current))
         end)
     end
     if kind=="horde" and ((session.facts["Legend Mode"] and table.find(opt.wildModes,"Legend Mode"))

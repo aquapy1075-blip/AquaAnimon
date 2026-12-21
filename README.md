@@ -10,7 +10,11 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.63**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.64**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Target Species kept before wild-mode flee
+
+**v2.2.64** makes an active Wild Farm encounter that matches **Target Species** count as a keep before Auto Farm's wild-mode filter can flee it. This fixes Hawk Eyes (`speciesId 158`, game tags `{}`, not `legendary`) being fled under Legend Mode even though Hawk Eyes was selected in `Target Species → Route 2`: the old wild-mode decision only checked Shiny/Legend/Signature/Item/Horde modes and ran before the Target Species catch path. Target-matched singles and hordes now stay in battle and use the normal catch path; late Target Species matches also block a pending Run click. Non-target encounters keep the existing wild-mode and Signature-unknown waiting rules.
 
 ## Horde target detection fix
 
