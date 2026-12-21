@@ -68,6 +68,13 @@ return function(source)
         check(hordeFacts["Legend Mode"]==true,"expanded legend tags protect horde")
     end
     check(helpers.wildMonFacts(normal,{"prerelease","event"})["Legend Mode"]==false,"other tags do not imply legend")
+    local icyHot={speciesId=243,name="Icy-Hot",shiny=false}
+    local icyFacts=helpers.wildMonFacts(icyHot,{})
+    check(icyFacts["Legend Mode"]==true,"Icy-Hot species override counts as legend without native tags")
+    check(helpers.wildMonFacts(icyHot,nil)["Legend Mode"]==true,"Icy-Hot override does not depend on native tag availability")
+    check(helpers.wildModeDecision({"Legend Mode"},icyFacts)=="keep","Legend Mode never flees Icy-Hot")
+    check(helpers.wildGroupFacts({facts,icyFacts},true)["Legend Mode"]==true,"Icy-Hot protects its horde")
+    check(helpers.wildMonFacts({speciesId=244,name="Icy-Hot"},{})["Legend Mode"]==false,"Icy-Hot override uses species ID, not name")
     check(helpers.wildMonFacts(normal,{"shiny"})["Shiny Mode"]==true,"shiny tag")
     for _,item in ipairs({"Haki","ShadowCell"}) do
         local mon=table.clone(normal); mon.heldItem=item

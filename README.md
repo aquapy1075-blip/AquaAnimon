@@ -10,7 +10,11 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.65**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.66**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Icy-Hot Legend Mode override
+
+**v2.2.66** also counts Icy-Hot (`speciesId 243`) as a **Legend Mode** match even without native tags. Singles use the existing catch path and hordes pause for manual catching. This script-local classification does not mutate game data or personal selections; other untagged species remain unchanged.
 
 ## Expanded Legend Mode
 
