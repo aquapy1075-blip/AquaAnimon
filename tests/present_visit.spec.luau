@@ -62,7 +62,7 @@ return function(source)
     ctx=context();ctx.priority=true;t=factory(ctx)
     check(t.run()=='interrupted' and ctx.sent==0 and ctx.trips==0,'higher priority blocks gift travel before it starts')
     ctx=context();ctx.interruptAfter=1;t=factory(ctx)
-    check(t.run()=='interrupted' and ctx.sent==1 and not t.presentState().done,'boss/event arriving during pickup preempts the remaining gifts')
+    check(t.run()=='interrupted' and ctx.sent==1 and not t.presentState().done,'Death Note arriving during pickup preempts the remaining gifts')
     ctx.priority=false;ctx.interruptAfter=nil
     check(t.run()=='done' and ctx.sent==3,'interrupted visit resumes remaining gifts without duplicating earlier input')
     ctx=context();ctx.approachPriority=true;t=factory(ctx)
@@ -80,51 +80,69 @@ return function(source)
     local cycleLast=assert(source:find('    function H.releaseDisabled()',cycleFirst,true))
     local cycle=source:sub(cycleFirst,cycleLast-1)
     local shop=assert(cycle:find('trainers.pawnPurchase(shopAllowed)',1,true))
-    local gift=assert(cycle:find('trainers.presentVisit(shopAllowed)',1,true))
     local hop=assert(cycle:find('H.wantHop=sig',1,true))
-    check(shop<gift and gift<hop,'boss cycle orders Pawn Shop then gift travel then server hop')
-    check(cycle:find('result=="interrupted" or not shopAllowed()',gift,true)~=nil,'priority change during gift visit withholds hop and rechecks bosses')
+    check(shop<hop,'boss cycle still finishes Pawn Shop before server hop')
+    check(not cycle:find('trainers.presentVisit(shopAllowed)',1,true),'gifts no longer wait for the lower-priority boss/shop phase')
     local updateFirst=assert(source:find('local function update()',1,true))
     local update=source:sub(updateFirst)
     local hunt=assert(update:find('trainers.hunt.tick()',1,true))
     local pawn=assert(update:find('trainers.pawnIdle()',1,true))
     local presents=assert(update:find('trainers.presentIdle()',1,true))
     local wild=assert(update:find('trainers.wildModeStep()',1,true))
-    check(hunt<pawn and pawn<presents and presents<wild,'standalone scheduler keeps gifts below bosses/shop and above Wild/NPC')
+    local event=assert(update:find('drops.runPriority()',1,true))
+    check(presents<event and event<hunt and hunt<pawn and pawn<wild,'gift scheduler gets first refusal before Comet/bosses/shop/Wild, with Death Note checked internally')
     check(source:find('.."|Presents="..tostring(opt.huntPresents)',1,true)~=nil,'gift toggle invalidates stale boss-hop signatures')
     check(extract('presentRestore'):find('home.npc~=trainers.on',1,true)~=nil,'farm/NPC return is cancelled if the selected automation changes')
     check(extract('presentRestore'):find('player.Character:PivotTo(home.cf)',1,true)~=nil,'non-hop visits restore the original farming position')
-    local cycleFactory=assert(loadstring([[return function(ctx)
-        local H={miss={}}
-        local opt={pawnAuto=true,huntPresents=true,huntHop=true,coopRole='Off'}
-        local active,paused=true,false
-        local defs={Dabura={flag='huntDabura'},Krampus={flag='huntKrampus'},Raid={flag='huntRaid'},Giant={flag='huntGiant'}}
-        local drops={watch=function() return ctx.priority end}
-        local player={GetAttribute=function() return nil end}
-        local trainers={}
-        trainers.pawnPurchase=function(allowed) assert(allowed());table.insert(ctx.order,'pawn') end
-        trainers.pawnPending=function() return ctx.pending end
+    local idleFactory=assert(loadstring([[return function(ctx)
+        local opt=ctx.opt
+        local active,paused,travelling=true,false,false
+        local os={clock=function() return 100 end}
+        local recovery={}
+        local drops={watch=function() return ctx.event end}
+        local player={GetAttribute=function(_,key) return ctx.attrs[key] end}
+        local function inBattle() return ctx.inBattle end
+        local function travelTask(fn) table.insert(ctx.jobs,fn) end
+        local trainers={hunt={session=ctx.session,meteorPending=function() return ctx.meteor end},
+            eventLoot=ctx.eventLoot,eventFight=ctx.eventFight,eventUntil=ctx.eventUntil}
+        trainers.presentState=function() return ctx.state end
         trainers.presentVisit=function(allowed)
-            assert(allowed());table.insert(ctx.order,'gifts')
-            if ctx.spawnDuringGifts then ctx.priority=true end
-            return ctx.giftResult
+            ctx.visits+=1
+            ctx.allowed=allowed
+            if not allowed() then return 'interrupted' end
+            ctx.state.done=true
         end
-        local function signature() return 'SIG' end
-        local function meteorActive() return false end
-        local function inBattle() return false end
-        local function log() end
-        ]]..cycle..[[
-        cycle('SIG')
-        return H
+        trainers.presentRestore=function(allowed) ctx.restores+=1;return allowed() end
+        trainers.presentNote=function() end
+        ]]..extract('presentIdle')..[[
+        return trainers
     end]]))()
-    local run={order={},giftResult='done'}
-    local h=cycleFactory(run)
-    check(table.concat(run.order,',')=='pawn,gifts' and h.wantHop=='SIG','actual boss cycle completes shop and gifts before authorizing hop')
-    run={order={},pending=true,giftResult='done'};h=cycleFactory(run)
-    check(table.concat(run.order,',')=='pawn' and not h.wantHop,'pending shop purchase blocks gifts and hop')
-    run={order={},giftResult='interrupted'};h=cycleFactory(run)
-    check(h.recheck and not h.wantHop,'interrupted gift visit sends actual cycle back to higher-priority checks')
-    run={order={},giftResult='done',spawnDuringGifts=true};h=cycleFactory(run)
-    check(h.recheck and not h.wantHop,'event appearing at end of gift pass prevents hop even after done result')
+    local function idleContext()
+        return {opt={huntPresents=true,huntKrampus=true,huntRaid=true,pawnAuto=true},attrs={},state={},jobs={},visits=0,restores=0}
+    end
+    local run=idleContext();local idle=idleFactory(run)
+    check(idle.presentIdle() and #run.jobs==1,'enabled bosses and Pawn Shop no longer block the gift pass')
+    table.remove(run.jobs,1)()
+    check(run.visits==1 and run.restores==0,'gift pass runs before boss work without a farming-return detour')
+    run.event='Star'
+    check(run.allowed(),'Comet arrival does not preempt gift collection')
+    run.meteor=true;run.opt.huntDabura=true;run.opt.huntGiant=true
+    check(run.allowed(),'boss/Meteor availability does not preempt gift collection')
+    run.event='Note'
+    check(not run.allowed(),'Death Note arrival immediately invalidates the gift callback')
+    run=idleContext();run.event='Note';idle=idleFactory(run)
+    check(not idle.presentIdle() and #run.jobs==0,'pending Death Note blocks gift travel before it starts')
+    run=idleContext();run.event='Star';idle=idleFactory(run)
+    check(idle.presentIdle() and #run.jobs==1,'gifts take priority over an already active Comet')
+    run=idleContext();run.inBattle=true;idle=idleFactory(run)
+    check(not idle.presentIdle(),'active battle is never interrupted to collect gifts')
+    run=idleContext();run.attrs.InRaid=true;idle=idleFactory(run)
+    check(not idle.presentIdle(),'active raid lobby is never interrupted')
+    run=idleContext();run.state={done=true,home={}};idle=idleFactory(run)
+    check(not idle.presentIdle() and #run.jobs==0,'completed gift pass hands control to bosses rather than repeatedly restoring farm first')
+    run=idleContext();run.eventLoot={boss='Death Note'};run.eventUntil=105;idle=idleFactory(run)
+    check(not idle.presentIdle(),'Death Note reward/settling window stays above gifts after its pickup vanishes')
+    run=idleContext();run.state.done=true;idle=idleFactory(run)
+    check(not idle.presentIdle(),'completed pass releases all lower priorities on this server')
     return {passed=checks}
 end

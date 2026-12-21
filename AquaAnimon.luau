@@ -40,7 +40,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.56",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.57",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -109,7 +109,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.56",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.57",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -4737,7 +4737,7 @@ function trainers.statusRefresh()
     local snapshot={activity=current,paused=paused,location=tostring(player:GetAttribute("CurrentMap") or "Loading"),
         coop=coop,hunt=hunt and note("hunt",trainers.hunt.message or fields.hunt) or "Off",
         heal=heal,shop=pawn and (pawn.busy or opt.pawnAuto) and note("shop",pawn.message or fields.shop) or nil,
-        presents=opt.huntPresents and (trainers.presents and trainers.presents.message or "Waiting for bosses / Pawn Shop") or nil,events=events}
+        presents=opt.huntPresents and (trainers.presents and trainers.presents.message or "Ready • Death Note takes priority") or nil,events=events}
     local activity,eventText=trainers.formatStatusBoard(snapshot)
     board.snapshot=snapshot
     if board.activityUI then board.activityUI:SetDesc(activity) end
@@ -4773,7 +4773,7 @@ do
     end)
     toggle(events,"Auto Death Note","huntNote","Travel to Shibuya, collect the book and fight. Highest priority.")
     toggle(events,"Auto Comet Shower","huntStar","Travel to Route 1 and collect comets. Takes priority over Meteor Crash and Giant.")
-    toggle(events,"Collect Presents Per Server","huntPresents","Bosses first, then Pawn Shop, then travel to Christmas Island and collect enabled gifts before hopping or Wild/NPC farming. One bounded pass per server; never wait for new gifts.")
+    toggle(events,"Collect Presents Per Server","huntPresents","Death Note first, then Christmas Presents before Comet, bosses/raids, Pawn Shop and Wild/NPC. Existing battles/lobbies finish first. One bounded pass per server; never wait for new gifts.")
     toggle(events,"Auto Collect Events","eventAuto","Collect nearby event drops, including active Christmas Presents on the loaded island. Waits during battles, dialogue and travel; no automatic gift purchases or opening.")
     events:Paragraph({Title="Christmas events",Desc="Santa Flyover refreshes Christmas Presents on Christmas Island. Auto Collect Events uses only present spots the game enables for your account. Snowflakes are Wild reward currency, not ground pickups: the native seasonal reward table lists 10–20 on Christmas Island, or 10 in Route 1 during Snowfall. Reward eligibility is controlled by the game. View availability in Overview; existing Wild modes still decide whether to catch, fight or run."})
 end
@@ -7481,10 +7481,6 @@ function trainers.hunt.setup()
                     return
                 end
             end
-            if opt.huntPresents and trainers.presentVisit then
-                local result=trainers.presentVisit(shopAllowed)
-                if result=="interrupted" or not shopAllowed() then H.recheck=true;return end
-            end
             if not opt.huntHop and trainers.presents and trainers.presents.home and not trainers.presentRestore(shopAllowed) then
                 H.fast=true;log("Presents • farm return pending");return
             end
@@ -7981,7 +7977,7 @@ end
 function trainers.presentState()
     local state=trainers.presents
     if not state or state.job~=game.JobId then
-        state={job=game.JobId,attempted=setmetatable({},{__mode="k"}),message="Waiting for bosses and Pawn Shop"}
+        state={job=game.JobId,attempted=setmetatable({},{__mode="k"}),message="Ready • Death Note takes priority"}
         trainers.presents=state
     end
     return state
@@ -8062,7 +8058,7 @@ function trainers.presentVisit(priorityAllowed)
     end
     local ok,reason=pcall(function()
         if trainers.currentRoomName() then trainers.presentNote("Current room blocks gift travel • skipping this pass");return end
-        trainers.presentNote("Travelling to Christmas Island after bosses/shop")
+        trainers.presentNote("Travelling to Christmas Island • before bosses/raids")
         local route=mapPath("Map(Christmas)")
         if not route or not followMaps(route,"Map(Christmas)","Christmas Presents",false,allowed) then
             trainers.presentNote("Christmas route unavailable • pass ended");return
@@ -8118,16 +8114,22 @@ function trainers.presentIdle()
         or player:GetAttribute("InCutscene") or player:GetAttribute("DialogueOpen")
         or trainers.hunt.busy or trainers.hunt.session or recovery.running or recovery.pending or trainers.raidDrop or trainers.hopPending then return false end
     local function allowed()
-        return not drops.watch() and not opt.huntGiant and not opt.huntRaid and not opt.huntKrampus
-            and not (opt.huntDabura and trainers.hunt.meteorPending()) and not trainers.pawnPending()
+        if drops.watch()=="Note" then return false end
+        local loot=trainers.eventLoot
+        return not (loot and loot.boss=="Death Note" and (trainers.eventFight or os.clock()<(trainers.eventUntil or 0)))
     end
-    if not allowed() then return state.home~=nil end
+    if not allowed() then return false end
+    local function canRestore()
+        return not drops.watch() and not opt.huntGiant and not opt.huntRaid and not opt.huntKrampus
+            and not (opt.huntDabura and trainers.hunt.meteorPending())
+    end
     if state.done and not state.home then return false end
+    if (state.done or not opt.huntPresents) and not canRestore() then return false end
     if os.clock()<(state.retryAt or 0) then return state.home~=nil end
     travelTask(function()
         trainers.presentVisit(allowed)
-        if state.home then
-            local ok,restored=pcall(trainers.presentRestore,allowed)
+        if state.home and canRestore() then
+            local ok,restored=pcall(trainers.presentRestore,canRestore)
             if not ok or not restored then state.retryAt=os.clock()+5;trainers.presentNote("Farm return pending • retrying after higher priorities") end
         end
     end)
@@ -9754,11 +9756,11 @@ local function update()
         return
     end
     if trainers.rollStep() then halt(); return end
+    if trainers.presentIdle() then return end
     if drops.runPriority() then halt(); return end
     if trainers.coopTick() then halt(); return end
     if trainers.hunt.tick() then halt(); return end
     if trainers.pawnIdle() then return end
-    if trainers.presentIdle() then return end
     drops.scan(rig())
     if not opt.eventAuto or paused or inBattle() or travelling then drops.pending=nil end
     if travelling then halt(); return end

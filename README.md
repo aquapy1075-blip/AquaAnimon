@@ -10,7 +10,11 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.56**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.57**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Presents ahead of bosses
+
+**v2.2.57** changes the enabled-work priority to **Death Note → Christmas Presents → Comet Shower → Dabura → Krampus → Raid → Giant → Pawn Shop → Wild/NPC**, per request. Enable **Events → Collect Presents Per Server** as before; the script does not change existing selections. The gift pass now runs before co-op boss waiting and boss/shop scanning, rather than at the bottom of the boss cycle. During collection, only Death Note (including its reward/settling window) preempts it; Comet/Meteor and raid availability do not. Already active battles, raid lobbies, travel and healing are not forcibly cancelled. A completed gift pass yields to lower priorities and does not take a farming-return detour ahead of enabled bosses. Existing one-pass-per-server deduplication, timeouts, native confirmation, full-bag handling and autoexec guards remain unchanged. Offline regression tests cover the new ordering and preemption; a full live gift-to-boss cycle is not yet verified.
 
 ## Overview startup fix
 
@@ -106,7 +110,7 @@ The original v2.2.45 capture-only shiny notification was replaced by the encount
 
 **v2.2.41** includes **Cursed King** in Auto Catch → Target Species for every encounter region, alongside its evolution under the existing family-selection rules. It is a story-unlocked roaming encounter, not a normal area-table entry; selecting it does not unlock its quest requirement. Targets remain selected per region, and existing choices are preserved.
 
-Highest first: **Event → Dabura → Krampus → Raid → Giant → Pawn Shop → Christmas Presents → Auto Wild Farm / Auto NPC**. Krampus is a dedicated seasonal raid at the raid tier; existing bosses retain their relative priority. Wild and NPC are equal-priority alternatives: enabling either disables the other and updates its switch. With Auto Hop off, a completed boss scan plus enabled shop/gift work releases movement to the enabled farming mode between scans. A fresh Meteor Crash, Krampus spawn, changed boss selections, or the next scheduled scan takes priority back; unknown/loading raid state does not count as an absent boss. Auto Hop runs after enabled shop/gift work.
+Highest first: **Death Note → Christmas Presents → Comet Shower → Dabura → Krampus → Raid → Giant → Pawn Shop → Auto Wild Farm / Auto NPC**. Krampus is a dedicated seasonal raid at the raid tier; existing bosses retain their relative priority. Wild and NPC are equal-priority alternatives: enabling either disables the other and updates its switch. With Auto Hop off, completed enabled gift work plus boss/shop scanning releases movement to the enabled farming mode between scans. Death Note can interrupt a gift visit; new bosses are checked after that visit finishes. Unknown/loading raid state does not count as an absent boss. Auto Hop still follows completed enabled work.
 
 ## Pawn Shop auto-buy
 
