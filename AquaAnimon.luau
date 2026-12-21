@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.70",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.71",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.70",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.71",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -6580,7 +6580,10 @@ function trainers.hop(auto)
             local buddy=opt.coopPeerId>0 and Players:GetPlayerByUserId(opt.coopPeerId)
             local busy=buddy and (buddy:GetAttribute("InRaid")==true or buddy:GetAttribute("InBattle")==true)
             if not trainers.coopHopAllowed(opt.coopRole,buddy~=nil and buddy~=false,busy,auto) then return false end
-            return not auto or (opt.huntHop and not drops.watch() and not paused and (opt.huntGiant or opt.huntRaid or opt.huntKrampus or (opt.huntDabura and trainers.hunt.meteorPending())) and trainers.hunt.signature()==auto and (not opt.huntDabura or trainers.hunt.hopMeteor==trainers.hunt.meteorPending()))
+            return not auto or (opt.huntHop and not drops.watch() and not trainers.eventFight
+                and not (trainers.eventUntil and os.clock()<trainers.eventUntil) and not paused
+                and (opt.huntNote or opt.huntGiant or opt.huntRaid or opt.huntKrampus or (opt.huntDabura and trainers.hunt.meteorPending()))
+                and trainers.hunt.signature()==auto and (not opt.huntDabura or trainers.hunt.hopMeteor==trainers.hunt.meteorPending()))
         end
         if not valid() then return end
         for id,t in pairs(opt.huntVisited) do if t<os.time()-1200 then opt.huntVisited[id]=nil end end
@@ -7071,6 +7074,15 @@ function drops.runPriority()
     end
     return true
 end
+function trainers.noteHopAction(options,state)
+    if not options.huntNote or not options.huntHop
+        or options.huntGiant or options.huntDabura or options.huntRaid or options.huntKrampus then return "off" end
+    if not state.active or state.paused or state.battle or state.raid or state.event
+        or state.eventFight or state.eventGrace or state.travelling or state.busy or state.fly
+        or state.cutscene or not state.mapReady or options.coopRole=="Member" then return "hold" end
+    if state.now<state.deadline then return "wait" end
+    return "hop"
+end
 function trainers.hunt.setup()
     local H=trainers.hunt
     local page=win:Tab({Title="Boss Hunt",Icon="swords"})
@@ -7497,7 +7509,7 @@ function trainers.hunt.setup()
             if not stored then notify("Could not save "..k.." macro to config"); trainers.debug("Hunt","macro"..k,tostring(reason),true) end
         end})
     end
-    toggle(page,"Auto Hop Server","huntHop","Only after all enabled bosses are confirmed unavailable. Requires teleport queue.")
+    toggle(page,"Auto Hop Server","huntHop","Hop after enabled hunts have no pending target. Auto Death Note works alone; active event pickups and battles block hopping. Requires teleport queue.")
     page:Paragraph({Title="Stop Auto Hop • F6",Desc="F6 disables Auto Hop and cancels scheduled retries without stopping farming or raids. An already processing Roblox teleport may still finish."})
     do
         local names,seen={},{}
@@ -7836,6 +7848,7 @@ function trainers.hunt.setup()
         return (opt.huntDabura and key("Dabura") or "-").."|"..(opt.huntKrampus and key("Krampus") or "-").."|"..(opt.huntRaid and key("Raid") or "-").."|"..(opt.huntGiant and key("Giant") or "-").."|"..table.concat(opt.raidTargets,",")
             ..(opt.huntKrampus and ("|KrampusSpawn="..tostring(rs.RaidRemotes:GetAttribute("Krampus_StartedAt"))) or "")
             .."|Presents="..tostring(opt.huntPresents)
+            .."|DeathNote="..tostring(opt.huntNote)
     end
     local function meteorActive()
         local map=workspace:GetAttribute("MeteorCrashMap")
@@ -8011,7 +8024,7 @@ function trainers.hunt.setup()
                 H.GiantRender(); H.DaburaRender(); H.KrampusRender(); H.RaidRender()
             end
         end
-        if H.lastSig~=sig then H.lastSig=sig; H.next=0; H.wantHop=nil; H.message=nil; H.idle=nil end
+        if H.lastSig~=sig then H.lastSig=sig; H.next=0; H.wantHop=nil; H.message=nil; H.idle=nil; H.noteSearchAt=nil end
         if not H.session and not paused and active and player:GetAttribute("InRaid") and inBattle() and not trainers.raidDrop then
             local map=player:GetAttribute("CurrentMap")
             for _,b in ipairs({"Dabura","Krampus","Giant","Raid"}) do
@@ -8056,6 +8069,26 @@ function trainers.hunt.setup()
             else return true end
         end
         if trainers.coopTick() then return true end
+        if opt.huntNote and opt.huntHop and not (opt.huntGiant or opt.huntDabura or opt.huntRaid or opt.huntKrampus) then
+            H.noteSearchAt=H.noteSearchAt or now+5
+            local action=trainers.noteHopAction(opt,{
+                active=active,paused=paused,battle=inBattle(),raid=player:GetAttribute("InRaid"),
+                event=drops.watch(),eventFight=trainers.eventFight,
+                eventGrace=trainers.eventUntil and now<trainers.eventUntil,
+                travelling=travelling,busy=H.busy,fly=opt.fly,cutscene=player:GetAttribute("InCutscene"),
+                mapReady=rig()~=nil and currentMap()~=nil and player:GetAttribute("WorldReady")~=false,
+                now=now,deadline=H.noteSearchAt,
+            })
+            if action=="hop" then
+                H.noteSearchAt=now+60
+                log("Death Note • no pending target, searching another server")
+                trainers.hop(sig)
+            elseif action=="wait" then
+                log("Death Note • checking server before hop")
+            end
+            return true
+        end
+        H.noteSearchAt=nil
         if not (opt.huntGiant or opt.huntDabura or opt.huntRaid or opt.huntKrampus) or paused or not active or inBattle() or player:GetAttribute("InRaid") then return false end
         if H.leaveLair and not travelling and not H.busy and not opt.fly then
             local m=currentMap()

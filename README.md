@@ -10,7 +10,11 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.70**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.71**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Death Note-only server hopping
+
+**v2.2.71** supports **Auto Death Note + Auto Hop Server** without enabling Giant, Dabura, Krampus or Raid hunts and without a saved raid profile. It observes the server for five seconds before searching, then uses the established queued-loader/server-hop pipeline. Active Death Note targets, battles, post-event grace, travel, loading/cutscenes, pause, Fly and co-op Member mode prevent this standalone hop. The late teleport validation also rechecks for a newly appearing event. Disabling Death Note changes the hunt signature so pending automatic searches cannot continue under the old selection. Existing mixed-boss scheduling, F6 cancellation, teleport retries and duplicate-execution protections remain in place. The note-only controller throttles new searches to once per minute; the existing hop retry system handles transient failures. Regression coverage includes the production scheduler and its late hop guard; a live cross-server Note-only run is not yet verified.
 
 ## Remaining Shadow trainers fixed
 
