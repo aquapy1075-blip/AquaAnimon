@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.66",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.67",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.66",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.67",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -4973,6 +4973,7 @@ end
 local side={rows={},labels={},byId={},givers={},defs={},seen={},nextAt=0,refreshAt=0,revision=0,claimAt=0,
     loading=false,ready=false,menu=nil,sync=false,stamp="",key="",focus=nil,focusAt=0,attempts=0,mask="",goal=nil}
 function side.reset()
+    side.shadowRun=nil
     side.seen={}
     side.focus=nil
     side.attempts=0
@@ -9543,6 +9544,80 @@ function side.wait(msg)
     say("Side quest • "..msg)
     side.nextAt=os.clock()+1.5
 end
+function side.shadowCandidate(npc,mapName)
+    local id=tonumber(npc.Name:match("^ShadowTrainer(%d+)$"))
+    local first=mapName=="Map1(TimberTown)" and 1 or mapName=="Map2(Shibuya)" and 6 or nil
+    if not first or not id or id<first or id>first+4 or not npc:IsA("Model") then return false end
+    if npc:GetAttribute("Defeated")==true or npc:GetAttribute("Fainted")==true then return false end
+    local cd=npc:FindFirstChildWhichIsA("ClickDetector",true)
+    return npc:FindFirstChild("HumanoidRootPart")~=nil and cd~=nil and cd.MaxActivationDistance>0
+end
+function side.shadowTravel(dest)
+    local route=mapPath(dest)
+    if not route then side.wait("Travel to "..dest.." for Shadow trainers"); return end
+    halt()
+    side.nextAt=os.clock()+6
+    travelTask(function()
+        followMaps(route,dest,"Shadow trainers",false,function()
+            local q=side.rows.adaptation
+            return active and opt.sideQuest and opt.sideId=="adaptation" and q and q.currentStep==2 and not q.done
+        end)
+    end)
+end
+function side.shadowStep(root,h,map,stage)
+    if opt.sideId~="adaptation" then side.shadowRun=nil; return false end
+    if stage~=2 then
+        side.shadowRun=nil
+        if stage>=3 then
+            side.wait("Shadow trainer objective finished • next: "..tostring(side.rows.adaptation.text))
+            return true
+        end
+        return false
+    end
+    if not opt.battle then side.wait("Enable Auto Battle for Shadow trainers"); return true end
+    -- Never enter rooms or confirm the ritual from the trainer automation.
+    local room=player:GetAttribute("CurrentRoom")
+    if type(room)=="string" and room~="" then return false end
+    local name=map.Name
+    if name~="Map1(TimberTown)" and name~="Map2(Shibuya)" then
+        side.shadowTravel("Map1(TimberTown)"); return true
+    end
+    local now=os.clock()
+    local run=side.shadowRun
+    if not run then run={checked={},map=name,loadedAt=now}; side.shadowRun=run end
+    if run.returning then return false end
+    if run.map~=name then run.map=name; run.loadedAt=now; side.goal=nil; side.attempts=0 end
+    local folder=at(map,"NPCs","Trainers","ShadowTrainers")
+    if not folder then side.wait("Loading ShadowTrainers • "..name); return true end
+    local best,distance
+    for _,npc in ipairs(folder:GetChildren()) do
+        if side.shadowCandidate(npc,name) and not side.seen[npc:GetFullName()] then
+            local d=(npc.HumanoidRootPart.Position-root.Position).Magnitude
+            if not distance or d<distance then best,distance=npc,d end
+        end
+    end
+    if best then
+        run.loadedAt=now
+        if side.goal~=best then side.goal=best; side.attempts=0 end
+        if side.attempts>=3 then
+            -- No win/vanish acknowledgement: do not silently mark this trainer beaten.
+            side.attempts=0
+            side.wait("Shadow trainer did not start • retrying "..best.Name)
+            side.nextAt=now+10
+            return true
+        end
+        side.approach(best,root,h,false)
+        return true
+    end
+    if now-run.loadedAt<15 then side.wait("Checking remaining Shadow trainers • "..name); return true end
+    run.checked[name]=true
+    local other=name=="Map1(TimberTown)" and "Map2(Shibuya)" or "Map1(TimberTown)"
+    if not run.checked[other] then side.shadowTravel(other); return true end
+    -- Exhausting the loaded NPCs is not proof of quest completion; ask the giver.
+    if name~="Map1(TimberTown)" then side.shadowTravel("Map1(TimberTown)"); return true end
+    run.returning=true
+    return false
+end
 function side.step(root,h)
     local now=os.clock()
     if now<side.nextAt then halt(); return end
@@ -9587,6 +9662,7 @@ function side.step(root,h)
     end
     local m=currentMap()
     if not m then side.wait("Waiting for map"); return end
+    if side.shadowStep(root,h,m,stage) then return end
     local room,who,dest=info.room,info.npc,info.map
     local group
     local wild=q and stage==1 and (id=="dawn_clear_shallows" or id=="dawn_buster_call")

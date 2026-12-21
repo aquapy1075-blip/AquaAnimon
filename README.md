@@ -10,7 +10,13 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.66**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.67**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Quest of Adaptation: Shadow trainers
+
+**v2.2.67** adds support for **step 2** of Quest of Adaptation through the existing **Side Quest • NPC** selector and **Auto Side Quest** toggle. Enable **Auto Battle** separately. The controller reads server quest progress, targets only `NPCs/Trainers/ShadowTrainers/ShadowTrainer1..10` in Timber Town and Shibuya, skips native defeated/disabled trainers and rematches, checks both maps with a streaming grace period, and returns to the House9 quest giver. Interaction failures retry with backoff rather than claiming a win. Missing folders wait instead of counting as completed maps. Progress messages use the existing central status/Overview channel.
+
+This release is the trainer step, not the full ritual automation: mastery farming, the wheel-door minigame, sacrifice, and Divine General catching are not implemented by this adapter. It does not repeat mastery when the server already reports step 2, and stops trainer actions at step 3 or later. No party member is sacrificed. Offline regression tests and wrapped compilation pass; live metadata/quest-state checks confirmed the account is at step 2, but a complete live ten-trainer run remains unverified.
 
 ## Icy-Hot Legend Mode override
 
