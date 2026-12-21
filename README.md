@@ -10,7 +10,9 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.67**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.68**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+**v2.2.68** teleports beside NPCs and interaction targets for **all Auto Side Quest tasks** instead of walking/pathfinding toward them. Placement requires nearby collidable ground with a suitable slope; missing ground waits rather than falling back to walking. Interaction happens on a later tick. Room-entry triggers teleport nearby first and keep the final short native movement to activate the entrance. Map transitions, wild farming objectives, other automation systems and Route 3 Surf are unchanged.
 
 ## Quest of Adaptation: Shadow trainers
 

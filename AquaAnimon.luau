@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.67",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.68",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.67",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.68",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -9515,7 +9515,25 @@ function side.approach(x,root,h,trigger)
     local reach=trigger and 3.5 or math.min(8,cd and cd.MaxActivationDistance>0 and cd.MaxActivationDistance or 5)
     say("Side quest • "..x.Name.." • "..math.floor(d).." studs")
     if d>reach then
-        if trigger and d<9 then halt(); h:MoveTo(pos) else go(root,h,pos) end
+        if not (trigger and d<9) then
+            halt()
+            local stand=(part:GetPivot()*CFrame.new(0,0,-4)).Position
+            local params=RaycastParams.new()
+            params.FilterDescendantsInstances={player.Character,x}
+            params.RespectCanCollide=true
+            local ground=world:Raycast(stand+Vector3.new(0,2,0),Vector3.new(0,-10,0),params)
+            if not ground or ground.Normal.Y<0.6 then
+                side.wait("No safe ground beside "..x.Name)
+                side.nextAt=os.clock()+5
+                return
+            end
+            stand=ground.Position+Vector3.new(0,3,0)
+            root.CFrame=CFrame.lookAt(stand,Vector3.new(pos.X,stand.Y,pos.Z))
+            root.AssemblyLinearVelocity=Vector3.zero
+            side.nextAt=os.clock()+1
+            return
+        end
+        halt(); h:MoveTo(pos)
         return
     end
     halt()
