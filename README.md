@@ -10,7 +10,13 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.57**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.58**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Fast NPC Dialogue
+
+**v2.2.58** adds **Trainers → Fast NPC Dialogue** (on by default, only active with Auto NPC). It uses the game's native `Dialogue_ForceClose` BindableEvent to reveal typewriter text and wake the normal continue waiter. Only the current selected trainer in the active Auto NPC map/group qualifies, with native `Talking=true`, `DialogueOpen=true`, a visible bubble, a nearby character and no conflicting confirmation. Rematch Yes keeps its existing selected-trainer and exact `REMATCH?` checks; no arbitrary Yes/No choices are accepted. It does not accelerate manual, quest, nurse, shop, story, raid or active-battle dialogue, and does not change global text preferences, force native flags, delete dialogue UI or send battle-start remotes.
+
+A non-yielding heartbeat pulse services the native event at most once per 0.15 seconds (polling every 0.1 seconds), without waiting for the ordinary farming update. Repeated pulses cover the native typewriter/continue subscription race. A continuous session stops accelerating after 12 seconds or 60 pulses; missing/failed native events fall back to normal dialogue input. Stopping Auto NPC or losing speaker ownership clears the session. Existing teams, saved profiles, priorities and other dialogue handlers remain unchanged. Native source flow and offline ownership/exclusion/race/cooldown tests are verified; an end-to-end live timing improvement has not yet been measured.
 
 ## Presents ahead of bosses
 

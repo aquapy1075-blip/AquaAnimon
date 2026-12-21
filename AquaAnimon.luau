@@ -40,7 +40,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.57",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.58",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -109,7 +109,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.57",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.58",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -121,7 +121,7 @@ function trainers.currentRoomName()
     end
 end
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
-    showDamage=true, catchOnce=false, fastBattle=true, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0,
+    showDamage=true, catchOnce=false, fastBattle=true, fastNPCDialogue=true, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0,
     pawnAuto=false,pawnMode="Remote",pawnItems={},pawnRarities={"common","uncommon","rare","epic","legendary"},pawnQuantity=1,pawnReserve=0,pawnDone={},pawnLedger={},pawnRetryAfter=0,
     huntKrampus=false,catchKrampus=true,KrampusLoader="1",huntPresents=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catchCells={}, shinyCells={}, catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
@@ -1555,7 +1555,9 @@ local function dialogue()
     local bubble=at(pg,"World","DialogueBubble","Bubble")
     if not visible(bubble) then return false end
     say("Dialogue")
-    if trainers.on or opt.sideQuest then
+    if trainers.on and trainers.fastNPCStep(bubble) then
+        say("NPC • fast dialogue")
+    elseif trainers.on or opt.sideQuest then
         trainers.continueText(bubble)
     elseif opt.talk then
         local skip=at(bubble,"Skip")
@@ -1968,8 +1970,53 @@ end
 local bush,avoid,stuckAt,tries=nil,nil,0,{}
 function trainers.stop()
     trainers.shore=nil; trainers.shoreTries=0; trainers.sailing=nil; trainers.shoreClick=nil
+    trainers.fastNPCSession=nil
     trainers.on=false
     trainers.target=nil
+end
+function trainers.fastNPCAllowed(bubble)
+    local npc=trainers.target
+    if not active or paused or not opt.fastNPCDialogue or not trainers.on or not ready() or travelling or inBattle()
+        or opt.sideQuest or recovery.pending or recovery.running or recovery.locked or trainers.hunt.session or trainers.hunt.busy
+        or trainers.raidDrop or trainers.eventFight or trainers.eventLoot or (trainers.pawn and trainers.pawn.busy)
+        or player:GetAttribute("InRaid") or player:GetAttribute("DialogueOpen")~=true then return false end
+    local story=player:GetAttribute("StoryScene")
+    if type(story)=="string" and story~="" then return false end
+    if not npc or not npc.Parent or not npc:IsA("Model") or npc:GetAttribute("Talking")~=true
+        or npc:GetAttribute("NurseHeal") or npc:GetAttribute("PawnShopNPC")
+        or not (npc:GetAttribute("TrainerParty") or npc:GetAttribute("TrainerSpeciesId")) then return false end
+    local map=currentMap()
+    if not map or map.Name~=trainers.zone or not trainers.belongs(map,npc)
+        or not table.find(opt.npcChoices[map.Name] or {},trainers.label(npc)) then return false end
+    local root=rig()
+    local target=npc:FindFirstChild("HumanoidRootPart")
+    if not root or not target or (root.Position-target.Position).Magnitude>30 then return false end
+    if not visible(bubble) or visible(at(mainUI("ConfirmBox_Ui"),"Box")) then return false end
+    for _,object in ipairs(bubble.Parent:GetDescendants()) do
+        if (object.Name=="YesButton" or object.Name=="NoButton") and usable(object) then return false end
+    end
+    return true
+end
+function trainers.fastNPCStep(bubble)
+    bubble=bubble or at(pg,"World","DialogueBubble","Bubble")
+    if not trainers.fastNPCAllowed(bubble) then trainers.fastNPCSession=nil;return false end
+    local close=at(game:GetService("ReplicatedStorage"),"Dialogue_ForceClose")
+    if not close or not close:IsA("BindableEvent") then return false end
+    local now=os.clock()
+    local session=trainers.fastNPCSession
+    if not session or session.npc~=trainers.target or session.bubble~=bubble then
+        session={npc=trainers.target,bubble=bubble,startedAt=now,nextAt=0,pulses=0}
+        trainers.fastNPCSession=session
+    end
+    -- The native event skips typewriter text and wakes its click waiter; a later
+    -- pulse is needed if the first arrived before waitForClick subscribed.
+    if now-session.startedAt>=12 or session.pulses>=60 then return false end
+    if now<session.nextAt then return true end
+    session.nextAt=now+.15
+    session.pulses+=1
+    if not trainers.fastNPCAllowed(bubble) then trainers.fastNPCSession=nil;return false end
+    local ok=pcall(function() close:Fire() end)
+    return ok
 end
 function trainers.groups(m)
     local cache=trainers.groupCache
@@ -5077,6 +5124,7 @@ if resumeTrainer then
         trainers.on,trainers.zone,trainers.nextAt=true,m.Name,os.clock()+2
     end
 end
+toggle(npcPage,"Fast NPC Dialogue","fastNPCDialogue","Skip typing and continue only the selected Auto NPC trainer's active dialogue. Rematch Yes keeps its existing checks. Manual, quest, shop, nurse, raid and story dialogue are unchanged.")
 toggle(npcPage,"Repeat NPC","repeatNPC","Repeat the route when rematches are available.")
 slider(npcPage,"Round Delay (seconds)","npcDelay",1,600)
 toggle(chat,"Auto Battle","battle","Prefer the highest estimated damage. Skip immune targets and empty moves.")
@@ -9932,6 +9980,11 @@ end)
 local running=false
 connect(Run.Heartbeat,function()
     local now=os.clock()
+    if active and (trainers.on or trainers.fastNPCSession) and now>=(trainers.fastNPCPollAt or 0) then
+        trainers.fastNPCPollAt=now+.1
+        local ok,err=pcall(trainers.fastNPCStep)
+        if not ok then trainers.debug("NPC","fast-dialogue",tostring(err),true) end
+    end
     if active and player:GetAttribute("BattleKind")~="horde" and now-(trainers.damageUpdatedAt or 0)>=.4 then
         trainers.damageUpdatedAt=now
         local ok,err=pcall(updateDamageLabels)
