@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.74",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.75",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.74",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.75",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -8773,25 +8773,62 @@ function trainers.presentNote(message)
     state.message=message
     say("Presents • "..message)
 end
+function trainers.presentLanding(d,map,root,h)
+    if not map or map.Name~="Map(Christmas)" then return end
+    local pos=d.part.Position
+    local params=RaycastParams.new()
+    params.FilterDescendantsInstances={player.Character,d.obj}
+    params.RespectCanCollide=true
+    local function floor(result)
+        return result and result.Normal.Y>=.8 and result.Instance.CanCollide
+            and (result.Instance==world.Terrain or result.Instance:IsDescendantOf(map))
+    end
+    local lift=math.max(3,(tonumber(h.HipHeight) or 2)+root.Size.Y/2)+.5
+    local half=math.max(1.25,root.Size.X/2,root.Size.Z/2)
+    for _,offset in ipairs({Vector3.new(3,0,0),Vector3.new(-3,0,0),Vector3.new(0,0,3),Vector3.new(0,0,-3),Vector3.new(6,0,0),Vector3.new(-6,0,0),Vector3.new(0,0,6),Vector3.new(0,0,-6),Vector3.zero}) do
+        local result=world:Raycast(pos+offset+Vector3.new(0,8,0),Vector3.new(0,-16,0),params)
+        if floor(result) and math.abs(result.Position.Y-pos.Y)<=6 then
+            local point=result.Position+Vector3.new(0,lift,0)
+            if (point-pos).Magnitude<=d.input.MaxActivationDistance then
+                local supported=true
+                for _,corner in ipairs({Vector3.new(-half,0,-half),Vector3.new(-half,0,half),Vector3.new(half,0,-half),Vector3.new(half,0,half)}) do
+                    local probe=world:Raycast(result.Position+corner+Vector3.new(0,2,0),Vector3.new(0,-4,0),params)
+                    if not floor(probe) or math.abs(probe.Position.Y-result.Position.Y)>.75 then supported=false;break end
+                end
+                if supported and not world:Blockcast(CFrame.new(result.Position+Vector3.new(0,.5,0)),Vector3.new(half*2,.4,half*2),Vector3.new(0,math.max(6,lift*2),0),params) then
+                    return point
+                end
+            end
+        end
+    end
+end
 function trainers.presentApproach(d,allowed)
     if not allowed() then return false end
     local root,h=rig()
     if not root or not h or h.Health<=0 or h.WalkSpeed<=0 or root.Anchored or trainers.currentRoomName() then return false end
     local pos=d.part.Position
     if (root.Position-pos).Magnitude>d.input.MaxActivationDistance or (root.Position-pos).Magnitude>6 then
-        local params=RaycastParams.new()
-        params.FilterDescendantsInstances={player.Character,d.obj}
-        params.RespectCanCollide=true
-        local hit
-        for _,offset in ipairs({Vector3.zero,Vector3.new(3,0,0),Vector3.new(-3,0,0),Vector3.new(0,0,3),Vector3.new(0,0,-3),Vector3.new(6,0,0),Vector3.new(-6,0,0),Vector3.new(0,0,6),Vector3.new(0,0,-6)}) do
-            local result=world:Raycast(pos+offset+Vector3.new(0,16,0),Vector3.new(0,-48,0),params)
-            if result and result.Normal.Y>.65 and (result.Position+Vector3.new(0,3,0)-pos).Magnitude<=d.input.MaxActivationDistance then hit=result.Position;break end
-        end
-        if not hit or not allowed() then return false end
+        local map=currentMap()
+        local point=trainers.presentLanding(d,map,root,h)
+        if not point or not allowed() then return false end
+        local previous=root.CFrame
+        local movedRoot=root
+        local face=Vector3.new(pos.X,point.Y,pos.Z)
+        if (face-point).Magnitude<.1 then face=point+Vector3.new(0,0,-1) end
         halt()
-        player.Character:PivotTo(CFrame.lookAt(hit+Vector3.new(0,3,0),Vector3.new(pos.X,hit.Y+3,pos.Z)))
+        root.CFrame=CFrame.lookAt(point,face)
         root.AssemblyLinearVelocity=Vector3.zero
         task.wait(.4)
+        root=rig()
+        if root~=movedRoot or currentMap()~=map then return false end
+        if root.Position.Y<point.Y-1 or (root.Position-point).Magnitude>3 then
+            if not root.Anchored and not inBattle() and not player:GetAttribute("InCutscene") then
+                root.CFrame=previous
+                root.AssemblyLinearVelocity=Vector3.zero
+            end
+            trainers.presentNote("Gift landing moved or lost ground • retrying")
+            return false
+        end
     end
     root=rig()
     return allowed() and root and d.input.Parent~=nil and d.input.MaxActivationDistance>0

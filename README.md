@@ -10,7 +10,11 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.74**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.75**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Present landing validation
+
+**v2.2.75** addresses reported underground Present teleports. Gift placement now uses short ground probes near the gift's height, accepts only Christmas map/terrain support, checks four footprint corners and overhead body clearance, and places HumanoidRootPart directly using character hip/root height. Neighboring spots are preferred; a center-only spot uses an explicit nonzero facing direction instead of constructing a look-at frame from two identical points. After settling, a fallen or displaced landing cancels the click and restores the previous root frame when the same character/map remains and no battle/cutscene has begun. Missing support or clearance skips that attempt; no movement is forced through unverified ground. Existing bounded retries, native ClickDetector pickup and event priority remain unchanged. Offline regression coverage and compilation pass; live landing verification is still pending because the connected client did not respond during inspection. No personal settings were changed.
 
 ## Native Link-first Member follow
 
