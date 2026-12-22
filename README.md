@@ -10,7 +10,11 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.72**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.73**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Bounded Present pickup retries
+
+**v2.2.73** gives native Present availability two seconds to settle after arrival and retries enabled gifts over at most three sweeps before releasing lower-priority bosses. Failed approaches and unacknowledged clicks no longer silently consume the only attempt. Ground placement checks the gift center and additional nearby offsets with a larger vertical probe, while retaining slope, native interaction-distance and priority checks. Overview reports gifts still enabled after bounded failures rather than hiding them behind a zero-attempt completion. Death Note still preempts gifts, and active battles/raid lobbies finish first. The existing 120-second visit and 30-click limits remain; this is one bounded visit, not waiting for new spawns. Personal configuration is unchanged. Offline regression tests and compilation pass; live pickup confirmation remains unverified.
 
 ## Statue-first Auto Clown Pirate
 

@@ -13,7 +13,7 @@ return function(source)
         local recovery={}
         local trainers={}
         local drops={inspect=function(input)
-            if input and input.MaxActivationDistance>0 then return {input=input,title='Christmas Present'} end
+            if input and input.MaxActivationDistance>0 and (not ctx.availableAt or ctx.now>=ctx.availableAt) then return {input=input,title='Christmas Present'} end
         end}
         local player={GetAttribute=function() return nil end}
         local os={clock=function() return ctx.now end}
@@ -34,7 +34,9 @@ return function(source)
         end
         trainers.currentRoomName=function() return ctx.room end
         trainers.presentApproach=function(_,allowed)
+            ctx.approaches=(ctx.approaches or 0)+1
             if ctx.approachPriority then ctx.priority=true end
+            if ctx.failApproaches and ctx.approaches<=ctx.failApproaches then return false end
             return ctx.approach~=false
         end
         ]]..extract('presentState')..'\n'..extract('presentNote')..'\n'..extract('presentVisit')..[[
@@ -72,8 +74,18 @@ return function(source)
     ctx=context();ctx.folder=nil;t=factory(ctx)
     check(t.run()=='done' and ctx.now<110 and ctx.sent==0,'unloaded spots have an eight-second bound')
     ctx=context();ctx.confirm=false;t=factory(ctx)
-    check(t.run()=='done' and ctx.sent==3 and ctx.status:find('0 confirmed',1,true)~=nil,'unacknowledged clicks are never reported as successful collections')
-    check(ctx.now<110,'missing receipts cannot create an endless per-gift wait')
+    check(t.run()=='done' and ctx.sent==9 and ctx.status:find('0 confirmed',1,true)~=nil,'unacknowledged clicks retry at most three times and never claim success')
+    check(ctx.now<130,'missing receipts cannot create an endless per-gift wait')
+    check(ctx.status:find('3 still enabled',1,true)~=nil,'uncollected gifts remain explicit in the completion status')
+    ctx=context();ctx.availableAt=101.5;t=factory(ctx)
+    check(t.run()=='done' and ctx.sent==3,'availability settling prevents a zero-attempt pass during initial native gift refresh')
+    ctx=context();ctx.failApproaches=3;t=factory(ctx)
+    check(t.run()=='done' and ctx.sent==3 and ctx.approaches==6,'temporary approach failure retries enabled gifts before releasing bosses')
+    ctx=context();ctx.approach=false;t=factory(ctx)
+    check(t.run()=='done' and ctx.sent==0 and ctx.approaches==9,'permanent approach failures are bounded to three sweeps')
+    check(ctx.status:find('3 still enabled',1,true)~=nil,'zero-attempt failure cannot silently look like an empty island')
+    local previous=ctx.approaches;t.run()
+    check(ctx.approaches==previous,'bounded failed pass does not block bosses with infinite retries')
     ctx=context();ctx.room='Room(Other)';t=factory(ctx)
     check(t.run()=='done' and ctx.trips==0,'actual rooms are not forcibly cleared to enter gift travel')
     local cycleFirst=assert(source:find('    local function cycle(sig)',1,true))

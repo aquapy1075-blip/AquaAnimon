@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.72",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.73",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.72",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.73",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -8671,8 +8671,8 @@ function trainers.presentApproach(d,allowed)
         params.FilterDescendantsInstances={player.Character,d.obj}
         params.RespectCanCollide=true
         local hit
-        for _,offset in ipairs({Vector3.new(3,0,0),Vector3.new(-3,0,0),Vector3.new(0,0,3),Vector3.new(0,0,-3)}) do
-            local result=world:Raycast(pos+offset+Vector3.new(0,4,0),Vector3.new(0,-12,0),params)
+        for _,offset in ipairs({Vector3.zero,Vector3.new(3,0,0),Vector3.new(-3,0,0),Vector3.new(0,0,3),Vector3.new(0,0,-3),Vector3.new(6,0,0),Vector3.new(-6,0,0),Vector3.new(0,0,6),Vector3.new(0,0,-6)}) do
+            local result=world:Raycast(pos+offset+Vector3.new(0,16,0),Vector3.new(0,-48,0),params)
             if result and result.Normal.Y>.65 and (result.Position+Vector3.new(0,3,0)-pos).Magnitude<=d.input.MaxActivationDistance then hit=result.Position;break end
         end
         if not hit or not allowed() then return false end
@@ -8748,33 +8748,54 @@ function trainers.presentVisit(priorityAllowed)
             task.wait(.25)
         until os.clock()>=loadUntil
         if not prepared then trainers.presentNote("Present spots or movement not ready • pass ended");return end
+        trainers.presentNote("Checking loaded gifts • settling availability")
+        local settleUntil=math.min(deadline,os.clock()+2)
+        repeat
+            if not allowed() then return end
+            task.wait(.25)
+        until os.clock()>=settleUntil
         collecting=true
         local sent,confirmed=0,0
-        for _,model in ipairs(folder:GetChildren()) do
-            if not allowed() then return end
-            if os.clock()<(drops.presentBlockedUntil or 0) then trainers.presentNote("Gift inventory full • pass ended");return end
-            if model:IsA("Model") and model.Name=="Present" then
-                local input=model:FindFirstChildWhichIsA("ClickDetector")
-                local d=input and not state.attempted[input] and drops.inspect(input)
-                if d and d.title=="Christmas Present" and sent<30 and trainers.presentApproach(d,allowed) then
-                    if not allowed() then return end
-                    state.attempted[input]=true
-                    trainers.presentNote("Collecting gift "..(sent+1))
-                    local fired=pcall(fireclickdetector,input)
-                    if fired then
-                        sent+=1
-                        local untilAt=math.min(deadline,os.clock()+2.5)
-                        repeat
+        local remaining=0
+        for sweep=1,3 do
+            remaining=0
+            folder=at(currentMap(),"Present Spawn")
+            if not folder then trainers.presentNote("Present spots unloaded • pass ended");return end
+            for _,model in ipairs(folder:GetChildren()) do
+                if not allowed() then return end
+                if os.clock()<(drops.presentBlockedUntil or 0) then trainers.presentNote("Gift inventory full • pass ended");return end
+                if model:IsA("Model") and model.Name=="Present" then
+                    local input=model:FindFirstChildWhichIsA("ClickDetector")
+                    local d=input and drops.inspect(input)
+                    local tries=input and (state.attempted[input] or 0) or 0
+                    if d and d.title=="Christmas Present" and tries<3 and sent<30 then
+                        state.attempted[input]=tries+1
+                        if trainers.presentApproach(d,allowed) then
                             if not allowed() then return end
-                            if not input.Parent or input.MaxActivationDistance<=0 or os.clock()<(drops.presentBlockedUntil or 0) then break end
-                            task.wait(.15)
-                        until os.clock()>=untilAt
-                        if input.Parent and input.MaxActivationDistance<=0 then confirmed+=1 end
+                            trainers.presentNote("Collecting gift "..(sent+1))
+                            local fired=pcall(fireclickdetector,input)
+                            if fired then
+                                sent+=1
+                                local untilAt=math.min(deadline,os.clock()+2.5)
+                                repeat
+                                    if not allowed() then return end
+                                    if not input.Parent or input.MaxActivationDistance<=0 or os.clock()<(drops.presentBlockedUntil or 0) then break end
+                                    task.wait(.15)
+                                until os.clock()>=untilAt
+                                if input.Parent and input.MaxActivationDistance<=0 then confirmed+=1 end
+                            end
+                        end
                     end
+                    if input and input.Parent and input.MaxActivationDistance>0 then remaining+=1 end
                 end
             end
+            if remaining==0 or sent>=30 then break end
+            if sweep<3 then
+                trainers.presentNote("Retrying "..remaining.." remaining gifts • "..sweep.."/3")
+                task.wait(.5)
+            end
         end
-        trainers.presentNote("Pass finished • "..sent.." attempts, "..confirmed.." confirmed • no spawn waiting")
+        trainers.presentNote("Pass finished • "..sent.." attempts, "..confirmed.." confirmed • "..remaining.." still enabled • no spawn waiting")
     end)
     state.busy=nil
     if not ok then trainers.presentNote("Pass error • skipping: "..tostring(reason):sub(1,120)) end
