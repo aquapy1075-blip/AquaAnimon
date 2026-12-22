@@ -6,7 +6,7 @@ return function(source)
         return source:sub(first,last+3)
     end
     local parts={"local trainers={}"}
-    for _,name in ipairs({"coopFriendTarget","coopLobbyDecision","coopHopAllowed"}) do table.insert(parts,extract(name)) end
+    for _,name in ipairs({"coopFriendTarget","coopLinkTarget","coopFollowChoice","coopLobbyDecision","coopHopAllowed"}) do table.insert(parts,extract(name)) end
     table.insert(parts,"return trainers")
     local rules=assert(loadstring(table.concat(parts,"\n")))()
     local checks=0
@@ -124,9 +124,10 @@ return function(source)
         if ctx.throwRemote then error("remote unavailable") end
         table.insert(ctx.calls,ready)
     end}}}}
-    ctx.trainers={coop={generation=0},hunt={},coopLobbyDecision=rules.coopLobbyDecision}
+    ctx.trainers={coop={generation=0},hunt={},coopLobbyDecision=rules.coopLobbyDecision,coopFollowChoice=rules.coopFollowChoice}
     ctx.trainers.coopBind=function() end
     ctx.trainers.coopPollFriend=function() ctx.polls+=1 end
+    ctx.trainers.coopPollLink=function() end
     ctx.trainers.coopFollow=function(id) table.insert(ctx.follows,id) end
     ctx.trainers.coopLeave=function() ctx.leaves+=1;ctx.trainers.coop.readySent=nil end
     local t=factory(ctx)

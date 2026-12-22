@@ -10,7 +10,13 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.73**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.74**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Native Link-first Member follow
+
+**v2.2.74** makes Member prefer the game's **Teleport → Link → Find** mechanism: `Travel_Find(configuredUsername)` resolves the exact Host, then `Travel_Go("Main", jobId)` requests the native join. Native lookup is throttled to once per eight seconds; the existing 35-second friend discovery runs as fallback, with up to three seconds of initial preference for a pending Link lookup. Missing, rejected or slow native lookup permits friend fallback. A failed native join opens an eight-second fallback window; joins themselves are serialized, with immediate failure handling, a 30-second completion bound and three-second retry delay. Rate limits back off for at least 30 seconds. A still-unanswered join holds the duplicate-teleport lock rather than racing a second request; a late reply adds a transit grace period.
+
+Native responses must match the configured Host user ID, main Animon destination and a valid server ID; current/full servers and stale responses cannot trigger relocation through cached fallback data. Config save and queued post-teleport loader remain mandatory. Host behavior, boss/event priorities, combat/lobby blocking, profiles, macros and private settings are unchanged. Read-only live inspection confirmed the native protocol and a same-server lookup returned in about 0.28 seconds; **cross-server Member join speed remains user-test pending**. Offline follow/priority regressions and wrapped compilation pass. This does not promise faster Roblox loading.
 
 ## Bounded Present pickup retries
 
@@ -267,11 +273,11 @@ Personal raid outcomes (`result = "win"`, `"lost"` or `"timeout"`) also make the
 
 Raid combat uses `RaidFx.active()` and excludes spectators because `InBattle` can be absent and lobby ticks can stop with `fighting=false` before the actual battle opens. This applies to normal raids, Dabura and Giant. If RaidFx cannot be read, the local member's current `Raid_LobbyTick` fighting state is a fallback. A mounted battle screen alone does not count as combat. Reading server raid availability from the original RaidClient handlers requires the executor's connection/upvalue inspection APIs.
 
-## Co-op raids over Roblox friends
+## Co-op raids with native Link and friend fallback
 
 Run the same loader on both computers. No external relay is required.
 
-1. Become Roblox friends and allow friends to join your experience.
+1. Become Roblox friends and allow friends to join your experience to keep the fallback available; native Link follows the game's own availability rules.
 2. In **Boss Hunt**, choose **Co-op Raid Role → Host** on one account and **Member** on the other.
 3. Enter the other account's Roblox username, then click **Apply Raid Partner** on each computer.
 4. Enable the same boss hunts and save each account's own party. For Remote Raid Pass, choose the matching Raid Loader profile.
@@ -279,7 +285,7 @@ Run the same loader on both computers. No external relay is required.
 
 Host waits for the partner to be in its server before hunting. In the raid lobby, Member submits its verified lineup and readies first; Host waits for that exact Member's Ready. Neither account needs to share account credentials.
 
-The friend-location API has an approximately 30-second cache. A full server or hidden join permission can delay following. Host selects servers with at least two free slots, but Roblox does not reserve the second slot.
+Member tries native Link first and uses friend-location teleport if native lookup/join fails or times out. The fallback friend-location API has an approximately 30-second cache. A full server or unavailable join can still delay following. Host selects servers with at least two free slots, but Roblox does not reserve the second slot.
 
 Lobby membership snapshots remain valid between state-change events; silence is not treated as a failed five-second heartbeat. A matched pair can finish the normal ten-second Ready countdown without an automatic leave. A missing partner still triggers a retry in the final three seconds. A battle-start event never triggers a lobby leave. Host waits for the partner's raid/catch phase to finish before auto-hopping. **Off** keeps solo behavior.
 

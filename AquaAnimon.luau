@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.73",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.74",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.73",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.74",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -286,6 +286,34 @@ function trainers.coopFriendTarget(friends,peerId,placeId,jobId)
         end
     end
     return nil,"Friend offline, not listed, or joins disabled"
+end
+function trainers.coopLinkTarget(packet,peerId,jobId)
+    if type(packet)~="table" or packet.ok~=true then
+        return nil,type(packet)=="table" and type(packet.message)=="string" and packet.message:sub(1,120) or "Link lookup unavailable"
+    end
+    if packet.userId~=peerId then return nil,"Link returned a different player" end
+    if packet.key~="Main" then return nil,"Host is outside the main Animon place" end
+    local id=packet.jobId
+    if type(id)~="string" or #id~=36 or not id:match("^%x+%-%x+%-%x+%-%x+%-%x+$") then return nil,"Link server unavailable" end
+    if packet.here==true or id==jobId then return nil,"Host location still here; waiting for replication" end
+    for _,key in ipairs({"n","max"}) do
+        local v=packet[key]
+        if v~=nil and (type(v)~="number" or v~=v or v<0 or v==math.huge or v%1~=0) then return nil,"Link server capacity unavailable" end
+    end
+    if packet.n and packet.max and packet.n>=packet.max then return nil,"Host server full" end
+    return id
+end
+function trainers.coopFollowChoice(c,now)
+    local link=c.linkTarget and c.linkAt and now>=c.linkAt and now-c.linkAt<12 and c.linkTarget
+    local friend=c.target and c.presenceAt and now>=c.presenceAt and now-c.presenceAt<45 and c.target
+    if c.linkAt and now>=c.linkAt and now-c.linkAt<12 then
+        if c.linkHere then return end
+        if friend==c.linkBlockedJob then friend=nil end
+    end
+    local fallback=now<(c.linkFallbackUntil or 0)
+    if link and not fallback then return link,"link" end
+    if c.linkPending and now-c.linkPending.started<3 and not fallback then return end
+    if friend then return friend,"friend" end
 end
 function trainers.coopLobbyDecision(role,selfId,peerId,packet,age,now,committed)
     if role=="Off" then return "ready" end
@@ -6196,6 +6224,10 @@ function trainers.coopReset()
     c.target,c.presence,c.pending,c.resolving,c.roundActive,c.readySent,c.boss=nil,nil,nil,nil,nil,nil,nil
     c.refs,c.check,c.packet,c.packetAt,c.awaitingGate=nil,nil,nil,nil,nil
     c.nextPoll,c.nextFollow=0,0
+    c.linkTarget,c.linkAt,c.linkPresence,c.linkPending,c.following,c.lastFollow=nil,nil,nil,nil,nil,nil
+    c.nextLink=0
+    c.linkFallbackUntil=nil
+    c.linkHere,c.linkBlockedJob=nil,nil
 end
 function trainers.coopConfigured()
     return (opt.coopRole=="Host" or opt.coopRole=="Member") and opt.coopPeerId>0 and opt.coopPeerId~=player.UserId
@@ -6219,7 +6251,7 @@ function trainers.coopApplyPartner(name)
             return
         end
         opt.coopPeerId=id
-        trainers.coopNote("Partner @"..name.." • "..id.." • both accounts must be friends and allow joins")
+        trainers.coopNote("Partner @"..name.." • "..id.." • Link lookup + Roblox friend fallback")
         if not pcall(saveConfig) then notify("Partner set in memory; config save failed") end
     end)
 end
@@ -6267,40 +6299,117 @@ function trainers.coopPollFriend()
         c.presenceAt=os.clock()
     end)
 end
-function trainers.coopFollow(jobId)
+function trainers.coopPollLink()
     local c=trainers.coop
-    if travelling or inBattle() or player:GetAttribute("InRaid") or paused then return end
-    c.nextFollow=os.clock()+35
+    local now=os.clock()
+    if opt.coopRole~="Member" or c.linkPending or now<(c.nextLink or 0) then return end
+    c.nextLink=now+8
+    local remote=at(game:GetService("ReplicatedStorage"),"Remotes","TravelRemotes","Travel_Find")
+    if not remote then c.linkPresence="Link lookup unavailable • using friends";return end
+    local request={generation=c.generation,peerId=opt.coopPeerId,name=opt.coopPeerName,started=now}
+    c.linkPending=request
+    task.spawn(function()
+        local ok,packet=pcall(function() return remote:InvokeServer(request.name) end)
+        if not active or c.linkPending~=request or c.generation~=request.generation or opt.coopRole~="Member" or opt.coopPeerId~=request.peerId then return end
+        c.linkPending=nil
+        c.linkTarget=nil
+        if not ok then c.linkPresence="Link lookup failed • using friends";return end
+        c.linkTarget,c.linkPresence=trainers.coopLinkTarget(packet,request.peerId,game.JobId)
+        c.linkAt=os.clock()
+        c.linkHere=type(packet)=="table" and packet.ok==true and packet.userId==request.peerId and packet.key=="Main" and packet.jobId==game.JobId
+        c.linkBlockedJob=c.linkPresence=="Host server full" and packet.jobId or nil
+        if trainers.hopSlowReason(c.linkPresence) then c.nextLink=os.clock()+30 end
+    end)
+end
+function trainers.coopFollow(jobId,method)
+    local c=trainers.coop
+    if not active or opt.coopRole~="Member" or c.following or travelling or inBattle() or player:GetAttribute("InRaid") or paused
+        or opt.fly or player:GetAttribute("InCutscene") or player:GetAttribute("DialogueOpen") or Players:GetPlayerByUserId(opt.coopPeerId) then return end
+    method=method=="link" and "link" or "friend"
+    c.nextFollow=os.clock()+3
     if not pcall(saveConfig) then
+        c.nextFollow=os.clock()+30
         c.target,c.presence=nil,"Cannot follow until the co-op config is saved"
         trainers.coopNote(c.presence)
         return
     end
     if not trainers.queueLoader() then
+        c.nextFollow=os.clock()+30
         c.target,c.presence=nil,"Executor teleport queue unavailable; auto-follow paused"
         trainers.coopNote(c.presence)
         return
     end
     local generation,peerId=c.generation,opt.coopPeerId
+    local request={generation=generation,jobId=jobId,method=method}
+    c.following=request
     travelTask(function()
-        if not active or paused or c.generation~=generation or opt.coopRole~="Member" or Players:GetPlayerByUserId(peerId) then return end
+        local function valid()
+            return active and not paused and c.generation==generation and c.following==request and opt.coopRole=="Member"
+                and opt.coopPeerId==peerId and not Players:GetPlayerByUserId(peerId) and not inBattle()
+                and not player:GetAttribute("InRaid") and not player:GetAttribute("InCutscene") and not player:GetAttribute("DialogueOpen") and not opt.fly
+        end
+        if not valid() then if c.following==request then c.following=nil end;return end
         local service=game:GetService("TeleportService")
         local failed=false
         local conn=service.TeleportInitFailed:Connect(function(who,_,message,place,options)
             if who==player and place==game.PlaceId and (not options or options.ServerInstanceId=="" or options.ServerInstanceId==jobId) then
                 failed=true
-                trainers.coopNote("Follow failed • "..tostring(message).." • retrying after the friend cache refresh")
+                request.failure=message
+                if c.following==request and c.generation==generation then trainers.coopNote("Follow failed • "..tostring(message).." • trying alternate route") end
             end
         end)
-        trainers.coopNote("Following Host @"..opt.coopPeerName.." • "..jobId:sub(1,8))
-        local ok,err=pcall(function() service:TeleportToPlaceInstance(game.PlaceId,jobId,player) end)
-        local deadline=os.clock()+15
-        while active and ok and not failed and c.generation==generation and os.clock()<deadline do task.wait(.25) end
+        local nativeConn
+        local nativeFailed=method=="link" and at(game:GetService("ReplicatedStorage"),"Remotes","TravelRemotes","Travel_Failed")
+        if nativeFailed then
+            nativeConn=nativeFailed.OnClientEvent:Connect(function(message)
+                if c.following~=request or c.generation~=generation then return end
+                failed=true;request.failure=message
+                trainers.coopNote("Link join failed • "..tostring(message):sub(1,120).." • trying friend fallback")
+            end)
+        end
+        c.lastFollow=method
+        trainers.coopNote("Following Host @"..opt.coopPeerName.." • "..method.." • "..jobId:sub(1,8))
+        task.spawn(function()
+            request.ok,request.result=pcall(function()
+                if not valid() then return {ok=false,message="Follow cancelled"} end
+                if method=="link" then
+                    local remote=at(game:GetService("ReplicatedStorage"),"Remotes","TravelRemotes","Travel_Go")
+                    if not remote then return {ok=false,message="Link travel unavailable"} end
+                    return remote:InvokeServer("Main",jobId)
+                end
+                service:TeleportToPlaceInstance(game.PlaceId,jobId,player)
+                return {ok=true}
+            end)
+            request.done=true
+            if request.expired and c.following==request and c.generation==generation then
+                c.following=nil
+                c.nextFollow=os.clock()+30
+            end
+        end)
+        local deadline=os.clock()+30
+        while valid() and not failed and os.clock()<deadline do
+            if request.done and (not request.ok or type(request.result)~="table" or request.result.ok~=true) then break end
+            task.wait(.25)
+        end
         conn:Disconnect()
-        if c.generation~=generation then return end
-        c.target=nil
-        c.nextFollow=os.clock()+35
-        if not ok then trainers.coopNote("Follow failed • "..tostring(err)) end
+        if nativeConn then nativeConn:Disconnect() end
+        if c.generation~=generation or c.following~=request then return end
+        local stillValid=valid()
+        request.expired=true
+        if request.done then c.following=nil end
+        if method=="link" then c.linkTarget=nil else c.target=nil end
+        if method=="link" then c.linkFallbackUntil=os.clock()+8 end
+        c.nextFollow=os.clock()+3
+        if trainers.hopSlowReason(request.failure) then c.nextFollow=os.clock()+30 end
+        if not request.done then
+            trainers.coopNote("Follow request pending • holding duplicate teleports")
+        elseif not request.ok or type(request.result)~="table" or request.result.ok~=true then
+            local message=type(request.result)=="table" and request.result.message or request.result
+            trainers.coopNote("Follow failed • "..tostring(message):sub(1,120).." • trying alternate route")
+            if trainers.hopSlowReason(message) then c.nextFollow=os.clock()+30 end
+        elseif not failed and stillValid then
+            trainers.coopNote("Follow not completed • retrying with a fresh lookup")
+        end
     end)
 end
 function trainers.coopLeave(reason)
@@ -6414,9 +6523,12 @@ function trainers.coopTick()
     if not peer then
         if opt.coopRole=="Member" then
             if c.pending and os.clock()-c.pending.started>20 then c.pending=nil; c.presence="Friend lookup timed out; retrying" end
+            if c.linkPending and os.clock()-c.linkPending.started>20 then c.linkPending=nil; c.linkPresence="Link lookup timed out • using friends";c.nextLink=os.clock()+8 end
+            trainers.coopPollLink()
             trainers.coopPollFriend()
-            trainers.coopNote(c.target and "Host found • preparing follow" or c.presence or "Finding Host through Roblox friends")
-            if c.target and os.clock()>=(c.nextFollow or 0) and os.clock()-(c.presenceAt or 0)<45 then trainers.coopFollow(c.target) end
+            local target,method=trainers.coopFollowChoice(c,os.clock())
+            if not c.following then trainers.coopNote(target and "Host found • preparing "..method.." follow" or c.linkPresence or c.presence or "Finding Host • Link + friends") end
+            if target and not c.following and os.clock()>=(c.nextFollow or 0) then trainers.coopFollow(target,method) end
         else trainers.coopNote("Waiting for Member @"..opt.coopPeerName.." to join this server") end
         say("Co-op • "..c.message)
         return true
@@ -7549,7 +7661,7 @@ function trainers.hunt.setup()
         H.message=message
         describe(info,message)
     end
-    trainers.coop.roleUI=page:Dropdown({Title="Co-op Raid Role",Desc="Off = solo. Host chooses servers; Member follows its Roblox friend. Enable the same bosses and save each account's own party.",Values={"Off","Host","Member"},Value=opt.coopRole,Multi=false,Callback=function(value)
+    trainers.coop.roleUI=page:Dropdown({Title="Co-op Raid Role",Desc="Off = solo. Host chooses servers; Member tries native Link first, then Roblox friends on failure. Enable the same bosses and save each account's own party.",Values={"Off","Host","Member"},Value=opt.coopRole,Multi=false,Callback=function(value)
         local role=type(value)=="table" and value[1] or value
         if role==opt.coopRole or not table.find({"Off","Host","Member"},role) then return end
         if travelling or inBattle() or player:GetAttribute("InRaid") then
@@ -7561,7 +7673,7 @@ function trainers.hunt.setup()
         trainers.coopReset()
         trainers.coopNote(role=="Off" and "Co-op disabled" or role.." • apply a partner username below")
     end})
-    page:Input({Title="Raid Partner Username",Desc="Host enters Member's username. Member enters Host's username. Press Apply after editing.",Value=opt.coopPeerName,Placeholder="Roblox username, not display name",Callback=function(value)
+    page:Input({Title="Raid Partner Username",Desc="Host enters Member's username. Member enters Host's username. Member uses Link Find plus friend fallback. Press Apply after editing.",Value=opt.coopPeerName,Placeholder="Roblox username, not display name",Callback=function(value)
         trainers.coop.candidate=tostring(value)
     end})
     button(page,"Apply Raid Partner","Both accounts must be Roblox friends with joins enabled. No cloud, cookies or external server required.",function()
