@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.82",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.83",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.82",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.83",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -6806,6 +6806,7 @@ function trainers.coopSignature()
     return tostring(opt.coopRole).."/"..table.concat(parts,",")
 end
 function trainers.coopReset()
+    trainers.coop.absent=nil
     local c=trainers.coop
     c.generation=c.generation+1
     c.applyRequest,c.target,c.presence,c.pending,c.resolving,c.roundActive,c.readySent,c.boss=nil,nil,nil,nil,nil,nil,nil,nil
@@ -7203,6 +7204,55 @@ function trainers.coopMonitor()
         c.readySent=nil
         trainers.coopNote(reason or "Own lineup changed • Ready withdrawn")
     end
+end
+function trainers.coopPrune(now)
+    local c=trainers.coop
+    if now<(c.nextRosterCheck or 0) then return end
+    c.nextRosterCheck=now+1
+    local role=opt.coopRole
+    if role=="Off" or c.resolving or c.applyRequest or trainers.importing then c.absent=nil;return end
+    local targets=trainers.coopTargets()
+    if #targets==0 or (role=="Member" and not Players:GetPlayerByUserId(targets[1].id)) then
+        c.absent=nil
+        return
+    end
+    local absent=c.absent or {}
+    c.absent=absent
+    local kept,removed={},{}
+    for i,item in ipairs(targets) do
+        if role=="Host" or i>1 then
+            local id=item.id
+            if Players:GetPlayerByUserId(id) then
+                absent[id]=nil
+            else
+                absent[id]=absent[id] or now
+            end
+            if absent[id] and now-absent[id]>600 then
+                table.insert(removed,"@"..item.name)
+            else
+                table.insert(kept,item)
+            end
+        end
+    end
+    if #removed==0 or paused or travelling or trainers.hopPending or c.following or c.awaitingGate
+        or inBattle() or player:GetAttribute("InRaid") or trainers.hunt.busy or trainers.hunt.session or trainers.raidDrop then return end
+    opt.coopMembers=kept
+    if role=="Host" then
+        opt.coopPeerId=kept[1] and kept[1].id or 0
+        opt.coopPeerName=kept[1] and kept[1].name or ""
+        if #kept==0 then opt.coopRole="Off" end
+    end
+    trainers.coopReset()
+    c.absent=absent
+    trainers.hunt.next,trainers.hunt.wantHop=0,nil
+    c.candidate=trainers.coopInputText(opt)
+    local saved=pcall(saveConfig)
+    if c.inputUI then pcall(function() c.inputUI:Set(c.candidate) end) end
+    if role~=opt.coopRole and c.roleUI then pcall(function() c.roleUI:Select(opt.coopRole) end) end
+    local message="Absent over 10 min • removed "..table.concat(removed,", ")
+        ..(opt.coopRole=="Off" and " • Co-op Off" or "")..(saved and "" or " • save failed")
+    trainers.coopNote(message)
+    notify(message)
 end
 function trainers.coopTick()
     local c=trainers.coop
@@ -8440,7 +8490,7 @@ function trainers.hunt.setup()
         trainers.coopApplyPartner(trainers.coop.candidate or trainers.coopInputText(opt))
     end)
     trainers.coop.ui=trainers.statusChannel("coop",opt.coopRole=="Off" and "Co-op disabled" or (trainers.coopLabel(opt).." • "..(opt.coopRole=="Host" and "enter 1–7 Member usernames below" or "enter Host first, then every other Member below")))
-    page:Paragraph({Title="Co-op lobby timing",Desc="Each account lists every other teammate. All named players must occupy distinct slots with lineups in the same lobby before any Member readies. Host waits for every configured Member to Ready. Outsiders cannot replace missing teammates. If the lobby timer gets too low, leave and retry. Only Host enables server hopping."})
+    page:Paragraph({Title="Co-op lobby timing",Desc="Members absent from the Host server for over 10 minutes are removed. A Host without Members switches to Off. All named players must occupy distinct slots with lineups in the same lobby before any Member readies. Host waits for every configured Member to Ready. Outsiders cannot replace missing teammates. If the lobby timer gets too low, leave and retry. Only Host enables server hopping."})
     trainers.coopBind()
     for _,boss in ipairs({"Dabura","Krampus","Raid","Giant"}) do
         local b=boss
@@ -11429,6 +11479,7 @@ local function update()
     end
     trainers.playMiss=0
     if trainers.submarine.running or trainers.submarine.leg then return end
+    trainers.coopPrune(os.clock())
     if trainers.hopTick() then return end
     if recovery.running then return end
     if trainers.pawn and trainers.pawn.busy then return end

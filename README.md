@@ -10,7 +10,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.82**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.83**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
 
 ## Dabura-only Auto Hop
 
@@ -23,6 +23,8 @@ The script waits for the game, LocalPlayer, PlayerGui, and required replicated d
 **Diving cooldown** displays the remaining free dive time and paid dive credits from the server's read-only status response. It counts down locally, refreshes every 60 seconds and provides a manual refresh button. Missing, timed-out and stale responses are labelled rather than treated as a ready dive. Travel and cooldown display do not start a dive or buy a recharge.
 
 ## Multi-member co-op raids
+
+**v2.2.83** Each client removes Members absent from the Host server for over 10 continuous minutes and saves the shorter roster. The last Member leaving switches Host to Off after the timeout. Members never remove Host. Timers start locally and reset on rejoin, reload or server change.
 
 **v2.2.79** fixes Members readying before the entire configured group has joined the raid lobby. Each account enters every other teammate's Roblox username, separated by commas. Host lists all Members; each Member lists **Host first, then all other Members**, omitting its own name. No player-count setting is needed: the group is the local account plus its configured teammates, up to eight total. Every named player must occupy a distinct lobby slot with a lineup before any Member sends Ready. Host readies after every configured Member is Ready. Outsiders cannot replace a missing named teammate; a departing teammate causes Ready to be withdrawn or the lobby to be retried.
 
