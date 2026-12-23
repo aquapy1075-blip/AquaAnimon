@@ -9,9 +9,12 @@ return function(source)
     local factory=assert(loadstring([[return function(ctx)
         local game={JobId=ctx.job}
         local active,paused=true,false
-        local opt={huntPresents=true,huntHop=true}
+        local opt=ctx.opt or {huntPresents=true,huntHop=true}
         local recovery={}
         local trainers={}
+        local Players=ctx.Players or {}
+        trainers.coopTargets=function() return ctx.targets or {} end
+        trainers.coopGroupSettled=function(role,targets,lookup) return ctx.settled~=false and lookup~=nil end
         local drops={inspect=function(input)
             if input and input.MaxActivationDistance>0 and (not ctx.availableAt or ctx.now>=ctx.availableAt) then return {input=input,title='Christmas Present'} end
         end}
@@ -88,6 +91,15 @@ return function(source)
     check(ctx.approaches==previous,'bounded failed pass does not block bosses with infinite retries')
     ctx=context();ctx.room='Room(Other)';t=factory(ctx)
     check(t.run()=='done' and ctx.trips==0,'actual rooms are not forcibly cleared to enter gift travel')
+    ctx=context();ctx.opt={huntPresents=true,huntHop=true,coopRole='Host'};ctx.targets={{id=2,name='Alpha'}};ctx.settled=false;t=factory(ctx)
+    check(t.run()=='interrupted' and ctx.sent==0 and ctx.trips==0,'unsynced co-op group stops gift travel and pickup')
+    ctx=context();ctx.opt={huntPresents=true,huntHop=true,coopRole='Host'};ctx.targets={{id=2,name='Alpha'}};ctx.settled=true;t=factory(ctx)
+    check(t.run()=='done' and ctx.sent==3,'settled co-op group allows gift pass')
+    for _,name in ipairs({'presentRestore','presentIdle','presentVisit'}) do
+        check(extract(name):find('coopGroupSettled',1,true)~=nil,name..' waits for every co-op target to settle')
+    end
+    local cycleRegion=source:sub(assert(source:find('    local function cycle(sig)',1,true)),assert(source:find('    function H.releaseDisabled()',1,true))-1)
+    check(cycleRegion:find('coopGroupPresent',1,true)~=nil and cycleRegion:find('coopGroupSettled',1,true)~=nil,'boss cycle gates on full co-op group presence and settled state')
     local cycleFirst=assert(source:find('    local function cycle(sig)',1,true))
     local cycleLast=assert(source:find('    function H.releaseDisabled()',cycleFirst,true))
     local cycle=source:sub(cycleFirst,cycleLast-1)

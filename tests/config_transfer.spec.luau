@@ -5,13 +5,13 @@ return function(source)
         return source:sub(first,assert(source:find('\nend',first,true))+3)
     end
     local code={'local trainers={raidBosses={"Ant King","Blood Commander"},wild={labels={"Shiny Mode","Item Mode"}}}'}
-    for _,name in ipairs({'normalizeHealSlots','buildRaidProfile','normalizeWildModes','normalizeRaidTargets','exportConfigData','prepareConfigImport','writeConfigImport'}) do table.insert(code,extract(name)) end
+    for _,name in ipairs({'normalizeHealSlots','buildRaidProfile','normalizeWildModes','normalizeRaidTargets','coopUsernameValid','normalizeCoopMembers','exportConfigData','prepareConfigImport','writeConfigImport'}) do table.insert(code,extract(name)) end
     table.insert(code,'return trainers')
     local helpers=assert(loadstring(table.concat(code,'\n')))()
     local checks=0
     local function check(value,message) checks+=1;assert(value,message) end
     local function config()
-        return {battle=true,healSlot=1,healSlots={1},coopRole='Member',coopPeerId=555,coopPeerName='Partner',paused=false,
+        return {battle=true,healSlot=1,healSlots={1},coopRole='Member',coopPeerId=555,coopPeerName='Partner',coopMembers={},paused=false,
             dropWebhook='private-channel-secret',rollAbilities={},wildModes={'Shiny Mode'},raidTargets={'Ant King'},dropTargets={'Ant King'},
             npcChoices={Town={'Trainer'}},targets={Town={'Unit'}},huntVisited={server=123},healLocations={Town={1,2,3}},
             raidProfiles={['Raid/Ant King']={ids={987},units={{name='Unit',moves={'Move1'},order='11111'}}}},custom='ABCDEF',
@@ -52,6 +52,45 @@ return function(source)
     check(not helpers.prepareConfigImport(documentWith('healSlots',true),current,123),'non-table heal slot list is rejected')
     check(not helpers.prepareConfigImport(documentWith('coopRole','Unknown'),current,123),'invalid co-op role is rejected')
     check(not helpers.prepareConfigImport(documentWith('coopPeerId',-1),current,123),'invalid partner ID is rejected')
+    local function coopDoc(role,peerId,peerName,members)
+        local d=helpers.exportConfigData(config(),123,'v2.2.31')
+        d.settings.coopRole=role;d.settings.coopPeerId=peerId;d.settings.coopPeerName=peerName;d.settings.coopMembers=members
+        return d
+    end
+    local members={{id=2,name='Alpha'},{id=3,name='Beta'},{id=4,name='Gamma'}}
+    local hostImport=assert(helpers.prepareConfigImport(coopDoc('Host',2,'Alpha',members),current,123))
+    check(#hostImport.coopMembers==3 and hostImport.coopMembers[3].id==4 and hostImport.coopMembers[3].name=='Gamma','Host import keeps all configured Members')
+    check(hostImport.coopPeerId==2 and hostImport.coopPeerName=='Alpha','Host legacy peer fields mirror the first Member')
+    local legacyHost=assert(helpers.prepareConfigImport(coopDoc('Host',555,'Partner',nil),current,123))
+    check(#legacyHost.coopMembers==1 and legacyHost.coopMembers[1].id==555 and legacyHost.coopPeerId==555,'legacy single-partner Host export migrates to a one-Member roster')
+    local hostNoMembers=assert(helpers.prepareConfigImport(coopDoc('Host',0,'',nil),current,123))
+    check(#hostNoMembers.coopMembers==0 and hostNoMembers.coopPeerId==0 and hostNoMembers.coopPeerName=='','unconfigured Host export imports with an empty roster')
+    local memberImport=assert(helpers.prepareConfigImport(coopDoc('Member',555,'Partner',{}),current,123))
+    check(#memberImport.coopMembers==0 and memberImport.coopPeerId==555 and memberImport.coopPeerName=='Partner','Member import stores only its Host target')
+    local noCoop=helpers.exportConfigData(config(),123,'v2.2.31')
+    noCoop.settings.coopRole=nil;noCoop.settings.coopPeerId=nil;noCoop.settings.coopPeerName=nil;noCoop.settings.coopMembers=nil
+    local kept=assert(helpers.prepareConfigImport(noCoop,current,123))
+    check(kept.coopRole=='Member' and kept.coopPeerId==555 and kept.coopPeerName=='Partner','export without co-op fields preserves destination co-op settings')
+    local offImport=assert(helpers.prepareConfigImport(coopDoc('Off',0,'',{}),current,123))
+    check(offImport.coopRole=='Off' and #offImport.coopMembers==0 and offImport.coopPeerId==0,'Off export clears co-op targets instead of keeping stale destination settings')
+    for _,bad in ipairs({
+        {{id=123,name='Alpha'}},
+        {{id=2,name='Alpha'},{id=2,name='Beta'}},
+        {{id=2,name='Alpha'},{id=3,name='alpha'}},
+        {{id=2,name='A'}},
+        {{id=2,name='Bad Name'}},
+        {{id=2.5,name='Alpha'}},
+        {{id=0,name='Alpha'}},
+        {{id=5,name='Alpha'},{id=6,name='Beta'},{id=7,name='Gamma'},{id=8,name='Delta'},{id=9,name='Echo'},{id=10,name='Foxtrot'},{id=11,name='Golf'},{id=12,name='Hotel'}},
+        {['1']={id=2,name='Alpha'}},
+        {'Alpha'},
+    }) do
+        check(not helpers.prepareConfigImport(coopDoc('Host',2,'Alpha',bad),current,123),'invalid Host Member roster is rejected')
+    end
+    check(not helpers.prepareConfigImport(coopDoc('Host',555,'Partner','bad'),current,123),'non-table Member roster is rejected')
+    check(not helpers.prepareConfigImport(coopDoc('Host',555,'A',nil),current,123),'undersized legacy partner name is rejected')
+    check(not helpers.prepareConfigImport(coopDoc('Member',555,'Partner',members),current,123),'Member config with a Member roster is rejected')
+    check(not helpers.prepareConfigImport(coopDoc('Member',555,'A',{}),current,123),'Member import rejects an invalid Host username')
     check(not helpers.prepareConfigImport(documentWith('pawnQuantity',0),current,123),'invalid shop quantity is rejected')
     check(not helpers.prepareConfigImport(documentWith('pawnMode','unknown'),current,123),'invalid purchase mode is rejected')
     check(not helpers.prepareConfigImport(documentWith('pawnLedger',{bad={endsAt=7200,bought=1,pending='yes'}}),current,123),'malformed pending purchase records are rejected')

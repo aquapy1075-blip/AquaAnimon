@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.76",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.77",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.76",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.77",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -127,7 +127,7 @@ function trainers.currentRoomName()
     end
 end
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
-    showDamage=true, catchOnce=false, fastBattle=true, fastNPCDialogue=true, trainerSurfSpeed=40, healSlots={}, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0,
+    showDamage=true, catchOnce=false, fastBattle=true, fastNPCDialogue=true, trainerSurfSpeed=40, healSlots={}, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0, coopMembers={},
     pawnAuto=false,pawnMode="Remote",pawnItems={},pawnRarities={"common","uncommon","rare","epic","legendary"},pawnQuantity=1,pawnReserve=0,pawnDone={},pawnLedger={},pawnRetryAfter=0,
     huntKrampus=false,catchKrampus=true,KrampusLoader="1",huntPresents=false,huntClown=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catchCells={}, shinyCells={}, catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
@@ -165,6 +165,7 @@ local function loadConfig()
     end
     paused=data.paused==true
     if type(data.custom)=="string" then opt.custom=Color3.fromHex(data.custom) end
+    opt.coopRole,opt.coopPeerId,opt.coopPeerName,opt.coopMembers=data.coopRole,data.coopPeerId,data.coopPeerName,data.coopMembers
 end
 function trainers.normalizeHealSlots(value,legacy)
     local result={}
@@ -346,10 +347,232 @@ function trainers.coopLobbyDecision(role,selfId,peerId,packet,age,now,committed)
     if role=="Host" and peer.ready~=true then return "wait","Waiting for Member to Ready" end
     return "ready"
 end
-function trainers.coopHopAllowed(role,peerPresent,peerBusy,auto)
+function trainers.coopUsernameValid(name)
+    return type(name)=="string" and #name>=3 and #name<=20 and not name:find("[^%w_]")
+end
+function trainers.normalizeCoopMembers(members,selfId)
+    if type(members)~="table" or #members>7 then return nil,"Choose at most 7 Members" end
+    local result,ids,names={}, {}, {}
+    local count=0
+    for key,member in pairs(members) do
+        if type(key)~="number" or key%1~=0 or key<1 or key>#members or type(member)~="table" then return nil,"Invalid Member list" end
+        count+=1
+        local id,name=member.id,member.name
+        if type(id)~="number" or id~=id or id<=0 or id==math.huge or id%1~=0 or id==selfId then return nil,"Invalid Member ID" end
+        if not trainers.coopUsernameValid(name) then return nil,"Invalid Member username" end
+        if ids[id] or names[name:lower()] then return nil,"Duplicate Member" end
+        ids[id],names[name:lower()]=true,true
+    end
+    if count~=#members then return nil,"Incomplete Member list" end
+    for _,member in ipairs(members) do table.insert(result,{id=member.id,name=member.name}) end
+    return result
+end
+function trainers.parseCoopNames(text,role)
+    if role~="Host" and role~="Member" then return nil,"Choose Host or Member first" end
+    local result,seen={},{}
+    for token in tostring(text):gmatch("[^,%s;]+") do
+        local name=token:gsub("^@","")
+        if not trainers.coopUsernameValid(name) then return nil,"Use Roblox usernames, not display names" end
+        local lower=name:lower()
+        if seen[lower] then return nil,"Duplicate username @"..name end
+        seen[lower]=true
+        table.insert(result,name)
+    end
+    if #result<1 or #result>(role=="Host" and 7 or 1) then return nil,role=="Host" and "Enter 1–7 Member usernames" or "Member must enter exactly one Host username" end
+    return result
+end
+function trainers.coopTargetList(config)
+    if type(config)~="table" then return {} end
+    local role=config.coopRole
+    if role=="Host" then
+        local members=config.coopMembers
+        if members~=nil and type(members)~="table" then return {} end
+        if type(members)=="table" and next(members)~=nil then
+            local normalized=trainers.normalizeCoopMembers(members,nil)
+            return normalized or {}
+        end
+        local id,name=config.coopPeerId,config.coopPeerName
+        if type(id)=="number" and id==id and id>0 and id~=math.huge and id%1==0 and trainers.coopUsernameValid(name) then
+            return {{id=id,name=name}}
+        end
+        return {}
+    elseif role=="Member" then
+        local id,name=config.coopPeerId,config.coopPeerName
+        if type(id)=="number" and id==id and id>0 and id~=math.huge and id%1==0 and trainers.coopUsernameValid(name) then
+            return {{id=id,name=name}}
+        end
+        return {}
+    end
+    return {}
+end
+function trainers.coopSanitizeConfig(config,selfId)
+    local clean=type(config)=="table" and table.clone(config) or {}
+    clean.coopRole,clean.coopPeerId,clean.coopPeerName,clean.coopMembers="Off",0,"",{}
+    if type(config)~="table" then return clean end
+    local function validId(id)
+        return type(id)=="number" and id==id and id>0 and id~=math.huge and id%1==0 and id~=selfId
+    end
+    local role=config.coopRole
+    if role=="Host" then
+        local members=config.coopMembers
+        if members~=nil and type(members)~="table" then return clean end
+        if type(members)=="table" and next(members)~=nil then
+            local normalized=trainers.normalizeCoopMembers(members,selfId)
+            if not normalized then return clean end
+            clean.coopRole,clean.coopMembers="Host",normalized
+            if normalized[1] then clean.coopPeerId,clean.coopPeerName=normalized[1].id,normalized[1].name end
+            return clean
+        end
+        local id,name=config.coopPeerId,config.coopPeerName
+        if (id==0 or id==nil) and (name=="" or name==nil) then
+            clean.coopRole="Host"
+            return clean
+        end
+        if validId(id) and trainers.coopUsernameValid(name) then
+            clean.coopRole,clean.coopMembers,clean.coopPeerId,clean.coopPeerName="Host",{{id=id,name=name}},id,name
+        end
+        return clean
+    elseif role=="Member" then
+        local id,name=config.coopPeerId,config.coopPeerName
+        if (id==0 or id==nil) and (name=="" or name==nil) then
+            clean.coopRole="Member"
+            return clean
+        end
+        if validId(id) and trainers.coopUsernameValid(name) then
+            clean.coopRole,clean.coopPeerId,clean.coopPeerName="Member",id,name
+        end
+    end
+    return clean
+end
+function trainers.coopRequiredSlots(config)
+    if type(config)~="table" or config.coopRole~="Host" then return 1 end
+    return math.min(8,1+#trainers.coopTargetList(config))
+end
+function trainers.coopLabel(config)
+    if type(config)~="table" then return "Off" end
+    local targets=trainers.coopTargetList(config)
+    if config.coopRole=="Host" then
+        if #targets==0 then return "Host" end
+        local names={}
+        for _,target in ipairs(targets) do table.insert(names,target.name) end
+        return "Host @"..table.concat(names,", @")
+    elseif config.coopRole=="Member" then
+        return #targets==1 and ("Member @"..targets[1].name) or "Member"
+    end
+    return "Off"
+end
+function trainers.coopInputText(config)
+    if type(config)~="table" then return "" end
+    local targets=trainers.coopTargetList(config)
+    if config.coopRole=="Host" then
+        local names={}
+        for _,target in ipairs(targets) do table.insert(names,target.name) end
+        return table.concat(names,", ")
+    elseif config.coopRole=="Member" then
+        return #targets==1 and targets[1].name or ""
+    end
+    return ""
+end
+function trainers.coopSwitchRole(config,role,selfId)
+    if role~="Off" and role~="Host" and role~="Member" then return trainers.coopSanitizeConfig(config,selfId) end
+    if type(config)=="table" and config.coopRole==role then return trainers.coopSanitizeConfig(config,selfId) end
+    local clean=type(config)=="table" and table.clone(config) or {}
+    clean.coopRole,clean.coopPeerId,clean.coopPeerName,clean.coopMembers=role,0,"",{}
+    return trainers.coopSanitizeConfig(clean,selfId)
+end
+function trainers.coopGroupLobbyDecision(role,selfId,peers,packet,age,now,committed)
+    if role=="Off" then return "ready" end
+    if type(peers)~="table" or #peers<1 or #peers>7 or (role=="Member" and #peers~=1) then return "wait","Apply the co-op roster" end
+    local required={[selfId]=true}
+    for _,peer in ipairs(peers) do
+        if type(peer)~="table" or type(peer.id)~="number" or peer.id<=0 or peer.id%1~=0 or required[peer.id] then return "wait","Invalid co-op roster" end
+        required[peer.id]=true
+    end
+    local action,reason="ready",nil
+    for _,peer in ipairs(peers) do
+        local nextAction,nextReason=trainers.coopLobbyDecision(role,selfId,peer.id,packet,age,now,committed)
+        if nextAction=="started" then return nextAction,nextReason end
+        if nextAction=="leave" then return nextAction,nextReason.." • @"..tostring(peer.name or peer.id) end
+        if nextAction~="ready" and action=="ready" then action,reason=nextAction,nextReason.." • @"..tostring(peer.name or peer.id) end
+    end
+    local users,slots={},{}
+    for _,member in ipairs(type(packet)=="table" and type(packet.members)=="table" and packet.members or {}) do
+        if type(member)=="table" and required[tonumber(member.userId)] then
+            local id,slot=tonumber(member.userId),tonumber(member.slot)
+            if users[id] or (slot and slots[slot]) then return "wait","Waiting for distinct group raid slots" end
+            users[id]=true
+            if slot then slots[slot]=true end
+        end
+    end
+    return action,reason
+end
+function trainers.coopGroupPresent(role,targets,lookup)
     if role=="Off" then return true end
-    if role~="Host" or peerBusy then return false end
-    return not auto or peerPresent
+    if (role~="Host" and role~="Member") or type(targets)~="table" or #targets<1 or #targets>7 or (role=="Member" and #targets~=1) then return false end
+    if lookup==nil then return false end
+    local count,seen=0,{}
+    for key,item in pairs(targets) do
+        count+=1
+        if type(key)~="number" or key%1~=0 or key<1 or key>#targets or type(item)~="table" then return false end
+        local id=item.id
+        if type(id)~="number" or id~=id or id<=0 or id==math.huge or id%1~=0 or seen[id] then return false end
+        seen[id]=true
+    end
+    if count~=#targets then return false end
+    for _,item in ipairs(targets) do
+        local ok,found=pcall(function() return lookup:GetPlayerByUserId(item.id) end)
+        if not ok or not found then return false end
+    end
+    return true
+end
+function trainers.coopGroupSettled(role,targets,lookup)
+    if role=="Off" then return true end
+    if not trainers.coopGroupPresent(role,targets,lookup) then return false end
+    for _,item in ipairs(targets) do
+        local ok,found=pcall(function() return lookup:GetPlayerByUserId(item.id) end)
+        if not ok or not found then return false end
+        local okBusy,busy=pcall(function()
+            return found:GetAttribute("InRaid")==true or found:GetAttribute("InBattle")==true
+        end)
+        if not okBusy or busy then return false end
+    end
+    return true
+end
+function trainers.coopGroupHopAllowed(role,targets,lookup,auto)
+    if role=="Off" then return true end
+    if role~="Host" or type(targets)~="table" or #targets<1 or #targets>7 then return false end
+    local count,seen=0,{}
+    for key,item in pairs(targets) do
+        count+=1
+        if type(key)~="number" or key%1~=0 or key<1 or key>#targets or type(item)~="table" then return false end
+        local id=item.id
+        if type(id)~="number" or id~=id or id<=0 or id==math.huge or id%1~=0 or seen[id] then return false end
+        seen[id]=true
+    end
+    if count~=#targets then return false end
+    if lookup==nil then return false end
+    for _,item in ipairs(targets) do
+        local ok,found=pcall(function() return lookup:GetPlayerByUserId(item.id) end)
+        if not ok then return false end
+        if not found then
+            if auto then return false end
+        else
+            local okBusy,busy=pcall(function()
+                return found:GetAttribute("InRaid")==true or found:GetAttribute("InBattle")==true
+            end)
+            if not okBusy or busy then return false end
+        end
+    end
+    return true
+end
+function trainers.coopHopAllowed(role,peerPresent,peerBusy,auto)
+    if role~="Off" and peerBusy==true then return false end
+    local busy=peerBusy==true
+    local found=peerPresent~=nil and peerPresent~=false and {
+        GetAttribute=function(_,key) return (key=="InRaid" or key=="InBattle") and busy or nil end
+    } or nil
+    local lookup={GetPlayerByUserId=function(_,id) if id==1 then return found end end}
+    return trainers.coopGroupHopAllowed(role,{{id=1}},lookup,auto)
 end
 function trainers.buildRaidProfile(ids,units,previous)
     if type(ids)~="table" or type(units)~="table" or #ids<1 or #ids>5 or #ids~=#units then return nil,"Party snapshot incomplete" end
@@ -443,8 +666,49 @@ function trainers.prepareConfigImport(document,current,userId)
             end
             merged.raidProfiles[key]=rebuilt
         end
-        assert(merged.coopRole=="Off" or merged.coopRole=="Host" or merged.coopRole=="Member","Invalid co-op role")
-        assert(finite(merged.coopPeerId) and merged.coopPeerId>=0 and merged.coopPeerId%1==0,"Invalid partner ID")
+        local hasCoop=clean.coopRole~=nil or clean.coopPeerId~=nil or clean.coopPeerName~=nil or clean.coopMembers~=nil
+        if hasCoop then
+            local role=clean.coopRole
+            assert(role=="Off" or role=="Host" or role=="Member","Invalid co-op role")
+            local peerId=clean.coopPeerId
+            if peerId==nil then peerId=0 end
+            assert(type(peerId)=="number" and finite(peerId) and peerId>=0 and peerId%1==0,"Invalid partner ID")
+            local peerName=clean.coopPeerName
+            if peerName==nil then peerName="" end
+            assert(type(peerName)=="string","Invalid partner name")
+            local rawMembers
+            if clean.coopMembers~=nil then
+                assert(type(clean.coopMembers)=="table","Invalid Member list")
+                local normalized,reason=trainers.normalizeCoopMembers(clean.coopMembers,userId)
+                assert(normalized,reason)
+                rawMembers=normalized
+            end
+            local function validTarget(id,name)
+                return type(id)=="number" and finite(id) and id>0 and id%1==0 and id~=userId and trainers.coopUsernameValid(name)
+            end
+            local members,nextId,nextName={},0,""
+            if role=="Host" then
+                if rawMembers~=nil then
+                    members=rawMembers
+                    if members[1] then nextId,nextName=members[1].id,members[1].name end
+                elseif peerId==0 and peerName=="" then
+                    members={}
+                else
+                    assert(validTarget(peerId,peerName),"Invalid co-op partner")
+                    members={{id=peerId,name=peerName}}
+                    nextId,nextName=peerId,peerName
+                end
+            elseif role=="Member" then
+                if rawMembers~=nil then
+                    assert(#rawMembers==0,"Member config cannot contain a Member roster")
+                end
+                if peerId~=0 or peerName~="" then
+                    assert(validTarget(peerId,peerName),"Invalid co-op partner")
+                    nextId,nextName=peerId,peerName
+                end
+            end
+            merged.coopRole,merged.coopMembers,merged.coopPeerId,merged.coopPeerName=role,members,nextId,nextName
+        end
         assert(finite(merged.healSlot) and merged.healSlot>=1 and merged.healSlot<=5 and merged.healSlot%1==0,"Invalid healing slot")
         if clean.healSlots~=nil then
             assert(type(clean.healSlots)=="table" and #clean.healSlots>=1 and #clean.healSlots<=5,"Select at least one healing slot")
@@ -634,8 +898,8 @@ opt.healSlots=trainers.normalizeHealSlots(opt.healSlots,opt.healSlot)
 opt.healSlot=opt.healSlots[1]
 opt.wildModes=trainers.normalizeWildModes(opt.wildModes)
 opt.raidTargets=trainers.normalizeRaidTargets(opt.raidTargets)
-if opt.coopRole~="Host" and opt.coopRole~="Member" then opt.coopRole="Off" end
-if opt.coopPeerId<0 or opt.coopPeerId%1~=0 or opt.coopPeerId==player.UserId then opt.coopPeerId=0 end
+local coopClean=trainers.coopSanitizeConfig(opt,player.UserId)
+opt.coopRole,opt.coopPeerId,opt.coopPeerName,opt.coopMembers=coopClean.coopRole,coopClean.coopPeerId,coopClean.coopPeerName,coopClean.coopMembers
 local status,prevStatus="Ready",""
 trainers.statusBoard={fields={},times={}}
 function trainers.statusChannel(key,initial)
@@ -4941,7 +5205,14 @@ env.AquaAnimonClose=unload
 trainers.bindFastWildIntro()
 trainers.bindFastFlee()
 env.AquaAnimonStatus=function()
-    return {build=trainers.version,battleEnabled=opt.battle,autoHeal=opt.autoHeal,slot=opt.healSlot,slots=recovery.slots(),npc=trainers.on,healPending=recovery.pending,healing=recovery.locked,status=status,overview=trainers.statusBoard.snapshot,focus=trustedFocus(),inputReady=ready(),paused=paused,chosen=tostring(chosenCell),pending=pendingThrow~=nil,picker=visible(mainUI("AniCellSelect_Ui")),coopRole=opt.coopRole,coopPeer=opt.coopPeerName,coopStatus=trainers.coop.message}
+    local coopMembers,seen={},{}
+    for _,target in ipairs(trainers.coopTargetList(opt)) do
+        if not seen[target.id] then
+            seen[target.id]=true
+            table.insert(coopMembers,{id=target.id,name=target.name})
+        end
+    end
+    return {build=trainers.version,battleEnabled=opt.battle,autoHeal=opt.autoHeal,slot=opt.healSlot,slots=recovery.slots(),npc=trainers.on,healPending=recovery.pending,healing=recovery.locked,status=status,overview=trainers.statusBoard.snapshot,focus=trustedFocus(),inputReady=ready(),paused=paused,chosen=tostring(chosenCell),pending=pendingThrow~=nil,picker=visible(mainUI("AniCellSelect_Ui")),coopRole=opt.coopRole,coopPeer=opt.coopPeerName,coopLabel=trainers.coopLabel(opt),coopInput=trainers.coopInputText(opt),coopMembers=coopMembers,coopMemberCount=#coopMembers,coopStatus=trainers.coop.message}
 end
 win:OnDestroy(stop)
 menuFrame=win.UIElements.Main
@@ -5164,7 +5435,7 @@ function trainers.statusRefresh()
         return tostring(value or "Waiting for update")..(age and age>=15 and " ("..math.floor(age).."s ago)" or "")
     end
     local hunt=opt.huntGiant or opt.huntDabura or opt.huntKrampus or opt.huntRaid or opt.huntNote or opt.huntStar or opt.huntClown
-    local coop=opt.coopRole=="Off" and "Off" or opt.coopRole.." @"..tostring(opt.coopPeerName).." • "..note("coop",trainers.coop.message or fields.coop)
+    local coop=opt.coopRole=="Off" and "Off" or trainers.coopLabel(opt).." • "..note("coop",trainers.coop.message or fields.coop)
     local heal
     if recovery.retry then
         heal=(recovery.phase or "Recovery").." • retry in "..math.max(0,math.ceil(recovery.retry.at-now)).."s"
@@ -6224,44 +6495,166 @@ function trainers.coopNote(message)
     if ownsStatus then say("Co-op • "..message) end
     if c.ui then pcall(function() c.ui:SetDesc(message) end) end
 end
+function trainers.coopTargets()
+    if opt.coopRole~="Host" and opt.coopRole~="Member" then return {} end
+    local targets=trainers.coopTargetList(opt)
+    if opt.coopRole=="Host" then
+        if #targets<1 or #targets>7 then return {} end
+    elseif #targets~=1 then return {} end
+    for _,target in ipairs(targets) do if target.id==player.UserId then return {} end end
+    return targets
+end
 function trainers.coopSignature()
-    return opt.coopRole.."/"..tostring(opt.coopPeerId)
+    local parts={}
+    for _,target in ipairs(trainers.coopTargets()) do
+        table.insert(parts,tostring(target.id)..":"..target.name:lower())
+    end
+    return tostring(opt.coopRole).."/"..table.concat(parts,",")
 end
 function trainers.coopReset()
     local c=trainers.coop
     c.generation=c.generation+1
-    c.target,c.presence,c.pending,c.resolving,c.roundActive,c.readySent,c.boss=nil,nil,nil,nil,nil,nil,nil
+    c.applyRequest,c.target,c.presence,c.pending,c.resolving,c.roundActive,c.readySent,c.boss=nil,nil,nil,nil,nil,nil,nil,nil
     c.refs,c.check,c.packet,c.packetAt,c.awaitingGate=nil,nil,nil,nil,nil
     c.nextPoll,c.nextFollow=0,0
-    c.linkTarget,c.linkAt,c.linkPresence,c.linkPending,c.following,c.lastFollow=nil,nil,nil,nil,nil,nil
+    c.linkTarget,c.linkAt,c.linkPresence,c.linkPending,c.following,c.lastFollow,c.presenceAt=nil,nil,nil,nil,nil,nil,nil
     c.nextLink=0
     c.linkFallbackUntil=nil
     c.linkHere,c.linkBlockedJob=nil,nil
 end
 function trainers.coopConfigured()
-    return (opt.coopRole=="Host" or opt.coopRole=="Member") and opt.coopPeerId>0 and opt.coopPeerId~=player.UserId
+    local targets=trainers.coopTargets()
+    if opt.coopRole=="Host" then return #targets>=1 and #targets<=7 end
+    if opt.coopRole=="Member" then return #targets==1 end
+    return false
 end
 function trainers.coopApplyPartner(name)
-    if travelling or inBattle() or player:GetAttribute("InRaid") then notify("Finish travel or raid before changing partner."); return end
-    name=tostring(name):match("^%s*(.-)%s*$"):gsub("^@","")
-    if #name<3 or #name>20 or name:find("[^%w_]") then notify("Enter the Roblox username, not a display name."); return end
-    trainers.coopReset()
     local c=trainers.coop
+    local previousText=trainers.coopInputText(opt)
+    local function syncInput(text)
+        c.candidate=text
+        if c.inputUI then pcall(function() c.inputUI:Set(text) end) end
+    end
+    if opt.coopRole~="Host" and opt.coopRole~="Member" then
+        syncInput(previousText)
+        notify("Choose Host or Member before applying co-op names.")
+        return
+    end
+    if travelling or inBattle() or player:GetAttribute("InRaid") or c.following or c.awaitingGate or c.roundActive or trainers.hopPending or trainers.raidDrop then
+        syncInput(previousText)
+        notify("Finish travel, raid or co-op activity before changing names.")
+        return
+    end
+    local role=opt.coopRole
+    local names,reason=trainers.parseCoopNames(name,role)
+    if not names then
+        syncInput(previousText)
+        notify(reason or "Invalid co-op names")
+        return
+    end
+    local previous={
+        coopRole=opt.coopRole,coopPeerId=opt.coopPeerId,coopPeerName=opt.coopPeerName,
+        coopMembers=table.clone(opt.coopMembers or {}),
+    }
+    trainers.coopReset()
     local generation=c.generation
-    opt.coopPeerName,opt.coopPeerId=name,0
-    c.resolving=os.clock()
-    trainers.coopNote("Resolving @"..name)
+    local request={generation=generation,role=role,names=names,previous=previous,previousText=previousText,started=os.clock()}
+    c.resolving,c.applyRequest=request.started,request
+    trainers.coopNote("Resolving "..#names..(#names==1 and " co-op target" or " co-op targets"))
+    local function current()
+        return active and c.generation==generation and c.applyRequest==request
+    end
+    local function fail(message)
+        if not current() then return end
+        c.applyRequest,c.resolving=nil,nil
+        opt.coopRole,opt.coopPeerId,opt.coopPeerName=previous.coopRole,previous.coopPeerId,previous.coopPeerName
+        opt.coopMembers=table.clone(previous.coopMembers)
+        syncInput(previousText)
+        trainers.coopNote(message)
+        notify(message)
+    end
     task.spawn(function()
-        local ok,id=pcall(function() return Players:GetUserIdFromNameAsync(name) end)
-        if not active or c.generation~=generation then return end
-        c.resolving=nil
-        if not ok or type(id)~="number" or id<=0 or id==player.UserId then
-            trainers.coopNote("Partner lookup failed; choose a different Roblox account")
+        local results,threads={},{}
+        for index=1,#names do
+            local slot,username=index,names[index]
+            local thread=task.spawn(function()
+                local ok,id=pcall(function() return Players:GetUserIdFromNameAsync(username) end)
+                if results[slot]~=nil then return end
+                if not ok or type(id)~="number" or id~=id or id<=0 or id==math.huge or id%1~=0 then
+                    results[slot]={ok=false,reason="Lookup failed for @"..username.."; previous targets kept"}
+                elseif id==player.UserId then
+                    results[slot]={ok=false,reason="Use a different Roblox account than your own; previous targets kept"}
+                else
+                    results[slot]={ok=true,id=id,name=username}
+                end
+            end)
+            if thread~=nil then table.insert(threads,thread) end
+        end
+        local deadline=os.clock()+20
+        while current() do
+            local complete=true
+            for index=1,#names do if results[index]==nil then complete=false;break end end
+            if complete or os.clock()>=deadline then break end
+            task.wait(.05)
+        end
+        if not current() then
+            for _,thread in ipairs(threads) do if type(task.cancel)=="function" then pcall(task.cancel,thread) end end
             return
         end
-        opt.coopPeerId=id
-        trainers.coopNote("Partner @"..name.." • "..id.." • Link lookup + Roblox friend fallback")
-        if not pcall(saveConfig) then notify("Partner set in memory; config save failed") end
+        local complete=true
+        for index=1,#names do if results[index]==nil then complete=false;break end end
+        if not complete then
+            for _,thread in ipairs(threads) do if type(task.cancel)=="function" then pcall(task.cancel,thread) end end
+            fail("Co-op name lookup timed out; previous targets kept")
+            return
+        end
+        local resolved,ids={},{}
+        for index=1,#names do
+            local item=results[index]
+            if not item or not item.ok then fail(item and item.reason or "Co-op name lookup failed; previous targets kept");return end
+            if ids[item.id] then fail("Duplicate Roblox account for @"..item.name.."; previous targets kept");return end
+            ids[item.id]=true
+            table.insert(resolved,{id=item.id,name=item.name})
+        end
+        if not current() then return end
+        if opt.coopRole~=role then fail("Co-op role changed; previous targets kept");return end
+        local nextMembers,nextId,nextName={},0,""
+        if role=="Host" then
+            nextMembers=resolved
+            nextId,nextName=resolved[1].id,resolved[1].name
+        else
+            nextId,nextName=resolved[1].id,resolved[1].name
+        end
+        opt.coopRole,opt.coopMembers,opt.coopPeerId,opt.coopPeerName=role,nextMembers,nextId,nextName
+        local saved=pcall(function()
+            saveConfig()
+            local stored=http:JSONDecode(readfile(file))
+            assert(type(stored)=="table" and stored.coopRole==role and stored.coopPeerId==nextId and stored.coopPeerName==nextName,"Co-op roster read-back mismatch")
+            assert(type(stored.coopMembers)=="table","Co-op roster missing from saved config")
+            local expected=role=="Host" and nextMembers or {}
+            assert(#stored.coopMembers==#expected,"Co-op roster count read-back mismatch")
+            for index,item in ipairs(expected) do
+                local other=stored.coopMembers[index]
+                assert(type(other)=="table" and other.id==item.id and other.name==item.name,"Co-op roster read-back mismatch")
+            end
+        end)
+        if not saved then
+            fail("Could not save co-op targets; previous targets restored")
+            return
+        end
+        if not current() then return end
+        c.applyRequest,c.resolving=nil,nil
+        trainers.coopReset()
+        local canonical=trainers.coopInputText(opt)
+        syncInput(canonical)
+        local message
+        if role=="Host" then
+            message="Host roster saved • "..trainers.coopLabel(opt)
+        else
+            message="Partner @"..nextName.." • "..nextId.." • Link lookup + Roblox friend fallback"
+        end
+        trainers.coopNote(message)
+        notify(message)
     end)
 end
 function trainers.coopBind()
@@ -6435,29 +6828,44 @@ function trainers.coopLeave(reason)
 end
 function trainers.coopReadyState(committed)
     local c=trainers.coop
+    if opt.coopRole=="Off" then return "ready" end
+    if c.resolving or c.applyRequest then return "wait","Resolving co-op roster" end
+    local targets=trainers.coopTargets()
+    if not trainers.coopConfigured() or #targets==0 then return "wait","Apply the co-op roster before raiding" end
     if player:GetAttribute("InRaid")==true and trainers.hunt.coopSnapshot then
         local packet=trainers.hunt.coopSnapshot()
         if packet then c.packet,c.packetAt=packet,os.clock() end
     end
-    if not Players:GetPlayerByUserId(opt.coopPeerId) then
+    if not trainers.coopGroupPresent(opt.coopRole,targets,Players) then
+        local missing=opt.coopRole=="Host" and "Member" or "Host"
+        for _,target in ipairs(targets) do
+            local ok,present=pcall(function() return Players:GetPlayerByUserId(target.id) end)
+            if ok and not present then missing=target.name;break end
+        end
         local endsAt=c.packet and tonumber(c.packet.endsAt)
         if endsAt and endsAt-world:GetServerTimeNow()<=3 then
-            return "leave","Partner missing near lobby timeout"
+            return "leave",missing.." missing near lobby timeout"
         end
-        return "wait","Waiting for partner in this server"
+        return "wait","Waiting for "..(opt.coopRole=="Host" and "Member @" or "Host @")..missing.." in this server"
     end
-    return trainers.coopLobbyDecision(opt.coopRole,player.UserId,opt.coopPeerId,c.packet,os.clock()-(c.packetAt or -100),world:GetServerTimeNow(),committed)
+    local age=os.clock()-(c.packetAt or -100)
+    local now=world:GetServerTimeNow()
+    if opt.coopRole=="Host" then
+        return trainers.coopGroupLobbyDecision("Host",player.UserId,targets,c.packet,age,now,committed)
+    end
+    return trainers.coopLobbyDecision("Member",player.UserId,targets[1].id,c.packet,age,now,committed)
 end
 function trainers.coopAwaitReady(refs,valid,check)
     if opt.coopRole=="Off" then return true end
     local c=trainers.coop
     local signature=trainers.coopSignature()
+    local generation=c.generation
     local deadline=os.clock()+100
     c.awaitingGate=true
     c.refs=refs
     local ok,ready=pcall(function()
         while active and not paused and valid() and check() and not inBattle() and os.clock()<deadline do
-            if signature~=trainers.coopSignature() or not trainers.coopConfigured() then break end
+            if c.generation~=generation or signature~=trainers.coopSignature() or not trainers.coopConfigured() then break end
             local decision,reason=trainers.coopReadyState(false)
             if decision=="ready" or decision=="started" then return true end
             trainers.coopNote(reason)
@@ -6470,7 +6878,7 @@ function trainers.coopAwaitReady(refs,valid,check)
     c.awaitingGate=nil
     if ok and ready then return true end
     if active and not inBattle() and not (c.packet and (c.packet.finished==true or c.packet.battling==true)) then
-        trainers.coopLeave("Co-op Ready withheld • settings, lineup, partner or lobby changed; retrying")
+        trainers.coopLeave("Co-op Ready withheld • settings, lineup, roster or lobby changed; retrying")
     end
     return false
 end
@@ -6478,7 +6886,9 @@ function trainers.coopMarkReady(refs,check)
     if opt.coopRole=="Off" then return end
     local c=trainers.coop
     c.refs,c.check,c.readySent,c.roundActive=refs,check,true,true
-    trainers.coopNote(opt.coopRole.." Ready • @"..opt.coopPeerName)
+    local names={}
+    for _,target in ipairs(trainers.coopTargets()) do table.insert(names,"@"..target.name) end
+    trainers.coopNote(opt.coopRole.." Ready • "..table.concat(names,", "))
 end
 function trainers.coopMonitor()
     local c=trainers.coop
@@ -6486,7 +6896,10 @@ function trainers.coopMonitor()
     if c.packet and (c.packet.finished==true or c.packet.battling==true) then return end
     local decision,reason=trainers.coopReadyState(c.readySent==true)
     if decision=="started" then return end
-    if not Players:GetPlayerByUserId(opt.coopPeerId) and c.readySent then decision,reason="leave","Partner disconnected before raid start" end
+    local targets=trainers.coopTargets()
+    if c.readySent and not trainers.coopGroupPresent(opt.coopRole,targets,Players) then
+        decision,reason="leave",opt.coopRole=="Host" and "Member disconnected before raid start" or "Host disconnected before raid start"
+    end
     local ok,matched=pcall(c.check)
     matched=ok and matched
     local remote=at(game:GetService("ReplicatedStorage"),"Remotes","RaidRemotes","Raid_Lineup")
@@ -6507,9 +6920,24 @@ function trainers.coopTick()
     if not active or paused then return false end
     local meteorPending=trainers.hunt.meteorPending and trainers.hunt.meteorPending()
     if not (opt.huntGiant or opt.huntRaid or opt.huntKrampus or (opt.huntDabura and meteorPending)) and player:GetAttribute("InRaid")~=true then return false end
+    if c.resolving and os.clock()-c.resolving>20 then
+        local request=c.applyRequest
+        c.generation=c.generation+1
+        c.applyRequest,c.resolving=nil,nil
+        if request and request.previous then
+            opt.coopRole,opt.coopPeerId,opt.coopPeerName=request.previous.coopRole,request.previous.coopPeerId,request.previous.coopPeerName
+            opt.coopMembers=table.clone(request.previous.coopMembers or {})
+            c.candidate=request.previousText
+            if c.inputUI then pcall(function() c.inputUI:Set(request.previousText) end) end
+        end
+    end
+    if c.resolving or c.applyRequest then
+        trainers.coopNote("Resolving co-op roster")
+        say("Co-op • "..c.message)
+        return not inBattle() and player:GetAttribute("InRaid")~=true
+    end
     if not trainers.coopConfigured() then
-        if c.resolving and os.clock()-c.resolving>20 then c.generation=c.generation+1; c.resolving=nil end
-        trainers.coopNote(c.resolving and "Resolving raid partner" or "Apply a partner username before enabling co-op hunts")
+        trainers.coopNote("Apply a Host or Member roster before enabling co-op hunts")
         say("Co-op • "..c.message)
         return not inBattle() and player:GetAttribute("InRaid")~=true
     end
@@ -6519,17 +6947,33 @@ function trainers.coopTick()
         return false
     end
     if travelling or trainers.raidDrop then return false end
-    local peer=Players:GetPlayerByUserId(opt.coopPeerId)
     if trainers.hunt.session and trainers.hunt.session.seen then return false end
+    local targets=trainers.coopTargets()
     if c.roundActive then
-        if (not peer and opt.coopRole=="Host") or (peer and (peer:GetAttribute("InBattle")==true or peer:GetAttribute("InRaid")==true)) then
-            trainers.coopNote("Waiting for partner to finish battle, catch and rewards")
-            say("Co-op • "..c.message)
-            return true
+        if opt.coopRole=="Host" then
+            if not trainers.coopGroupSettled("Host",targets,Players) then
+                local waitMessage=nil
+                for _,target in ipairs(targets) do
+                    local ok,peer=pcall(function() return Players:GetPlayerByUserId(target.id) end)
+                    if not ok or not peer then waitMessage="Waiting for @"..target.name.." to rejoin after the raid";break end
+                    local okBusy,busy=pcall(function() return peer:GetAttribute("InBattle")==true or peer:GetAttribute("InRaid")==true end)
+                    if not okBusy or busy then waitMessage="Waiting for @"..target.name.." to finish battle, catch and rewards";break end
+                end
+                trainers.coopNote(waitMessage or "Waiting for co-op group to settle")
+                say("Co-op • "..c.message)
+                return true
+            end
+        else
+            local host=targets[1] and Players:GetPlayerByUserId(targets[1].id)
+            if host and (host:GetAttribute("InBattle")==true or host:GetAttribute("InRaid")==true) then
+                trainers.coopNote("Waiting for Host to finish battle, catch and rewards")
+                say("Co-op • "..c.message)
+                return true
+            end
         end
         c.roundActive=nil
     end
-    if not peer then
+    if not trainers.coopGroupPresent(opt.coopRole,targets,Players) then
         if opt.coopRole=="Member" then
             if c.pending and os.clock()-c.pending.started>20 then c.pending=nil; c.presence="Friend lookup timed out; retrying" end
             if c.linkPending and os.clock()-c.linkPending.started>20 then c.linkPending=nil; c.linkPresence="Link lookup timed out • using friends";c.nextLink=os.clock()+8 end
@@ -6538,11 +6982,23 @@ function trainers.coopTick()
             local target,method=trainers.coopFollowChoice(c,os.clock())
             if not c.following then trainers.coopNote(target and "Host found • preparing "..method.." follow" or c.linkPresence or c.presence or "Finding Host • Link + friends") end
             if target and not c.following and os.clock()>=(c.nextFollow or 0) then trainers.coopFollow(target,method) end
-        else trainers.coopNote("Waiting for Member @"..opt.coopPeerName.." to join this server") end
+        else
+            local missing={}
+            for _,target in ipairs(targets) do
+                local ok,peer=pcall(function() return Players:GetPlayerByUserId(target.id) end)
+                if not ok or not peer then table.insert(missing,"@"..target.name) end
+            end
+            trainers.coopNote(#missing>0 and ("Waiting for "..table.concat(missing,", ").." to join this server") or "Waiting for co-op Members to join this server")
+        end
         say("Co-op • "..c.message)
         return true
     end
-    trainers.coopNote("Together in server • "..opt.coopRole.." • @"..opt.coopPeerName)
+    if opt.coopRole=="Host" and not trainers.coopGroupSettled("Host",targets,Players) then
+        trainers.coopNote("Waiting for co-op Members to finish battle, catch and rewards")
+        say("Co-op • "..c.message)
+        return true
+    end
+    trainers.coopNote("Together in server • "..trainers.coopLabel(opt))
     return false
 end
 function trainers.hopSlowReason(reason)
@@ -6687,10 +7143,9 @@ function trainers.hop(auto)
         if auto then trainers.hunt.next=trainers.hopRetry.at end
         return false
     end
-    local peer=opt.coopPeerId>0 and Players:GetPlayerByUserId(opt.coopPeerId)
-    local peerBusy=peer and (peer:GetAttribute("InRaid")==true or peer:GetAttribute("InBattle")==true)
-    if not trainers.coopHopAllowed(opt.coopRole,peer~=nil and peer~=false,peerBusy,auto) then
-        notify(opt.coopRole=="Member" and "Member follows Host; it never hops independently." or "Wait for your raid partner before hopping.")
+    local targets=trainers.coopTargets()
+    if not trainers.coopGroupHopAllowed(opt.coopRole,targets,Players,auto) then
+        notify(opt.coopRole=="Member" and "Member follows Host; it never hops independently." or "Wait for every raider to be present and free before hopping.")
         return
     end
     if travelling or inBattle() or player:GetAttribute("InRaid") then notify("Finish travel or battle first."); return end
@@ -6710,7 +7165,7 @@ function trainers.hop(auto)
                 if reason~="cancelled" then trainers.scheduleHopRetry(auto,reason) end
                 return
             end
-            trainers.collectHopCandidates(data.data,game.JobId,opt.huntVisited,os.time(),opt.coopRole=="Host" and 2 or 1,seen,ids,recent)
+            trainers.collectHopCandidates(data.data,game.JobId,opt.huntVisited,os.time(),trainers.coopRequiredSlots(opt),seen,ids,recent)
             cursor=type(data.nextPageCursor)=="string" and data.nextPageCursor or nil
             if #ids>0 or not cursor or cursor=="" then break end
         end
@@ -6723,9 +7178,7 @@ function trainers.hop(auto)
         local service=game:GetService("TeleportService")
         local function valid()
             if not active or (trainers.hopSerial or 0)~=serial then return false end
-            local buddy=opt.coopPeerId>0 and Players:GetPlayerByUserId(opt.coopPeerId)
-            local busy=buddy and (buddy:GetAttribute("InRaid")==true or buddy:GetAttribute("InBattle")==true)
-            if not trainers.coopHopAllowed(opt.coopRole,buddy~=nil and buddy~=false,busy,auto) then return false end
+            if not trainers.coopGroupHopAllowed(opt.coopRole,trainers.coopTargets(),Players,auto) then return false end
             return not auto or (opt.huntHop and not drops.watch() and not (trainers.clownBusy and trainers.clownBusy()) and not trainers.eventFight
                 and not (trainers.eventUntil and os.clock()<trainers.eventUntil) and not paused
                 and (opt.huntNote or opt.huntGiant or opt.huntRaid or opt.huntKrampus or (opt.huntDabura and trainers.hunt.meteorPending()))
@@ -7670,26 +8123,32 @@ function trainers.hunt.setup()
         H.message=message
         describe(info,message)
     end
-    trainers.coop.roleUI=page:Dropdown({Title="Co-op Raid Role",Desc="Off = solo. Host chooses servers; Member tries native Link first, then Roblox friends on failure. Enable the same bosses and save each account's own party.",Values={"Off","Host","Member"},Value=opt.coopRole,Multi=false,Callback=function(value)
+    trainers.coop.roleUI=page:Dropdown({Title="Co-op Raid Role",Desc="Off = solo. Host chooses servers for 1–7 Members; Member tries native Link first, then Roblox friends on failure. Enable the same bosses and save each account's own party.",Values={"Off","Host","Member"},Value=opt.coopRole,Multi=false,Callback=function(value)
         local role=type(value)=="table" and value[1] or value
         if role==opt.coopRole or not table.find({"Off","Host","Member"},role) then return end
-        if travelling or inBattle() or player:GetAttribute("InRaid") then
-            notify("Finish travel or raid before changing co-op role.")
-            task.defer(function() if active then trainers.coop.roleUI:Select(opt.coopRole) end end)
+        local c=trainers.coop
+        if travelling or inBattle() or player:GetAttribute("InRaid") or c.following or c.awaitingGate or c.roundActive or c.resolving or c.applyRequest or trainers.hopPending or trainers.raidDrop then
+            notify("Finish travel, raid, link-follow or name lookup before changing co-op role.")
+            task.defer(function() if active then c.roleUI:Select(opt.coopRole) end end)
             return
         end
-        opt.coopRole=role
+        local clean=trainers.coopSwitchRole(opt,role,player.UserId)
+        opt.coopRole,opt.coopPeerId,opt.coopPeerName,opt.coopMembers=clean.coopRole,clean.coopPeerId,clean.coopPeerName,clean.coopMembers
         trainers.coopReset()
-        trainers.coopNote(role=="Off" and "Co-op disabled" or role.." • apply a partner username below")
+        local text=trainers.coopInputText(opt)
+        c.candidate=text
+        if c.inputUI then pcall(function() c.inputUI:Set(text) end) end
+        saveConfig()
+        trainers.coopNote(role=="Off" and "Co-op disabled" or (role=="Host" and "Host role selected • enter 1–7 Member usernames below" or "Member role selected • enter Host username below"))
     end})
-    page:Input({Title="Raid Partner Username",Desc="Host enters Member's username. Member enters Host's username. Member uses Link Find plus friend fallback. Press Apply after editing.",Value=opt.coopPeerName,Placeholder="Roblox username, not display name",Callback=function(value)
+    trainers.coop.inputUI=page:Input({Title="Co-op Raid Usernames",Desc="Host enters 1–7 Member usernames separated by commas. Member enters exactly one Host username. Member uses Link Find plus friend fallback. Press Apply after editing.",Value=trainers.coopInputText(opt),Placeholder="Roblox username(s), not display name",Callback=function(value)
         trainers.coop.candidate=tostring(value)
     end})
-    button(page,"Apply Raid Partner","Both accounts must be Roblox friends with joins enabled. No cloud, cookies or external server required.",function()
-        trainers.coopApplyPartner(trainers.coop.candidate or opt.coopPeerName)
+    button(page,"Apply Raid Partners","All accounts must be Roblox friends with joins enabled. No cloud, cookies or external server required.",function()
+        trainers.coopApplyPartner(trainers.coop.candidate or trainers.coopInputText(opt))
     end)
-    trainers.coop.ui=trainers.statusChannel("coop",opt.coopRole=="Off" and "Co-op disabled" or (opt.coopRole.." • @"..opt.coopPeerName))
-    page:Paragraph({Title="Co-op lobby timing",Desc="Member readies after finding Host and its own lineup. Host waits for that exact Member to Ready. If the game's lobby timer gets too low, leave and retry together. Friends presence may lag by about 30 seconds; only Host enables server hopping."})
+    trainers.coop.ui=trainers.statusChannel("coop",opt.coopRole=="Off" and "Co-op disabled" or (trainers.coopLabel(opt).." • "..(opt.coopRole=="Host" and "enter 1–7 Member usernames below" or "enter Host username below")))
+    page:Paragraph({Title="Co-op lobby timing",Desc="Member readies after finding Host and its own lineup. Host waits for every configured Member to Ready. If the game's lobby timer gets too low, leave and retry together. Friends presence may lag by about 30 seconds; only Host enables server hopping."})
     trainers.coopBind()
     for _,boss in ipairs({"Dabura","Krampus","Raid","Giant"}) do
         local b=boss
@@ -8137,6 +8596,9 @@ function trainers.hunt.setup()
                 H.recheck=true
                 return false
             end
+            if opt.coopRole=="Host" or opt.coopRole=="Member" then
+                if not trainers.coopGroupPresent(opt.coopRole,trainers.coopTargets(),Players) then return false end
+            end
             return active and not paused and not opt.fly and not inBattle() and signature()==sig
         end
         local unknown=false
@@ -8240,7 +8702,9 @@ function trainers.hunt.setup()
             local function shopAllowed()
                     if not valid() or player:GetAttribute("InRaid") or (opt.huntGiant and H.due and H.due<=os.time()+10) then return false end
                     if opt.huntKrampus and H.krampusState()~="unavailable" then return false end
-                    if opt.coopRole=="Member" and not Players:GetPlayerByUserId(opt.coopPeerId) then return false end
+                    if opt.coopRole=="Host" or opt.coopRole=="Member" then
+                        if not trainers.coopGroupSettled(opt.coopRole,trainers.coopTargets(),Players) then return false end
+                    end
                     if opt.huntRaid and (not opt.raidTargets or #opt.raidTargets>0) then
                         local target,_,state=raidTarget(valid)
                         if target and trainers.raidBossAllowed(opt.raidTargets,target) then return false end
@@ -8648,6 +9112,7 @@ function trainers.pawnResumeFarm()
     if not p or not p.farmReturn then return false end
     if not trainers.pawnFarmValid(p.farmReturn) then p.farmReturn=nil;return false end
     if p.busy or travelling or paused or inBattle() or player:GetAttribute("InRaid") or recovery.running or trainers.raidDrop or trainers.hopPending then return false end
+    if (opt.coopRole=="Host" or opt.coopRole=="Member") and not trainers.coopGroupSettled(opt.coopRole,trainers.coopTargets(),Players) then return false end
     if (p.returnRetryAt or 0)>os.clock() then return true end
     travelTask(function()
         p.busy=true
@@ -8671,6 +9136,7 @@ function trainers.pawnPurchase(priorityAllowed)
     local signature=table.concat(opt.pawnItems,",").."|"..table.concat(opt.pawnRarities,",").."|"..opt.pawnMode.."|"..opt.pawnQuantity.."|"..opt.pawnReserve
     local function allowed()
         return active and not paused and opt.pawnAuto and not inBattle() and not player:GetAttribute("InRaid") and not recovery.running and not trainers.raidDrop
+            and ((opt.coopRole~="Host" and opt.coopRole~="Member") or trainers.coopGroupSettled(opt.coopRole,trainers.coopTargets(),Players))
             and signature==table.concat(opt.pawnItems,",").."|"..table.concat(opt.pawnRarities,",").."|"..opt.pawnMode.."|"..opt.pawnQuantity.."|"..opt.pawnReserve
             and priorityAllowed()
     end
@@ -8764,6 +9230,7 @@ function trainers.pawnIdle()
     if trainers.pawnResumeFarm() then return true end
     local p=trainers.pawn
     if not p or not opt.pawnAuto or p.busy or travelling or paused or recovery.running or trainers.hunt.busy or inBattle() or player:GetAttribute("InRaid") or trainers.raidDrop or trainers.hopPending then return false end
+    if (opt.coopRole=="Host" or opt.coopRole=="Member") and not trainers.coopGroupSettled(opt.coopRole,trainers.coopTargets(),Players) then return false end
     if opt.huntGiant or opt.huntRaid or opt.huntKrampus or (opt.huntDabura and trainers.hunt.meteorPending()) or drops.watch() then return false end
     if not trainers.pawnDue(opt.pawnDone,world:GetServerTimeNow()) or (tonumber(opt.pawnRetryAfter) or 0)>world:GetServerTimeNow() or #opt.pawnItems==0 or #opt.pawnRarities==0 then return false end
     travelTask(function() trainers.pawnPurchase(function() return not drops.watch() and not opt.huntGiant and not opt.huntRaid and not opt.huntKrampus and not (opt.huntDabura and trainers.hunt.meteorPending()) end) end)
@@ -8850,7 +9317,9 @@ function trainers.presentRestore(priorityAllowed)
     if home.character~=player.Character or home.farm~=opt.farm or home.npc~=trainers.on or home.area~=opt.area then state.home=nil;return true end
     local function allowed()
         return active and not paused and not opt.fly and not inBattle() and not player:GetAttribute("InRaid")
-            and not recovery.running and not trainers.raidDrop and priorityAllowed()
+            and not recovery.running and not trainers.raidDrop
+            and ((opt.coopRole~="Host" and opt.coopRole~="Member") or trainers.coopGroupSettled(opt.coopRole,trainers.coopTargets(),Players))
+            and priorityAllowed()
     end
     if not allowed() or trainers.currentRoomName() then return false end
     if not currentMap() or currentMap().Name~=home.map then
@@ -8880,7 +9349,10 @@ function trainers.presentVisit(priorityAllowed)
     local function allowed()
         if not active or paused or not opt.huntPresents or opt.fly or inBattle() or player:GetAttribute("InRaid")
             or recovery.running or trainers.raidDrop or (collecting and (not ready() or player:GetAttribute("InCutscene") or player:GetAttribute("DialogueOpen")))
-            or not priorityAllowed() then interrupted=true;return false end
+            or priorityAllowed()~=true then interrupted=true;return false end
+        if opt.coopRole=="Host" or opt.coopRole=="Member" then
+            if not trainers.coopGroupSettled(opt.coopRole,trainers.coopTargets(),Players) then interrupted=true;return false end
+        end
         return os.clock()<deadline
     end
     if not allowed() then return "interrupted" end
@@ -8966,6 +9438,7 @@ function trainers.presentIdle()
     if (not opt.huntPresents and not state.home) or paused or not active or travelling or inBattle() or player:GetAttribute("InRaid")
         or player:GetAttribute("InCutscene") or player:GetAttribute("DialogueOpen")
         or trainers.hunt.busy or trainers.hunt.session or recovery.running or recovery.pending or trainers.raidDrop or trainers.hopPending then return false end
+    if (opt.coopRole=="Host" or opt.coopRole=="Member") and not trainers.coopGroupSettled(opt.coopRole,trainers.coopTargets(),Players) then return false end
     local function allowed()
         if drops.watch()=="Note" then return false end
         local loot=trainers.eventLoot

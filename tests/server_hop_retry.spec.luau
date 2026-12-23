@@ -12,10 +12,13 @@ return function(source)
         ctx.now=ctx.now or 0;ctx.requests=0;ctx.teleports=0;ctx.cancelled=0
         local active,paused,travelling=true,ctx.paused==true,false
         local trainers={hunt={signature=function() return 'sig' end,meteorPending=function() return false end},debug=function() end,queueLoader=function() return true end}
-        local opt={coopRole=ctx.role or 'Off',coopPeerId=2,huntVisited=ctx.visited or {},huntRaid=true,huntHop=true}
+        local opt={coopRole=ctx.role or 'Off',coopPeerId=2,coopPeerName='Partner',coopMembers=ctx.members,huntVisited=ctx.visited or {},huntRaid=true,huntHop=true}
         local player={GetAttribute=function() return ctx.inRaid end}
         local peer=ctx.peer and {GetAttribute=function() return ctx.peerBusy end} or nil
-        local Players={GetPlayerByUserId=function() return peer end}
+        local Players={GetPlayerByUserId=function(_,id)
+            if ctx.peers then return ctx.peers[id] end
+            if ctx.peer and (id==2 or ctx.peerId==id) then return peer end
+        end}
         local recovery={}
         local switches={huntHop={value=true,ui={Set=function(_,value) ctx.switch=value end}}}
         local drops={watch=function() return false end}
@@ -55,7 +58,7 @@ return function(source)
             ctx.directRequests=(ctx.directRequests or 0)+1
             return ctx.requestResponse
         end
-        ]]..extract('coopHopAllowed')..'\n'..source:sub(first,last-1)..[[
+        ]]..extract('coopUsernameValid')..'\n'..extract('normalizeCoopMembers')..'\n'..extract('coopTargetList')..'\n'..extract('coopRequiredSlots')..'\n'..extract('coopGroupPresent')..'\n'..extract('coopGroupSettled')..'\n'..extract('coopGroupHopAllowed')..'\n'..extract('coopHopAllowed')..'\ntrainers.coopTargets=function() return trainers.coopTargetList(opt) end\n'..source:sub(first,last-1)..[[
         return {t=trainers,opt=opt,busy=function() return travelling end,setPaused=function(v) paused=v end,
             fail=function() ctx.failure(player,'Enum.TeleportResult.GameFull','late server full',100,{ServerInstanceId=ctx.target}) end}
     end]]))()
@@ -97,6 +100,16 @@ return function(source)
     check(not api.t.hopPending and not api.t.hopRetry and ctx.disconnected,'Cancel Hop Retry removes pending listeners and retries')
     ctx={role='Member',peer=true,pages=available()};api=factory(ctx);api.t.hop(false)
     check(ctx.requests==0 and ctx.teleports==0,'Member still cannot hop independently')
+    local function member(busy) return {GetAttribute=function(_,key) return (key=='InRaid' or key=='InBattle') and busy or nil end} end
+    local roster={{id=2,name='Alpha'},{id=3,name='Beta'},{id=4,name='Gamma'}}
+    ctx={role='Host',members=roster,peers={[2]=member(false),[3]=member(false),[4]=member(false)},pages={{data={server('only-three',3),server('room-four',4)}}}};api=factory(ctx);api.t.hop(false)
+    check(ctx.target=='room-four' and ctx.teleports==1,'multi-member Host requires free slots for itself plus every Member')
+    ctx={role='Host',members=roster,peers={[2]=member(false),[3]=member(false)},pages=available()};api=factory(ctx);api.t.hop('sig')
+    check(ctx.teleports==0 and not api.t.hopRetry,'auto hop waits until every configured Member is present')
+    ctx={role='Host',members=roster,peers={[2]=member(false),[3]=member(false)},pages={{data={server('four-free',4)}}}};api=factory(ctx);api.t.hop(false)
+    check(ctx.teleports==1 and api.t.hopPending,'manual Host hop stays available while Members are still joining')
+    ctx={role='Host',members=roster,peers={[2]=member(false),[3]=member(true),[4]=member(false)},pages={{data={server('four-free',4)}}}};api=factory(ctx);api.t.hop(false)
+    check(ctx.teleports==0 and not api.t.hopPending,'manual Host hop waits for any busy Member')
     check(api.t.hopRetryDelay(1)==1 and api.t.hopRetryDelay(2)==2 and api.t.hopRetryDelay(3)==4 and api.t.hopRetryDelay(20)==8,'ordinary retries start at one second and cap at eight seconds')
     ctx={httpError=true,requestResponse={StatusCode=200,Body=available()[1]}};api=factory(ctx);api.t.hop(false)
     check(ctx.teleports==1 and ctx.directRequests==1 and ctx.requests==0,'executor request succeeds even when HttpGet fails')

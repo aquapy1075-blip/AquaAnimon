@@ -6,7 +6,7 @@ return function(source)
         return source:sub(first,last+3)
     end
     local parts={"local trainers={}"}
-    for _,name in ipairs({"coopFriendTarget","coopLinkTarget","coopFollowChoice","coopLobbyDecision","coopHopAllowed"}) do table.insert(parts,extract(name)) end
+    for _,name in ipairs({"coopFriendTarget","coopLinkTarget","coopFollowChoice","coopLobbyDecision","coopUsernameValid","normalizeCoopMembers","parseCoopNames","coopTargetList","coopSanitizeConfig","coopRequiredSlots","coopLabel","coopInputText","coopSwitchRole","coopGroupPresent","coopGroupSettled","coopGroupHopAllowed","coopHopAllowed"}) do table.insert(parts,extract(name)) end
     table.insert(parts,"return trainers")
     local rules=assert(loadstring(table.concat(parts,"\n")))()
     local checks=0
@@ -116,8 +116,33 @@ return function(source)
         local function say(message) ctx.status=message end
         local function at(x,...) for i=1,select("#",...) do if not x then return end;x=x[select(i,...)] end;return x end
         local game={GetService=function() return ctx.rs end}
+        trainers.coopTargets=function()
+            local role,id=opt.coopRole,opt.coopPeerId
+            if (role=="Host" or role=="Member") and type(id)=="number" and id>0 then return {{id=id,name=opt.coopPeerName}} end
+            return {}
+        end
+        trainers.coopGroupPresent=function(role,targets)
+            if role=="Off" then return true end
+            if role~="Host" and role~="Member" then return false end
+            if #targets<1 then return false end
+            for _,target in ipairs(targets) do if not Players:GetPlayerByUserId(target.id) then return false end end
+            return true
+        end
+        trainers.coopGroupSettled=function(role,targets)
+            if role=="Off" then return true end
+            if not trainers.coopGroupPresent(role,targets) then return false end
+            for _,target in ipairs(targets) do
+                local p=Players:GetPlayerByUserId(target.id)
+                if p and (p:GetAttribute("InRaid")==true or p:GetAttribute("InBattle")==true) then return false end
+            end
+            return true
+        end
+        trainers.coopGroupLobbyDecision=function(role,selfId,targets,packet,age,now,committed)
+            return ctx.rules.coopLobbyDecision(role,selfId,targets[1].id,packet,age,now,committed)
+        end
+        trainers.coopLabel=function(config) return (config.coopRole or "Off").." @"..tostring(config.coopPeerName or "") end
         ]]..table.concat(runtime,"\n").."\nreturn trainers end"))()
-    local ctx={now=1000,own={},peerAttrs={},calls={},follows={},polls=0,leaves=0,opt={coopRole="Host",coopPeerId=2,coopPeerName="Partner",huntGiant=true}}
+    local ctx={rules=rules,now=1000,own={},peerAttrs={},calls={},follows={},polls=0,leaves=0,opt={coopRole="Host",coopPeerId=2,coopPeerName="Partner",huntGiant=true}}
     local peer={GetAttribute=function(_,k) return ctx.peerAttrs[k] end}
     ctx.peer=peer
     ctx.rs={Remotes={RaidRemotes={Raid_Lineup={FireServer=function(_,_,ready)
@@ -193,7 +218,7 @@ return function(source)
     check(prepare:find("trainers.coopAwaitReady",1,true)<prepare:find("Raid_Lineup:FireServer(refs,true)",1,true),"wait gate precedes Ready remote")
     check(prepare:find('Full HP/PP verification failed before raid entry',1,true)<prepare:find('local spot',1,true),'full-party preflight confirmation precedes any raid entry')
     check(source:find('opt.coopRole~="Member" and wanted==sig',1,true)~=nil,"Member does not perform independent auto-hops")
-    check(source:find('opt.coopRole=="Host" and 2 or 1',1,true)~=nil,"Host selects servers with space for both players")
+    check(source:find('trainers.coopRequiredSlots(opt)',1,true)~=nil,"Host selects servers with space for itself and every Member")
     local awaitFactory=assert(loadstring([[return function(ctx)
         local active,paused=true,false
         local opt={coopRole="Host"}

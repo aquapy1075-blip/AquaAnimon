@@ -76,7 +76,7 @@ return function(source)
     local validate=assert(loadstring([[return function(ctx)
         local active,paused,auto,serial=true,false,'sig',0
         local opt=ctx.opt
-        local trainers={hopSerial=0,coopHopAllowed=function() return true end,
+        local trainers={hopSerial=0,coopGroupHopAllowed=function() return true end,coopTargets=function() return {} end,
             hunt={signature=function() return 'sig' end,meteorPending=function() return false end},
             eventFight=ctx.fighting,eventUntil=ctx.untilTime}
         local drops={watch=function() return ctx.event end}

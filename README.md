@@ -10,7 +10,13 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.76**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.77**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Multi-member co-op raids
+
+**v2.2.77** expands co-op raids from one Host plus one Member to one Host plus up to seven Members. Host enters one to seven comma-separated Roblox usernames; each Member enters exactly one Host username. `coopMembers` stores the resolved `{id, name}` roster, while the existing `coopPeerId` / `coopPeerName` fields mirror the first Member for compatibility. Legacy single-partner configs migrate into a one-Member roster, Member configs store only their Host target, and Off clears every target. Invalid, duplicate, self or over-limit rosters fail closed on load, import and live apply; a failed lookup, save or interrupted apply restores the previous roster and input.
+
+Host waits for every configured Member to be present and settled, reserves a server slot for Host plus the whole roster when hopping, waits for every Member in the lobby before Ready, and reports the member name when a line-up or slot problem occurs. Member still tries native `Travel → Link → Find` first with the existing friend fallback and never hops independently. Scan, reveal, hop and Present guards stay paused until the full group is settled; roster or role changes are rejected during active travel, battle, raid, follow, lookup or pending hop. Existing single-partner tests and new multi-member unit/runtime tests pass, including the wrapped controller compile; a live Host plus two-Member raid remains to be verified. No personal settings are erased by the update.
 
 ## Canonical catch targets for all native variants
 

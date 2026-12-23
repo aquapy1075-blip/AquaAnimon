@@ -16,13 +16,13 @@ return function(source)
         local rs={FindFirstChild=function(_,key) return ctx.assets[key] end}
         local game={GetService=function() return rs end}
         local drops={presentSummary=function() return ctx.presents end}
-        ]]..extract('statusChannel')..'\n'..extract('formatStatusBoard')..'\n'..extract('statusRefresh')..[[
+        ]]..extract('coopUsernameValid')..'\n'..extract('normalizeCoopMembers')..'\n'..extract('coopTargetList')..'\n'..extract('coopLabel')..'\n'..extract('statusChannel')..'\n'..extract('formatStatusBoard')..'\n'..extract('statusRefresh')..[[
         trainers.statusBoard.activityUI={SetDesc=function(_,value) ctx.activity=value end}
         trainers.statusBoard.eventsUI={SetDesc=function(_,value) ctx.events=value end}
         return trainers
     end]]))()
     local function context()
-        return {now=100,status='Pawn Shop • processing stock',paused=false,opt={coopRole='Host',coopPeerName='Partner',huntKrampus=true,pawnAuto=true},
+        return {now=100,status='Pawn Shop • processing stock',paused=false,opt={coopRole='Host',coopPeerId=555,coopPeerName='Partner',huntKrampus=true,pawnAuto=true},
             recovery={},hunt={message='Checking Krampus'},coop={message='Together in server'},pawn={busy=true,message='Buying selected stock'},
             attrs={CurrentMap='Map(Christmas)'},worldAttrs={},worldObjects={},assets={},presents='Christmas Presents: 3 collectible / 11 loaded spots'}
     end
@@ -34,6 +34,12 @@ return function(source)
     t.statusRefresh()
     check(ctx.activity:find('Now: Buying selected stock',1,true)~=nil,'current active shop operation takes precedence over a stale hunt note')
     check(ctx.activity:find('Co-op: Host @Partner • Together in server',1,true)~=nil,'co-op role, partner and state share the same panel')
+    local multi=context()
+    multi.opt.coopMembers={{id=555,name='Partner'},{id=556,name='Buddy'},{id=557,name='Pal'}}
+    multi.opt.coopPeerId=555;multi.opt.coopPeerName='Partner'
+    local multiUi=factory(multi);multiUi.statusRefresh()
+    check(multi.activity:find('Co-op: Host @Partner, @Buddy, @Pal • Together in server',1,true)~=nil,'overview lists every configured Member and the shared state')
+    check(multiUi.statusBoard.snapshot.coop:find('Host @Partner, @Buddy, @Pal',1,true)~=nil,'status snapshot carries the full roster label')
     check(ctx.activity:find('Hunt note: Checking Krampus (20s ago)',1,true)~=nil,'older subsystem note is explicitly aged, not presented as a current blocker')
     check(ctx.events:find('3 collectible / 11 loaded spots',1,true)~=nil,'current gifts appear beside world and boss states')
     check(ctx.events:find('Snowfall (Route 1): not observed',1,true)~=nil,'missing replicated event is not claimed active')
