@@ -144,6 +144,14 @@ return function(source)
     t.weed={patch={Parent=true},aim=point(40,0),expires=10}
     c,velocity=sim({wild=true,map='Map3(DawnIsland)',blocked=true})
     check(velocity.VectorVelocity.Magnitude==28,'runtime Wild Surf still deliberately enters seaweed at its original speed')
+    t.submarine={leg=true,drive={aim=point(40,0),expires=10}}
+    c,velocity=sim({travelling=true,map='Map3(DawnIsland)'})
+    check(velocity.VectorVelocity.Magnitude==40,'Submarine can sail while owning manual travel')
+    c,velocity=sim({travelling=true,map='Map3(SubmarineLab)'})
+    check(velocity.VectorVelocity==vector.zero,'Submarine stops driving as soon as the destination map changes')
+    c,velocity=sim({travelling=true,map='Map3(DawnIsland)',paused=true})
+    check(velocity.VectorVelocity==vector.zero,'pause cancels Submarine movement')
+    t.submarine=nil
     local approachFactory=assert(loadstring([[return function(ctx)
         local trainers={on=true,zone='Dawn',seen={},retryNPC={},nextAt=0}
         local opt={npcChoices={Dawn={'Selected'}}}

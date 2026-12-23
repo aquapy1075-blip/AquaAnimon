@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.77",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.78",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,8 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.77",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.78",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -2739,15 +2740,36 @@ function trainers.prompt(box)
     end
     return false
 end
-function trainers.clickWater(map,water,root,point)
+function trainers.clickWater(map,water,root,point,precise)
     local cam=world.CurrentCamera
     if not cam or not supported or not virtual or not ready() or os.clock()<busyUntil then return false end
+    if precise then
+        local pt,on=cam:WorldToViewportPoint(point)
+        if not on or pt.Z<=0 then return false end
+        local pixel=Vector2.new(pt.X,pt.Y)
+        local probe=at(game:GetService("ReplicatedStorage"),"SurfWaterAt")
+        if not probe or not probe:IsA("BindableFunction") then return false end
+        local ok,hit=pcall(function() return probe:Invoke(pixel) end)
+        if not ok or typeof(hit)~="Vector3" then return false end
+        local offset=hit-root.Position
+        if Vector3.new(offset.X,0,offset.Z).Magnitude>25 or -offset.Y>25 then return false end
+        busyUntil=os.clock()+.65
+        return trainers.press(pixel,.07,"Surf")
+    end
     local params=RaycastParams.new()
     params.FilterType=Enum.RaycastFilterType.Exclude
     params.FilterDescendantsInstances={player.Character,map.Surf.ShoreWalls,map.Surf.OceanBlockers}
-    for _,dx in ipairs({0,-4,4,-8,8}) do
-        for _,dz in ipairs({-8,-11,-14}) do
-            local target=Vector3.new(root.Position.X+dx,point.Y,root.Position.Z+dz)
+    local targets={}
+    if precise then
+        table.insert(targets,point)
+    else
+        for _,dx in ipairs({0,-4,4,-8,8}) do
+            for _,dz in ipairs({-8,-11,-14}) do
+                table.insert(targets,Vector3.new(root.Position.X+dx,point.Y,root.Position.Z+dz))
+            end
+        end
+    end
+    for _,target in ipairs(targets) do
             local pt,on=cam:WorldToViewportPoint(target)
             if on and pt.Z>0 then
                 local pixel=Vector2.new(pt.X,pt.Y)
@@ -2762,13 +2784,14 @@ function trainers.clickWater(map,water,root,point)
                     if v.Active or v:IsA("GuiButton") then blocked=true; break end
                 end
                 local hit=not blocked and world:Raycast(cam.CFrame.Position,(target-cam.CFrame.Position)*1.2,params)
-                if hit and hit.Instance:IsDescendantOf(water) and (hit.Position-root.Position).Magnitude<18 then
+                local offset=hit and (hit.Position-root.Position)
+                local inRange=offset and (precise and Vector3.new(offset.X,0,offset.Z).Magnitude<=25 and -offset.Y<=25 or not precise and offset.Magnitude<18)
+                if hit and hit.Instance:IsDescendantOf(water) and inRange then
                     busyUntil=os.clock()+.65
                     local ok=trainers.press(pixel,.07,"Surf")
                 if ok then return true end
                 end
             end
-        end
     end
     return false
 end
@@ -2910,10 +2933,13 @@ function trainers.surfTravelSpeed(distance,wild)
     return math.min(limit,math.max(0,(distance-stopAt)*4))
 end
 connect(game:GetService("RunService").PreSimulation,function()
+    local submarine=trainers.submarine and trainers.submarine.drive
     local wild=trainers.wildSea()
-    local state=wild and trainers.weed or trainers.sailing
-    if not state or not state.aim or not active or paused or travelling or os.clock()>state.expires then trainers.stopSurfDrive();return end
-    if wild then
+    local state=submarine or (wild and trainers.weed or trainers.sailing)
+    if not state or not state.aim or not active or paused or (travelling and not submarine) or os.clock()>state.expires then trainers.stopSurfDrive();return end
+    if submarine then
+        if not trainers.submarine.leg or player:GetAttribute("CurrentMap")~="Map3(DawnIsland)" then trainers.stopSurfDrive();return end
+    elseif wild then
         if not state.patch or not state.patch.Parent or recovery.pending or player:GetAttribute("CurrentMap")~="Map3(DawnIsland)" then trainers.stopSurfDrive();return end
     elseif not trainers.on or not state.npc.Parent or recovery.pending or player:GetAttribute("CurrentMap")~=trainers.zone then trainers.stopSurfDrive();return end
     local c=player.Character
@@ -2923,10 +2949,12 @@ connect(game:GetService("RunService").PreSimulation,function()
     local velocity=at(root,"LinearVelocity")
     if not velocity or not at(root,"SurfAttachment") or root.Anchored or velocity.RelativeTo~=Enum.ActuatorRelativeTo.World then trainers.stopSurfDrive();return end
     trainers.surfDriven=velocity
+    if not submarine then
     if not wild and not trainers.encounterClear(root.Position,state.aim,trainers.encounterBoxes()) then
         velocity.VectorVelocity=Vector3.zero
         state.aim=nil;state.route=nil
         return
+    end
     end
     local offset=state.aim-root.Position
     local flatDelta=Vector3.new(offset.X,0,offset.Z)
@@ -4527,10 +4555,10 @@ rail.ScrollingDirection=Enum.ScrollingDirection.Y
 local groups={
  {"",{"Overview"}},
  {"Player",{"Movement","Player ESP"}},
- {"Anímon",{"Farming","Trainers","Battle","Catching","Quests & Items","Travel","Pawn Shop","Events","Arcade","Auto Roll","Boss Hunt"}},
+ {"Anímon",{"Farming","Trainers","Battle","Catching","Quests & Items","Travel","Submarine","Pawn Shop","Events","Arcade","Auto Roll","Boss Hunt"}},
  {"Preferences",{"Settings"}},
 }
-local icons={"pulse","person","eye","leaf","person","crossed","spark","bars","compass","spark","spark","keys","pulse","crossed","gear"}
+local icons={"pulse","person","eye","leaf","person","crossed","spark","bars","compass","compass","spark","spark","keys","pulse","crossed","gear"}
 local function arrange()
  local y=6
  for _,g in ipairs(groups) do
@@ -4587,6 +4615,7 @@ local sections={
  Catching={{"Catch settings",1},{"Targets",2,"Catch Area"},{"Shinies",2,"Auto Catch Shinies"}},
  ["Quests & Items"]={{"Rewards",1},{"Items",1,"Auto Collect"},{"Side quests",2,"Side Quest"}},
  Travel={{"Location",1},{"Destinations",2,"Teleport to Pawn"},{"Routes",2,"Destination"}},
+ Submarine={{"Travel",1},{"Diving",2,"Diving"},{"Diving",2,"Refresh Diving"}},
  ["Pawn Shop"]={{"Shop",1},{"Purchase",2,"Auto Buy"},{"Stock",2,"Pawn Item"},{"Limits",2,"Pawn Quantity"}},
  Movement={{"Movement",1},{"Walk speed",2,"Custom Walk Speed"}},
  Events={{"Display",1},{"Collection",2,"Auto Collect"}},
@@ -5169,6 +5198,13 @@ function drops.step(root,h)
     return true
 end
 local function stop()
+    trainers.submarine.serial+=1
+    trainers.submarine.drive=nil
+    if trainers.submarine.request then
+        local request=trainers.submarine.request
+        trainers.submarine.request=nil
+        if request.thread then pcall(task.cancel,request.thread) end
+    end
     trainers.stopSurfDrive()
     trainers.restoreFastWildIntro()
     trainers.restoreFastFlee()
@@ -5482,6 +5518,7 @@ local chat=win:Tab({Title="Battle",Icon="swords"})
 local shiny=win:Tab({Title="Catching",Icon="sparkles"})
 local story=win:Tab({Title="Quests & Items",Icon="backpack"})
 local travelPage=win:Tab({Title="Travel",Icon="map-pin"})
+trainers.submarine.page=win:Tab({Title="Submarine",Icon="ship"})
 trainers.pawnPage=win:Tab({Title="Pawn Shop",Icon="store"})
 local move=win:Tab({Title="Movement",Icon="navigation"})
 do
@@ -6222,6 +6259,181 @@ local function mapPath(destination)
     end
     return paths[destination]
 end
+-- Submarine travel owns movement only while its bounded route is running.
+function trainers.divingRemaining(data,elapsed)
+    if type(data)~="table" or data.ok~=true then return nil end
+    local freeAt,now=tonumber(data.freeAt),tonumber(data.now)
+    if not freeAt or not now or freeAt~=freeAt or now~=now or math.abs(freeAt)==math.huge or math.abs(now)==math.huge then return nil end
+    return math.max(0,math.ceil(freeAt-now-math.max(0,elapsed or 0)))
+end
+function trainers.divingText(data,elapsed)
+    local seconds=trainers.divingRemaining(data,elapsed)
+    if seconds==nil then return "Diving cooldown unavailable • refresh to retry" end
+    local free=seconds==0 and "Free dive: READY" or ("Free dive in %d:%02d:%02d"):format(seconds//3600,seconds%3600//60,seconds%60)
+    return free.."\nPaid dives available: "..math.max(0,math.floor(tonumber(data.paid) or 0))
+end
+function trainers.submarineStatus(message)
+    local s=trainers.submarine
+    s.message=message
+    say("Submarine • "..message)
+    if s.travelUI then s.travelUI:SetDesc(message) end
+end
+function trainers.refreshDiving(force)
+    local s=trainers.submarine
+    local now=os.clock()
+    if s.data and s.divingUI then
+        local age=now-s.fetchedAt
+        s.divingUI:SetDesc(age>120 and "Diving status is stale • refresh to retry" or trainers.divingText(s.data,age))
+    end
+    if s.request or (not force and now<(s.refreshAt or 0)) then return end
+    s.refreshAt=now+60
+    local remote=at(game:GetService("ReplicatedStorage"),"Remotes","SubmarineRemotes","Sub_Dive")
+    if not remote or not remote:IsA("RemoteFunction") then
+        if s.divingUI and not s.data then s.divingUI:SetDesc("Waiting for Diving status") end
+        return
+    end
+    local request={}
+    s.request=request
+    request.thread=task.spawn(function()
+        local ok,data=pcall(function() return remote:InvokeServer("status") end)
+        if not active or s.request~=request then return end
+        s.request=nil
+        if ok and trainers.divingRemaining(data,0)~=nil then
+            s.data,s.fetchedAt=data,os.clock()
+            if s.divingUI then s.divingUI:SetDesc(trainers.divingText(data,0)) end
+        elseif s.divingUI then
+            s.divingUI:SetDesc("Diving cooldown unavailable • refresh to retry")
+        end
+    end)
+    task.delay(12,function()
+        if s.request~=request then return end
+        s.request=nil
+        pcall(task.cancel,request.thread)
+        if active and s.divingUI then s.divingUI:SetDesc("Diving status timed out • refresh to retry") end
+    end)
+end
+function trainers.submarineWater(map,position)
+    local water=at(map,"Surf","OceanWater")
+    if not water then return nil end
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances={player.Character,at(map,"Surf","ShoreWalls"),at(map,"Surf","OceanBlockers")}
+    params.RespectCanCollide=false
+    -- This open-water point was confirmed by the player's native Surf at this shore.
+    local known=world:Raycast(Vector3.new(-3097.37,40,-1418.71),Vector3.new(0,-60,0),params)
+    if known and known.Instance:IsDescendantOf(water) and flat(position,known.Position)<=25 then return water,known.Position end
+    local best,distance
+    for radius=4,24,4 do
+        for i=0,15 do
+            local angle=i*math.pi/8
+            local point=position+Vector3.new(math.cos(angle)*radius,0,math.sin(angle)*radius)
+            local hit=world:Raycast(Vector3.new(point.X,position.Y+8,point.Z),Vector3.new(0,-60,0),params)
+            if hit and hit.Instance:IsDescendantOf(water) and position.Y-hit.Position.Y<=25 then
+                local cost=(hit.Position-position).Magnitude
+                if not distance or cost<distance then best,distance=hit.Position,cost end
+            end
+        end
+    end
+    return water,best
+end
+function trainers.submarineLeg(keepGoing)
+    local s=trainers.submarine
+    local token=s.serial
+    local character=player.Character
+    local deadline=os.clock()+100
+    local function valid()
+        return active and not paused and s.serial==token and player.Character==character and not inBattle()
+            and not player:GetAttribute("InRaid") and (not keepGoing or keepGoing()) and os.clock()<deadline
+    end
+    local function waitFor(predicate,seconds,message)
+        local untilTime=os.clock()+seconds
+        while valid() and os.clock()<untilTime do
+            if predicate() then return true end
+            trainers.submarineStatus(message)
+            task.wait(.15)
+        end
+        return false
+    end
+    s.leg=true
+    local menuVisible=menuFrame and menuFrame.Visible
+    if menuFrame then menuFrame.Visible=false end
+    local ok,result=pcall(function()
+        local map=currentMap()
+        if not map or map.Name~="Map3(DawnIsland)" then return false end
+        local gate=at(map,"Surf","ToSubmarineLab")
+        if not gate or not gate:IsA("BasePart") then trainers.submarineStatus("Waiting for the black gate to load");return false end
+        if not character:GetAttribute("Surfing") then
+            if not waitFor(function()
+                local root,h=rig()
+                return root and h and h.Health>0 and h.WalkSpeed>0 and not root.Anchored and not player:GetAttribute("InCutscene")
+            end,15,"Waiting for Dawn Island") then return false end
+            local root=rig()
+            character:PivotTo(CFrame.new(-3109,32,-1427))
+            root.AssemblyLinearVelocity=Vector3.zero
+            root.AssemblyAngularVelocity=Vector3.zero
+            task.wait(1.2)
+            if not valid() then return false end
+            local water,point=trainers.submarineWater(map,root.Position)
+            if not point then trainers.submarineStatus("No nearby water found at the submarine shore");return false end
+            local clicked,nextClick=false,0
+            if not waitFor(function()
+                if character:GetAttribute("Surfing")==true and not player:GetAttribute("InCutscene") then return true end
+                local box=at(mainUI("ConfirmBox_Ui"),"Box")
+                local q=at(box,"QuestionPanel","Question") or (box and box:FindFirstChild("Question",true))
+                if visible(q) and q:IsA("TextLabel") and q.Text:upper():match("^%s*SURF%s*%?%s*$") then
+                    local function allowed() return valid() and visible(q) and q.Text:upper():match("^%s*SURF%s*%?%s*$")~=nil end
+                    click(at(box,"YesButton"),allowed)
+                elseif not visible(box) then
+                    local bubble=at(pg,"World","DialogueBubble","Bubble")
+                    if visible(bubble) then
+                        local close=at(game:GetService("ReplicatedStorage"),"Dialogue_ForceClose")
+                        if close and close:IsA("BindableEvent") then close:Fire() else trainers.continueText(bubble) end
+                    elseif not player:GetAttribute("InCutscene") and os.clock()>=nextClick then
+                        nextClick=os.clock()+5
+                        clicked=trainers.clickWater(map,water,root,point,true) or clicked
+                    end
+                end
+                return false
+            end,45,"Clicking nearby water and confirming SURF?") then
+                trainers.submarineStatus(clicked and "Surf not confirmed • retry" or "Water click blocked • keep nearby water visible, then retry")
+                return false
+            end
+        end
+        -- Arm the native region gate from outside, then sail through its centre.
+        local root=rig()
+        local localPoint=gate.CFrame:PointToObjectSpace(root.Position)
+        local axis=math.abs(localPoint.X)/(gate.Size.X/2)>math.abs(localPoint.Z)/(gate.Size.Z/2) and "X" or "Z"
+        local sign=localPoint[axis]>=0 and 1 or -1
+        local offset=axis=="X" and Vector3.new(sign*(gate.Size.X/2+10),0,0) or Vector3.new(0,0,sign*(gate.Size.Z/2+10))
+        local outside=gate.CFrame:PointToWorldSpace(offset)
+        for index,aim in ipairs({outside,gate.Position}) do
+            local reached=waitFor(function()
+                if player:GetAttribute("CurrentMap")=="Map3(SubmarineLab)" then return true end
+                local r=rig()
+                if not r or not character:GetAttribute("Surfing") then s.drive=nil;return false end
+                s.drive={aim=aim,expires=os.clock()+.5}
+                return flat(r.Position,aim)<2.5
+            end,30,index==1 and "Surfing outside the black gate" or "Entering the submarine black gate")
+            s.drive=nil
+            trainers.stopSurfDrive()
+            if not reached then return false end
+            if index==1 then task.wait(.5) end
+        end
+        return waitFor(function()
+            return player:GetAttribute("CurrentMap")=="Map3(SubmarineLab)" and currentMap()~=nil and not player:GetAttribute("InCutscene")
+        end,25,"Waiting for Submarine Lab")
+    end)
+    s.drive,s.leg=nil,nil
+    if active and menuFrame then menuFrame.Visible=menuVisible end
+    trainers.stopSurfDrive()
+    if not ok then trainers.debug("Submarine","travel",tostring(result),true) end
+    if not ok or result~=true then
+        trainers.submarineStatus(valid() and "Travel stopped • check Surf or the gate, then retry" or "Travel cancelled or timed out")
+        return false
+    end
+    trainers.submarineStatus("Arrived at Submarine Lab")
+    return true
+end
 local function healDoor(map)
     local saved=opt.healLocations[map.Name]
     local reference=map.Name=="Map2(Shibuya)" and Vector3.new(-13.53,.397,-68.32)
@@ -6258,6 +6470,10 @@ local function followMaps(path,dest,zone,heal,keepGoing)
     local lastGate
     for i=1,#path+1 do
         local leg=path[i]
+        if leg and leg.from=="Map3(DawnIsland)" and leg.to=="Map3(SubmarineLab)" then
+            if not trainers.submarineLeg(keepGoing) then return false end
+            continue
+        end
         local expected=leg and leg.from or dest
         local gate=leg and leg.path[#leg.path]
         local outbound=gate=="Conductor"
@@ -9782,6 +9998,58 @@ connect(Run.RenderStepped,function()
     local ok,err=pcall(karoo.tick)
     if not ok then karoo.on=false; warn(tostring(err)); notify("Karoo Run stopped after an error") end
 end)
+function trainers.submarineGo()
+    local s=trainers.submarine
+    if travelling or s.running or recovery.running or trainers.hunt.busy or trainers.hopPending then notify("Finish or cancel the current travel first.");return end
+    if inBattle() or player:GetAttribute("InRaid") then notify("Finish battle before travelling.");return end
+    local root,h=rig()
+    if not root or not h or h.Health<=0 or root.Anchored or player:GetAttribute("InCutscene") then notify("Wait for the character to be ready.");return end
+    local dest="Map3(SubmarineLab)"
+    local path=mapPath(dest)
+    if not path then notify("No route to Submarine Lab from here.");return end
+    if player:GetAttribute("CurrentMap")==dest then trainers.submarineStatus("Already at Submarine Lab");trainers.refreshDiving(true);return end
+    if paused then pause() end
+    s.serial+=1
+    local token=s.serial
+    s.running=true
+    local wasFlying=opt.fly
+    opt.fly=false
+    if trainers.cancelHop then trainers.cancelHop(true) end
+    trainers.submarineStatus("Travelling to Dawn Island first")
+    travelTask(function()
+        local ok,result=pcall(followMaps,path,dest,"Submarine Lab",false,function() return s.serial==token end)
+        s.running,s.drive=nil,nil
+        trainers.stopSurfDrive()
+        opt.fly=wasFlying
+        if active then
+            if not paused then pause() end
+            if ok and result==true and player:GetAttribute("CurrentMap")==dest then
+                trainers.submarineStatus("Arrived at Submarine Lab • F8 resumes automation")
+                trainers.refreshDiving(true)
+            elseif not ok then
+                warn(tostring(result))
+                trainers.submarineStatus("Travel interrupted • retry when ready")
+            else
+                trainers.submarineStatus("Travel stopped • retry when ready")
+            end
+        end
+    end)
+end
+do
+    local s=trainers.submarine
+    button(s.page,"Teleport to Submarine","Dawn Island → shore → Surf → black gate. Pauses automation on arrival; F8 resumes.",trainers.submarineGo)
+    button(s.page,"Cancel Submarine Travel","Stop the route and pause automation.",function()
+        if not s.running and not s.leg then return end
+        s.serial+=1
+        s.drive=nil
+        trainers.stopSurfDrive()
+        if not paused then pause() end
+        trainers.submarineStatus("Travel cancelled")
+    end)
+    s.travelUI=s.page:Paragraph({Title="Travel status",Desc=s.message})
+    s.divingUI=s.page:Paragraph({Title="Diving cooldown",Desc="Checking free dive cooldown"})
+    button(s.page,"Refresh Diving Cooldown","Refresh the server's remaining free dive time.",function() trainers.refreshDiving(true) end)
+end
 -- Travel is independent of the encounter models streamed into this client.
 local destinations={
     ["Route 1"]="Map1(TimberTown)",
@@ -9804,6 +10072,7 @@ travelPage:Dropdown({Title="Destination",Values=routeOptions,Value=routeDestinat
     routeDestination=type(v)=="table" and v[1] or v
 end})
 button(travelPage,"Teleport to Area","Wait for each map to load before continuing.",function()
+    if routeDestination=="Submarine Lab" then trainers.submarineGo();return end
     if travelling then notify("Travelling"); return end
     if inBattle() or player:GetAttribute("InRaid") then notify("Finish battle before travelling."); return end
     local root,h=rig()
@@ -11083,6 +11352,7 @@ local function update()
         return
     end
     trainers.playMiss=0
+    if trainers.submarine.running or trainers.submarine.leg then return end
     if trainers.hopTick() then return end
     if recovery.running then return end
     if trainers.pawn and trainers.pawn.busy then return end
@@ -11366,6 +11636,8 @@ connect(Run.Heartbeat,function()
         trainers.statusBoard.nextAt=now+.5
         local ok,err=pcall(trainers.statusRefresh)
         if not ok then trainers.debug("Status","refresh",tostring(err)) end
+        local divingOK,divingErr=pcall(trainers.refreshDiving,false)
+        if not divingOK then trainers.debug("Submarine","status",tostring(divingErr)) end
     end
     if active and loaded and now-(trainers.savedAt or 0)>=5 then
         trainers.savedAt=now
@@ -11409,5 +11681,5 @@ connect(Run.Heartbeat,function()
     running=false
 end)
 env.AquaAnimonBoot=nil
-print("[Aqua] "..trainers.version.." • 15 tabs ready • Overview",opt.zone,table.concat(species(opt.zone),", "),table.concat(picks(),", "))
+print("[Aqua] "..trainers.version.." • 16 tabs ready • Overview",opt.zone,table.concat(species(opt.zone),", "),table.concat(picks(),", "))
 
