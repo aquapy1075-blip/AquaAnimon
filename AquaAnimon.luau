@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.86",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.87",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.86",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.87",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -1692,6 +1692,11 @@ local function autoSwap()
             recovery.pp=nil
             recovery.swap=false
         end
+        local session=trainers.hunt.session
+        if session and session.pendingSlot then
+            session.activeSlot,session.pendingSlot=session.pendingSlot,nil
+            trainers.pendingMove=nil
+        end
         if chosenSwap then
             trainers.pendingMove=nil
             recovery.swap=false
@@ -1709,7 +1714,13 @@ local function autoSwap()
         or (not trainers.on and (recovery.swap or (opt.farm and fainted)))) then return true end
     if chosenSwap and chosenSwap.Parent==view and chosenSwap:GetAttribute("Fainted")==false and os.clock()-swapAt<5 then
         if os.clock()-swapAt>1 and os.clock()-swapAt<5 and chosenSwap:GetAttribute("Fainted")==false then
-            if click(at(view,"Swap"),nil,true) then swapAt=os.clock()+1; if recovery.pp then recovery.pp.submitted=true end end
+            local slot=tonumber(chosenSwap:GetAttribute("SwapIndex"))
+            local session=trainers.hunt.session
+            if click(at(view,"Swap"),nil,true) then
+                swapAt=os.clock()+1
+                if recovery.pp then recovery.pp.submitted=true end
+                if session and session==trainers.hunt.session then session.pendingSlot=slot end
+            end
         end
         return true
     end
@@ -8908,14 +8919,14 @@ function trainers.hunt.setup()
         if not open() or not check() then return "Lineup changed - Ready withheld" end
         if not trainers.coopAwaitReady(refs,open,check) then return "Co-op partner not ready - retrying lobby" end
         if not open() or not check() then return "Lineup changed after co-op wait - Ready withheld" end
-        H.session={boss=b,round=H.meteorRound,profile=profile,profileKey=profileKey,steps={},start=os.clock()}
+        H.session={boss=b,round=H.meteorRound,profile=profile,profileKey=profileKey,steps={},activeSlot=1,start=os.clock()}
         rs.RaidRemotes.Raid_Lineup:FireServer(refs,true)
         trainers.coopMarkReady(refs,function() return open() and check() end)
         log(b.." • lineup submitted")
     end
     function H.pick(panel,list)
         local s=H.session
-        local index
+        local index,matching,count=nil,{},0
         if not s or not panel or s.macroFinished then return end
         for i,u in ipairs(s.profile.units) do
             local match=true
@@ -8926,11 +8937,28 @@ function trainers.hunt.setup()
                 if tostring(id or "")~=tostring(u.moves[j] or "") then match=false; break end
             end
             if match then
-                if index then s.moveWait="Raid • duplicate movesets";log("Duplicate movesets • cannot identify slot"); return end
+                matching[i]=true
+                count+=1
                 index=i
             end
         end
-        if not index then s.moveWait="Raid • waiting for saved moveset";log("Waiting for matching moveset"); if s.recovered then return bestMove(list) end; return end
+        if count==0 then
+            s.moveWait="Raid • waiting for saved moveset"
+            if s.recovered then return bestMove(list) end
+            return
+        end
+        if count>1 then
+            local slot=s.activeSlot
+            if not matching[slot] and recovery.activeSlot then
+                slot=recovery.activeSlot(at(battleUI(),"PlayerPanel"))
+            end
+            if not matching[slot] then
+                s.moveWait="Raid • waiting for active party slot"
+                return
+            end
+            index=slot
+        end
+        s.activeSlot=index
         s.moveWait=nil
         local u=s.profile.units[index]
         if not u.order then

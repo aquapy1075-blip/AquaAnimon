@@ -100,7 +100,7 @@ return function(source)
         local soften={swap=function() return false end}
         local os={clock=function() return ctx.now or 0 end}
         local function at(x,...) for i=1,select('#',...) do x=x and x[select(i,...)];end;return x end
-        local function visible(x) return x~=nil end
+        local function visible(x) return x~=nil and not ctx.closed end
         local function usable(x) return x~=nil end
         local function battleUI() return {} end
         local function say(message) ctx.status=message end
@@ -118,6 +118,22 @@ return function(source)
     check(ctx.selected==2,'macro switch chooses the next party index, not first visible card')
     ctx.now=2;swap.run()
     check(ctx.submitted and swap.recovery.pp.submitted,'selected next unit is confirmed through the existing Swap button')
+    check(swap.session.pendingSlot==2 and not swap.session.activeSlot,'do not switch macro while the swap UI is still open')
+    ctx.closed=true;swap.run()
+    check(swap.session.activeSlot==2 and not swap.session.pendingSlot,'closed swap records the real party slot instead of card position')
+    h,p,requests=factory({'1','32'})
+    h.session.profile.units[2].moves=table.clone(h.session.profile.units[1].moves)
+    h.session.activeSlot=1
+    button,sent=h.pick(p[1],{})
+    check(button==p[1].Move1,'identical movesets start with lead sequence')
+    sent();button.pp-=1;h.pick(p[1],{})
+    h.session.activeSlot=swap.session.activeSlot
+    button,sent=h.pick(p[1],{})
+    check(button==p[1].Move3,'second teammate uses its own sequence even with identical buttons and moves')
+    sent();button.pp-=1
+    check(h.pick(p[1],{})==p[1].Move2 and h.session.steps[1].done,'PP confirmation advances only the second sequence')
+    h.session.activeSlot=nil
+    check(not h.pick(p[1],{}),'ambiguous resumed raid never guesses a macro')
     ctx={from=1,cards={[1]={slot=1},[2]={slot=2,fainted=true},[3]={slot=4},[4]={slot=3}},steps={[3]={done=true}}}
     swap=swapFactory(ctx);swap.run()
     check(ctx.selected==4,'skip fainted and already-completed units')
