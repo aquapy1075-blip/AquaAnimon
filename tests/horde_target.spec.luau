@@ -17,6 +17,7 @@ return function(source)
         local code=[[
             return function(ctx)
             local opt=ctx.opt
+            local trainers=ctx.trainers or {}
             local function at(x,...)
                 for i=1,select('#',...) do
                     if type(x)~='table' then return nil end
@@ -102,6 +103,11 @@ return function(source)
     check(build(c5).groupRarity(nil)=='shiny','shiny horde member is detected')
     local c6=ctxFor({{model=model('Pirate Hunter')}})
     check(build(c6).groupRarity(nil)=='unknown','single remaining horde member is not confirmed normal')
+    local festive=ctxFor({{model=model('Festive Ice Mage',{ScoutSpecies=242})},{model=model('Pirate Hunter')}},{'Ice Mage'})
+    festive.trainers={shinyNamesById={[242]='Ice Mage'},catchNameAliases={['Festive Ice Mage']='Ice Mage'}}
+    check(build(festive).selectedInGroup(),'actual HordeFx member uses canonical species ID for a festive catch target')
+    festive.fx=fx({{model=model('Festive Ice Mage')},{model=model('Pirate Hunter')}})
+    check(build(festive).selectedInGroup(),'horde alias protects a festive target while its species ID is missing')
 
     -- The production horde guard no longer scans arbitrary workspace owners.
     check(source:find('local function selectedInGroup()\n    local models=hordeModels()',1,true)~=nil,'selectedInGroup reads HordeFx members')

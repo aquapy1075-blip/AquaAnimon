@@ -96,6 +96,7 @@ return function(source)
     local selected=extract('selected','local function ')
     local pick=assert(loadstring([[return function(ctx)
         local opt,player=ctx.opt,ctx.player
+        local trainers={}
         local function picks() return {} end
         ]]..selected..'\nreturn selected(ctx.mon) end'))()
     local ctx={opt={huntClown=true},kind='wild',map='Map3(BigTop)',species=209}

@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.75",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.76",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.75",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.76",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
 trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
@@ -862,12 +862,17 @@ local function selected(m)
         and tostring(player:GetAttribute("BattleKind")):lower()=="wild"
         and m:GetAttribute("ScoutSpecies")==209 then return true end
     local name=m.Name:gsub("%s*%(Shiny%)$","")
+    local id=tonumber(m:GetAttribute("ScoutSpecies"))
+    name=(trainers.shinyNamesById and trainers.shinyNamesById[id])
+        or (trainers.catchNameAliases and trainers.catchNameAliases[name]) or name
     return table.find(picks(),name)~=nil
 end
 function trainers.shinySpeciesName(enemy)
     if not enemy then return nil end
     local id=tonumber(enemy:GetAttribute("ScoutSpecies"))
-    return (trainers.shinyNamesById and trainers.shinyNamesById[id]) or enemy.Name:gsub("%s*%(Shiny%)$","")
+    local name=enemy.Name:gsub("%s*%(Shiny%)$","")
+    return (trainers.shinyNamesById and trainers.shinyNamesById[id])
+        or (trainers.catchNameAliases and trainers.catchNameAliases[name]) or name
 end
 function trainers.shinyCatchAllowed(enemy)
     if not opt.shinyFilter then return true end
@@ -3456,10 +3461,10 @@ chooseSoftMove=function(b,panel,e,moves,s,hp,max,guard)
     if now-s.since<.55 then return true end
     local data=require(at(game:GetService("ReplicatedStorage"),"Data","AnimonData"))
     local species=data.Anidex[tonumber(e:GetAttribute("ScoutSpecies")) or -1]
-    if not species or species.name~=e.Name then
-        species=nil
+    if not species then
+        local name=trainers.shinySpeciesName(e)
         for _,v in pairs(data.Anidex) do
-            if type(v)=="table" and v.name==e.Name then species=v; break end
+            if type(v)=="table" and v.name==name then species=v; break end
         end
     end
     local goal=math.max(1,math.floor(max*opt.catchHP/100))
@@ -5695,7 +5700,7 @@ local unitPicker
 watchCatch=function(enemy)
     if watched[enemy] then return end
     local zone=opt.zone
-    local name=enemy.Name:gsub("%s*%(Shiny%)$","")
+    local name=trainers.shinySpeciesName(enemy)
     local function confirmed()
         if not active or not enemy:GetAttribute("BattleCaught") then return end
         if not opt.catchOnce then return end
@@ -5831,10 +5836,14 @@ toggle(shiny,"Catch Selected Shinies Only","shinyFilter","Filter all automatic s
 do
     local names,seen={},{}
     trainers.shinyNamesById={}
+    trainers.catchNameAliases={}
     local dex=require(game:GetService("ReplicatedStorage").Data.AnimonData).Anidex
     for id,entry in pairs(dex) do
         if type(entry)=="table" and type(entry.name)=="string" then
             trainers.shinyNamesById[id]=entry.name
+            trainers.catchNameAliases[entry.name]=entry.name
+            if type(entry.model)=="string" then trainers.catchNameAliases[entry.model]=entry.name end
+            if type(entry.variantName)=="string" then trainers.catchNameAliases[entry.variantName]=entry.name end
             if not seen[entry.name] then seen[entry.name]=true;table.insert(names,entry.name) end
         end
     end

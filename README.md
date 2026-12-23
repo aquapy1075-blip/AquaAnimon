@@ -10,7 +10,15 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.75**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.76**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Canonical catch targets for all native variants
+
+**v2.2.76** fixes selected variants being attacked despite Weaken being off: native species 242 is named **Ice Mage** in Anidex but its model is **Festive Ice Mage**, so the former direct model-name comparison missed it. Target matching now prefers `ScoutSpecies` → canonical Anidex name. Before that attribute replicates, exact native `model`/`variantName` aliases map to the same canonical choice; arbitrary prefixes are not stripped. The shared target check protects the catch branch, late attack guard, wild-mode flee guard and native horde members. Catch Once also removes the canonical saved selection only after native catch confirmation. Weaken's species lookup retains authoritative IDs instead of discarding a record because its display/model name differs; this release does not remove Weaken's existing critical-hit risk.
+
+A read-only audit ran the updated production name/index/attack/flee helpers against **all 186 native Anidex entries**, including **22 differing model names**. All **5,328 checks** passed across native names, model/variant aliases, normal/Shiny suffixes, with/without replicated IDs, empty selections and selected-target protection. Examples beyond Festive Ice Mage include Corrupted Tyrant V2–V4, Big Purple, Dr. Stone and other Festive forms. This validates recognition and guards, not a live successful capture of every species or a guarantee against every gameplay failure. Offline regressions include the actual catch branch with Weaken off, exhausted balls, Catch Once and HordeFx variant membership. Per-area selections, ball ordering, shiny filters, Signature behavior, profiles and private settings are unchanged. Keep **Weaken Before Catch off** when no attacks are wanted.
+
+`tests/build_catch_audit.ps1` generates a bounded, read-only diagnostic from the current production helpers for repeat auditing against the game's replicated Anidex. It uses isolated option/model doubles and does not battle, throw balls, move the character or modify the running controller.
 
 ## Present landing validation
 
