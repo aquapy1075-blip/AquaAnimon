@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.84",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.85",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.84",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.85",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -958,10 +958,11 @@ function trainers.debug(group,key,msg,failed)
     local line="[Aqua]["..group.."] "..msg
     if failed then warn(line) else print(line) end
 end
-function trainers.signalClick(btn,guard,battleAction)
+function trainers.signalClick(btn,guard,battleAction,alternate)
     if type(getconnections)~="function" or not usable(btn) then return false end
     local fired,seen=false,{}
-    for _,signal in ipairs({btn.Activated,btn.MouseButton1Click}) do
+    local signals=alternate and {btn.MouseButton1Click,btn.Activated} or {btn.Activated,btn.MouseButton1Click}
+    for _,signal in ipairs(signals) do
         local ok,list=pcall(getconnections,signal)
         if ok and type(list)=="table" then
             for _,c in ipairs(list) do
@@ -1054,12 +1055,27 @@ local function clickable(btn,x,y)
 end
 local clickPoints={{.5,.5}}
 local wideClickPoints={{.5,.5},{.25,.5},{.75,.5},{.12,.5},{.88,.5},{.5,.25},{.5,.75},{.25,.75},{.75,.75},{.35,.35},{.65,.35}}
-local function click(btn,guard,battleAction)
+local function click(btn,guard,battleAction,pp)
     if not btn or not ready() or os.clock()<busyUntil then return false end
     if not usable(btn) then return false end
     local wide=btn.Name:match("^Move%d$") or btn.Name=="Fight" or btn.Name=="Hit" or btn.Name=="Swap" or btn.Name=="YesButton" or btn.Name=="NoButton" or btn.Name=="PlayButton" or btn.Name=="PlayHit" or btn.Name=="Exit" or btn.Name:lower():find("continue") or btn.Name=="MenuClickCatcher"
+    local attempt=1
+    if pp and UIS.TouchEnabled then
+        if guard and not guard() then return false end
+        local prev=trainers.pendingMove
+        local now=os.clock()
+        if prev and prev.btn==btn and prev.pp==pp and prev.id==btn:GetAttribute("MoveId") and now-prev.at<6 then
+            if now-prev.at<1 then return false end
+            attempt=prev.attempt%4+1
+        end
+        trainers.pendingMove={btn=btn,id=btn:GetAttribute("MoveId"),pp=pp,at=now,attempt=attempt}
+        if attempt>1 then say("Move not confirmed • retry "..attempt.." • "..btn.Name) end
+        if attempt==3 and type(firesignal)=="function" then
+            if pcall(firesignal,btn.MouseButton1Click) then busyUntil=now+.3;return true end
+        end
+    end
     local function fallback()
-        local ok,handled=pcall(trainers.signalClick,btn,guard,battleAction)
+        local ok,handled=pcall(trainers.signalClick,btn,guard,battleAction,attempt==2)
         if ok and handled then
             busyUntil=os.clock()+((opt.fastBattle and inBattle()) and .22 or .9)
             return true
@@ -1067,7 +1083,7 @@ local function click(btn,guard,battleAction)
         return false
     end
     local touch=battleAction and UIS.TouchEnabled
-    if touch and fallback() then return true end
+    if touch and (attempt~=4 or not supported or not virtual) and fallback() then return true end
     if not supported or not virtual then
         if not touch and fallback() then return true end
         say("Virtual input unavailable"); return false
@@ -2247,6 +2263,7 @@ local function battleStep()
         return
     end
     local targets=dualTargets or at(b,"TargetButtons")
+    if not visible(moves) or visible(targets) then trainers.pendingMove=nil end
     if visible(targets) then
         for i=1,6 do
             local btn=at(targets,"Target"..i)
@@ -2296,7 +2313,7 @@ local function battleStep()
             return
         end
         say("Using "..tostring(move:GetAttribute("MoveId")))
-        if click(move,function() return safe() and (movePP(move) or 0)>0 end,true) and sent then sent() end
+        if click(move,function() return safe() and (movePP(move) or 0)>0 end,true,movePP(move)) and sent then sent() end
     else
         say(kind=="raid" and "Raid • waiting for next turn" or "Waiting for Fight")
         click(dualFight or at(b,"Buttons","Fight"),safe,true)

@@ -5,6 +5,8 @@ return function(source)
     end
     local run=assert(loadstring([[return function(ctx)
         local UIS={TouchEnabled=ctx.touch}
+        local os={clock=function()return ctx.now or 1 end}
+        local function say()end
         local busyUntil,supported,virtual,opt=0,true,true,{}
         local function ready()return true end
         local function usable()return true end
@@ -14,8 +16,16 @@ return function(source)
     ]]..section('function trainers.signalClick','trainers.blockedPoints={}')..section('local clickPoints=', 'local templates=')..[[
         local btn={Name="Move1",Activated=function()
             if ctx.fail then error("unsupported") end
-            ctx.sent+=1
+            if not ctx.cosmetic then ctx.sent+=1 end
         end,MouseButton1Click=function()ctx.sent+=1 end}
+        if ctx.cosmetic then
+            btn.GetAttribute=function()return 42 end
+            assert(click(btn,nil,true,10) and ctx.sent==0)
+            ctx.now=1.95
+            assert(not click(btn,nil,true,10))
+            ctx.now=2.2
+            return click(btn,nil,true,10)
+        end
         return click(btn,function()return not ctx.blocked end,true)
     end]]))()
     local c={touch=true,sent=0}
@@ -26,5 +36,7 @@ return function(source)
     assert(run(c) and c.sent==1 and not c.mouse)
     c={touch=false,sent=0}
     assert(run(c) and c.mouse and c.sent==0)
-    return {passed=4}
+    c={touch=true,sent=0,cosmetic=true}
+    assert(run(c) and c.sent==1 and not c.mouse)
+    return {passed=5}
 end
