@@ -10,7 +10,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.78**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.79**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
 
 ## Submarine
 
@@ -20,9 +20,11 @@ The script waits for the game, LocalPlayer, PlayerGui, and required replicated d
 
 ## Multi-member co-op raids
 
-**v2.2.77** expands co-op raids from one Host plus one Member to one Host plus up to seven Members. Host enters one to seven comma-separated Roblox usernames; each Member enters exactly one Host username. `coopMembers` stores the resolved `{id, name}` roster, while the existing `coopPeerId` / `coopPeerName` fields mirror the first Member for compatibility. Legacy single-partner configs migrate into a one-Member roster, Member configs store only their Host target, and Off clears every target. Invalid, duplicate, self or over-limit rosters fail closed on load, import and live apply; a failed lookup, save or interrupted apply restores the previous roster and input.
+**v2.2.79** fixes Members readying before the entire configured group has joined the raid lobby. Each account enters every other teammate's Roblox username, separated by commas. Host lists all Members; each Member lists **Host first, then all other Members**, omitting its own name. No player-count setting is needed: the group is the local account plus its configured teammates, up to eight total. Every named player must occupy a distinct lobby slot with a lineup before any Member sends Ready. Host readies after every configured Member is Ready. Outsiders cannot replace a missing named teammate; a departing teammate causes Ready to be withdrawn or the lobby to be retried.
 
-Host waits for every configured Member to be present and settled, reserves a server slot for Host plus the whole roster when hopping, waits for every Member in the lobby before Ready, and reports the member name when a line-up or slot problem occurs. Member still tries native `Travel → Link → Find` first with the existing friend fallback and never hops independently. Scan, reveal, hop and Present guards stay paused until the full group is settled; roster or role changes are rejected during active travel, battle, raid, follow, lookup or pending hop. Existing single-partner tests and new multi-member unit/runtime tests pass, including the wrapped controller compile; a live Host plus two-Member raid remains to be verified. No personal settings are erased by the update.
+For a three-player team with Host `HostUser` and Members `Alpha`, `Beta`: Host enters `Alpha, Beta`; Alpha enters `HostUser, Beta`; Beta enters `HostUser, Alpha`. Click **Apply Raid Partners** on every account. Existing Member configs containing only Host remain two-player configs until the other Members are added. Each account must configure the same group.
+
+`coopPeerId` / `coopPeerName` identify Host on a Member, and mirror the first Member on Host. `coopMembers` stores Host's Members or a Member's other Members. Load, import and live apply validate the full roster, rejecting duplicate, self and over-limit entries. Host waits for every Member to be present and settled and chooses hop servers with enough slots for the whole group. Member follows only Host via native Link with friend fallback, and waits locally when Host is present but another Member is absent. Simulated readiness tests cover three named players, outsiders, missing lineups, duplicate slots and Ready withdrawal; a live three-client raid remains unverified.
 
 ## Canonical catch targets for all native variants
 
@@ -299,17 +301,17 @@ Raid combat uses `RaidFx.active()` and excludes spectators because `InBattle` ca
 
 ## Co-op raids with native Link and friend fallback
 
-Run the same loader on both computers. No external relay is required.
+Run the same loader on every account. No external relay is required.
 
 1. Become Roblox friends and allow friends to join your experience to keep the fallback available; native Link follows the game's own availability rules.
-2. In **Boss Hunt**, choose **Co-op Raid Role → Host** on one account and **Member** on the other.
-3. Enter the other account's Roblox username, then click **Apply Raid Partner** on each computer.
+2. In **Boss Hunt**, choose **Co-op Raid Role → Host** on one account and **Member** on all others.
+3. Enter all other teammates' Roblox usernames on every account. Member puts Host first, followed by all other Members. Omit your own username and click **Apply Raid Partners**.
 4. Enable the same boss hunts and save each account's own party. For Remote Raid Pass, choose the matching Raid Loader profile.
 5. Enable **Auto Hop Server** on Host. Member follows Host instead of choosing random servers.
 
-Host waits for the partner to be in its server before hunting. In the raid lobby, Member submits its verified lineup and readies first; Host waits for that exact Member's Ready. Neither account needs to share account credentials.
+Host waits for all configured Members to be in its server before hunting. In the raid lobby, every account waits for all named teammates and their lineups; Members then Ready, followed by Host after every Member is Ready. Account credentials are not shared.
 
-Member tries native Link first and uses friend-location teleport if native lookup/join fails or times out. The fallback friend-location API has an approximately 30-second cache. A full server or unavailable join can still delay following. Host selects servers with at least two free slots, but Roblox does not reserve the second slot.
+Member tries native Link first and uses friend-location teleport if native lookup/join fails or times out. The fallback friend-location API has an approximately 30-second cache. A full server or unavailable join can still delay following. Host selects servers with enough free slots for the configured group, but Roblox does not reserve them.
 
 Lobby membership snapshots remain valid between state-change events; silence is not treated as a failed five-second heartbeat. A matched pair can finish the normal ten-second Ready countdown without an automatic leave. A missing partner still triggers a retry in the final three seconds. A battle-start event never triggers a lobby leave. Host waits for the partner's raid/catch phase to finish before auto-hopping. **Off** keeps solo behavior.
 

@@ -36,7 +36,7 @@ return function(source)
     local parsed=assert(rules.parseCoopNames(" Alpha, @Beta; gamma ","Host"))
     check(#parsed==3 and parsed[1]=="Alpha" and parsed[2]=="Beta" and parsed[3]=="gamma","Host input accepts 1-7 comma/space/semicolon separated usernames")
     check(not rules.parseCoopNames("Alpha, alpha","Host"),"duplicate usernames rejected before lookup")
-    check(not rules.parseCoopNames("Alpha, Beta","Member") and not rules.parseCoopNames("","Member"),"Member accepts exactly one Host username")
+    check(#assert(rules.parseCoopNames("Alpha, Beta","Member"))==2 and not rules.parseCoopNames("","Member"),"Member accepts Host first and other Members")
     check(not rules.parseCoopNames("","Host") and not rules.parseCoopNames("Alpha","Off"),"empty or invalid role input rejected")
     check(#assert(rules.parseCoopNames("One1, Two2, Three3, Four4, Five5, Six6, Seven7","Host"))==7,"seven Member usernames accepted")
 
@@ -54,7 +54,7 @@ return function(source)
     local emptyHost=rules.coopSanitizeConfig({coopRole="Host",coopPeerId=0,coopPeerName="",coopMembers={}},1)
     check(emptyHost.coopRole=="Host" and #emptyHost.coopMembers==0,"unconfigured Host role is allowed with an empty roster")
     local memberClean=rules.coopSanitizeConfig({coopRole="Member",coopPeerId=9,coopPeerName="HostPal",coopMembers={members[1]}},1)
-    check(memberClean.coopRole=="Member" and #memberClean.coopMembers==0 and memberClean.coopPeerId==9,"Member config never keeps a Member roster")
+    check(memberClean.coopRole=="Member" and #memberClean.coopMembers==1 and memberClean.coopPeerId==9,"Member config keeps Host and other Members")
     local invalidMember=rules.coopSanitizeConfig({coopRole="Member",coopPeerId=1,coopPeerName="Self"},1)
     check(invalidMember.coopRole=="Off" and invalidMember.coopPeerId==0,"Member self target fails closed")
     local unknown=rules.coopSanitizeConfig({coopRole="Unknown",coopPeerId=5,coopPeerName="Other"},1)
@@ -83,7 +83,7 @@ return function(source)
     local missing=lookup({[2]=player(false),[4]=player(false)})
     check(rules.coopGroupPresent("Off",{},nil)==true and rules.coopGroupPresent("Host",members,allPresent)==true,"group presence accepts complete roster")
     check(not rules.coopGroupPresent("Host",members,missing) and not rules.coopGroupPresent("Host",{{id=2,name="A"},{id=2,name="B"}},allPresent),"group presence rejects missing or duplicate IDs")
-    check(not rules.coopGroupPresent("Member",members,allPresent) and not rules.coopGroupPresent("Host",members,nil),"group presence rejects Member multi-roster and missing lookup")
+    check(rules.coopGroupPresent("Member",members,allPresent) and not rules.coopGroupPresent("Host",members,nil),"Member group presence checks all teammates and rejects missing lookup")
     check(rules.coopGroupSettled("Host",members,allPresent)==true and rules.coopGroupSettled("Off",{},nil)==true,"settled group needs all present and idle")
     check(not rules.coopGroupSettled("Host",members,oneBusy) and not rules.coopGroupSettled("Host",members,missing),"busy or missing Member keeps group unsettled")
     check(rules.coopGroupHopAllowed("Off",{},nil,true)==true,"solo hop unchanged")
@@ -186,6 +186,10 @@ return function(source)
     ctx,t,opt=applySetup();opt.coopRole="Member";opt.coopMembers={};t.coopApplyPartner("HostUser");ctx.run()
     check(opt.coopRole=="Member" and #opt.coopMembers==0 and opt.coopPeerId==10 and opt.coopPeerName=="HostUser","Member apply stores only the Host target")
     check(ctx.inputSet=="HostUser" and ctx.message:find("Partner @HostUser • 10",1,true)~=nil,"Member apply syncs input and reports Host lookup")
+
+    ctx,t,opt=applySetup();opt.coopRole="Member";opt.coopMembers={};t.coopApplyPartner("HostUser, Beta, Gamma");ctx.run()
+    check(opt.coopPeerId==10 and #opt.coopMembers==2 and opt.coopMembers[1].id==3 and opt.coopMembers[2].id==4,"Member apply stores Host separately and every other Member")
+    check(ctx.inputSet=="HostUser, Beta, Gamma" and ctx.saves==1,"Member full roster saves and reads back atomically")
 
     ctx,t,opt=applySetup{ids={alpha=2,beta=2}}
     t.coopApplyPartner("Alpha, Beta");ctx.run()
@@ -385,6 +389,12 @@ return function(source)
     rt.coop.resolving=nil
     rt.coop.applyRequest={}
     check(select(1,rt.coopReadyState(false))=="wait","Ready gate waits while apply request is in flight")
+    rt.coop.applyRequest=nil
+    ropt.coopRole="Member";ropt.coopPeerId=2;ropt.coopPeerName="Alpha";ropt.coopMembers={{id=3,name="Beta"}}
+    rctx.present[3]=nil
+    check(rt.coopTick()==true and rt.coop.message:find("@Beta",1,true)~=nil and rctx.follows==0,"Member waits for other named Member without following a Host already in this server")
+    rctx.present[3]=player(false)
+    check(rt.coopTick()==false,"Member can enter a lobby once all named teammates are in this server")
 
     -- Status, load migration and hop wiring.
     local envStart=assert(source:find('env.AquaAnimonStatus=function()',1,true))
