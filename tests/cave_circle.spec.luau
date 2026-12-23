@@ -22,6 +22,10 @@ return function(source)
         local function flat(a,b)return vector.magnitude((a-b)*vector.create(1,0,1)) end
         local goal,serial,route,planning,issued,lastPos,lastProgress=nil,0
         local function halt()goal=nil;ctx.goal=nil end
+        local function go(_,_,target,failed)
+            ctx.path=target
+            if ctx.fail then failed();halt() else goal=target end
+        end
         local function say()end
         local function drivePath()ctx.goal=goal end
         ]]..body..[[
@@ -48,6 +52,13 @@ return function(source)
     ctx.blocked=true
     ctx.pos=ctx.goal+vector.create(0,3,0)
     tick()
-    assert(not ctx.goal,'stop when all routes blocked')
-    return {passed=12}
+    assert(ctx.path and not ctx.goal,'blocked straight legs request a path instead of direct movement')
+    local previous=ctx.path
+    ctx.time+=3;ctx.fail=true
+    tick()
+    assert(ctx.path~=previous and not ctx.goal,'timeout rotates candidates and failed path stops safely')
+    ctx.blocked=false;ctx.time+=.5
+    tick()
+    assert(ctx.goal,'movement resumes when a direction clears')
+    return {passed=14}
 end

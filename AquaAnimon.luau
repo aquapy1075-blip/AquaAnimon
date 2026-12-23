@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.81",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.82",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.81",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.82",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -3242,6 +3242,14 @@ function trainers.caveStep(root,h)
     end
     state.attempts=0
     state.confirmed=player.Character:GetPivot()
+    if state.patch==patch and state.detour and goal==state.detour then
+        if flat(pos,state.detour)>2 and now<state.detourUntil then
+            say("Wild • cave detour • "..opt.area)
+            return
+        end
+        halt()
+    end
+    state.detour=nil
     if state.patch~=patch or not goal or goal~=state.aim then
         state.patch,state.aim,state.angle=patch,nil,math.atan2(rel.Z,rel.X)
         state.direction,state.scale=1,1
@@ -3262,15 +3270,19 @@ function trainers.caveStep(root,h)
     end
     if not state.aim then
         if now<(state.retryAt or 0) then return end
+        local fallback
         local function clear(target)
             if not target or flat(pos,target)<=reach or math.abs(target.Y-center.Y)>3 then return false end
+            fallback=fallback or target
             local delta=target+Vector3.new(0,pos.Y-center.Y,0)-pos
             return not world:Blockcast(CFrame.new(pos),Vector3.new(3,3,3),delta,params)
         end
-        for attempt=1,4 do
+        local phase=state.phase or 0
+        for attempt=1,16 do
             local direction=attempt%2==1 and state.direction or -state.direction
-            local scale=attempt<=2 and state.scale or math.max(.5,state.scale*.55)
-            local angle=state.angle+direction*math.pi/4
+            local scale=attempt<=8 and state.scale or math.max(.5,state.scale*.55)
+            local angle=state.angle+phase+direction*(math.floor((attempt-1)%8/2)+1)*math.pi/4
+            if attempt%8==0 then angle=state.angle+phase end
             local target=ground(Vector3.new(math.cos(angle),0,math.sin(angle))*radius*scale)
             if clear(target) then
                 state.angle,state.direction,state.scale,state.aim=angle,direction,scale,target
@@ -3280,10 +3292,18 @@ function trainers.caveStep(root,h)
         if not state.aim and clear(center) then state.aim=center end
         if not state.aim then
             halt()
+            state.phase=(phase+math.pi/8)%(2*math.pi)
             state.retryAt=now+.4
+            if fallback then
+                state.detour,state.detourUntil=fallback,now+2.5
+                say("Wild • finding cave route • "..opt.area)
+                go(root,h,fallback,function() state.detour=nil end)
+                return
+            end
             say("Wild • checking clear ground • "..opt.area)
             return
         end
+        state.phase=nil
         state.best,state.progress=flat(pos,state.aim),now
         -- Switch directly between checked legs without stopping to compute a path.
         serial+=1
