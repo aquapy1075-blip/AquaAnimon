@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.80",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.81",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.80",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.81",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -3223,7 +3223,7 @@ function trainers.caveStep(root,h)
     end
     local center=ground(Vector3.zero)
     if not center then halt(); say("Waiting for ground • "..opt.area); return end
-    local radius=math.min(opt.range,math.max(5,math.max(size.X,size.Z)*.32))
+    local radius=math.min(opt.range,12,math.min(size.X,size.Z)*.32)
     local rel=cf:PointToObjectSpace(pos)
     if math.abs(rel.X)>size.X*.5 or math.abs(rel.Z)>size.Z*.5 or math.abs(center.Y-pos.Y)>10 then
         halt()
@@ -3242,14 +3242,56 @@ function trainers.caveStep(root,h)
     end
     state.attempts=0
     state.confirmed=player.Character:GetPivot()
-    if not state.aim or flat(pos,state.aim)<2.5 or now>state.deadline then
-        state.sign=-(state.sign or 1)
-        local offset=(size.X>=size.Z and Vector3.new(1,0,0) or Vector3.new(0,0,1))*radius*state.sign
-        state.aim=ground(offset) or ground(offset*.5) or center
-        state.deadline=now+6
+    if state.patch~=patch or not goal or goal~=state.aim then
+        state.patch,state.aim,state.angle=patch,nil,math.atan2(rel.Z,rel.X)
+        state.direction,state.scale=1,1
+    end
+    local reach=math.min(radius*.35,math.clamp(h.WalkSpeed*.09,1.2,3))
+    if state.aim then
+        local distance=flat(pos,state.aim)
+        if distance<=reach then
+            state.aim=nil
+            state.scale=math.min(1,state.scale+.05)
+        elseif distance<state.best-.35 then
+            state.best,state.progress=distance,now
+        elseif now-state.progress>.65 then
+            state.aim=nil
+            state.direction=-state.direction
+            state.scale=math.max(.5,state.scale*.75)
+        end
+    end
+    if not state.aim then
+        if now<(state.retryAt or 0) then return end
+        local function clear(target)
+            if not target or flat(pos,target)<=reach or math.abs(target.Y-center.Y)>3 then return false end
+            local delta=target+Vector3.new(0,pos.Y-center.Y,0)-pos
+            return not world:Blockcast(CFrame.new(pos),Vector3.new(3,3,3),delta,params)
+        end
+        for attempt=1,4 do
+            local direction=attempt%2==1 and state.direction or -state.direction
+            local scale=attempt<=2 and state.scale or math.max(.5,state.scale*.55)
+            local angle=state.angle+direction*math.pi/4
+            local target=ground(Vector3.new(math.cos(angle),0,math.sin(angle))*radius*scale)
+            if clear(target) then
+                state.angle,state.direction,state.scale,state.aim=angle,direction,scale,target
+                break
+            end
+        end
+        if not state.aim and clear(center) then state.aim=center end
+        if not state.aim then
+            halt()
+            state.retryAt=now+.4
+            say("Wild • checking clear ground • "..opt.area)
+            return
+        end
+        state.best,state.progress=flat(pos,state.aim),now
+        -- Switch directly between checked legs without stopping to compute a path.
+        serial+=1
+        route,planning,issued=nil,false,nil
+        goal,lastPos,lastProgress=state.aim,pos,now
     end
     say("Wild • "..opt.area)
-    go(root,h,state.aim)
+    drivePath(root,h,now)
 end
 local function navigate(root,h,questArea)
     updateMap()
