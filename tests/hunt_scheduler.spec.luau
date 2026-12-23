@@ -7,7 +7,7 @@ return function(source)
     local factory=assert(loadstring([[return function(ctx)
         local opt=ctx.opt
         local H={refresh=math.huge,lastSig="test",next=0,busy=ctx.busy}
-        local trainers={coopTick=function() return false end}
+        local trainers={coopTick=function() return false end,hop=function(sig) ctx.hops=(ctx.hops or 0)+1;ctx.hopSignature=sig end}
         local active,paused,travelling=true,false,false
         local player={GetAttribute=function() return nil end}
         local function signature() return "test" end
@@ -35,7 +35,7 @@ return function(source)
                                 local h=factory(ctx)
                                 local claimsMovement=h.tick()
                                 local enabled=dabura or giant or raid or krampus
-                                local waitOnly=dabura and not giant and not raid and not krampus and not meteor and not busy
+                                local waitOnly=dabura and not giant and not raid and not krampus and not meteor and not hop and not busy
                                 local scheduled=enabled and not waitOnly and not busy
                                 check(ctx.scheduled==(scheduled and 1 or 0),"scheduler: enabled bosses must not be blocked by an idle Dabura watcher")
                                 check(claimsMovement==(enabled and not waitOnly),"disabled or event-only waiting hunts must release farming")
@@ -63,5 +63,17 @@ return function(source)
     ctx={opt={huntRaid=true,huntDabura=false,huntHop=false},meteor=false,busy=true,scheduled=0}
     h=factory(ctx);h.meteor=false;h.idle=true;h.next=os.clock()+60
     check(h.tick()==true,'active hunt work cannot yield movement based on an old idle flag')
+    ctx={opt={huntDabura=true,huntHop=true},meteor=false,scheduled=0}
+    h=factory(ctx);h.meteor=false;h.wantHop='test';h.hopMeteor=false
+    check(h.tick()==true and ctx.hops==1 and ctx.hopSignature=='test','Dabura-only scheduler consumes queued hop instead of clearing it to wait for Meteor Crash')
+    ctx={opt={huntDabura=true,huntHop=true},meteor=false,scheduled=0}
+    h=factory(ctx);h.meteor=false;h.daburaDone=true;h.wantHop='test';h.hopMeteor=false
+    check(h.tick()==true and ctx.hops==1,'Dabura completed in this server still allows next-server Auto Hop')
+    ctx={opt={huntDabura=true,huntHop=false},meteor=false,scheduled=0}
+    h=factory(ctx);h.meteor=false;h.wantHop='test';h.hopMeteor=false
+    check(h.tick()==false and not ctx.hops and not h.wantHop and ctx.scheduled==0,'Auto Hop off keeps the idle Dabura watcher waiting locally')
+    ctx={opt={huntDabura=true,huntHop=true},meteor=true,scheduled=0}
+    h=factory(ctx);h.meteor=false;h.wantHop='test';h.hopMeteor=false
+    check(h.tick()==true and not ctx.hops and ctx.scheduled==1,'Meteor Crash appearing before hop scheduling cancels old intent and rechecks Dabura')
     return {passed=checks}
 end

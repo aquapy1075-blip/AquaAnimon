@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.79",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.80",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.79",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.80",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -7148,7 +7148,7 @@ function trainers.coopTick()
     trainers.coopBind()
     if not active or paused then return false end
     local meteorPending=trainers.hunt.meteorPending and trainers.hunt.meteorPending()
-    if not (opt.huntGiant or opt.huntRaid or opt.huntKrampus or (opt.huntDabura and meteorPending)) and player:GetAttribute("InRaid")~=true then return false end
+    if not (opt.huntGiant or opt.huntRaid or opt.huntKrampus or (opt.huntDabura and (meteorPending or opt.huntHop))) and player:GetAttribute("InRaid")~=true then return false end
     if c.resolving and os.clock()-c.resolving>20 then
         local request=c.applyRequest
         c.generation=c.generation+1
@@ -7411,7 +7411,7 @@ function trainers.hop(auto)
             if not trainers.coopGroupHopAllowed(opt.coopRole,trainers.coopTargets(),Players,auto) then return false end
             return not auto or (opt.huntHop and not drops.watch() and not (trainers.clownBusy and trainers.clownBusy()) and not trainers.eventFight
                 and not (trainers.eventUntil and os.clock()<trainers.eventUntil) and not paused
-                and (opt.huntNote or opt.huntGiant or opt.huntRaid or opt.huntKrampus or (opt.huntDabura and trainers.hunt.meteorPending()))
+                and (opt.huntNote or opt.huntGiant or opt.huntRaid or opt.huntKrampus or opt.huntDabura)
                 and trainers.hunt.signature()==auto and (not opt.huntDabura or trainers.hunt.hopMeteor==trainers.hunt.meteorPending()))
         end
         if not valid() then return end
@@ -9075,8 +9075,8 @@ function trainers.hunt.setup()
                 end
             end
         end
-        -- An event watcher must not claim the movement loop between spawns.
-        if opt.huntDabura and not meteor and not opt.huntGiant and not opt.huntRaid and not opt.huntKrampus and not H.busy then
+        -- Without Auto Hop, an idle event watcher releases the movement loop.
+        if opt.huntDabura and not meteor and not opt.huntHop and not opt.huntGiant and not opt.huntRaid and not opt.huntKrampus and not H.busy then
             H.wantHop=nil
             H.next=0
             H.message=H.daburaDone and "Dabura done - waiting for next event" or "Waiting for Meteor Crash"

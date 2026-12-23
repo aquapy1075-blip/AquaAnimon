@@ -11,7 +11,7 @@ return function(source)
     local factory=assert(loadstring([[return function(ctx)
         ctx.now=ctx.now or 0;ctx.requests=0;ctx.teleports=0;ctx.cancelled=0
         local active,paused,travelling=true,ctx.paused==true,false
-        local trainers={hunt={signature=function() return 'sig' end,meteorPending=function() return false end},debug=function() end,queueLoader=function() return true end}
+        local trainers={hunt={signature=function() return 'sig' end,meteorPending=function() return ctx.meteor==true end},debug=function() end,queueLoader=function() return true end}
         local opt={coopRole=ctx.role or 'Off',coopPeerId=2,coopPeerName='Partner',coopMembers=ctx.members,huntVisited=ctx.visited or {},huntRaid=true,huntHop=true}
         local player={GetAttribute=function() return ctx.inRaid end}
         local peer=ctx.peer and {GetAttribute=function() return ctx.peerBusy end} or nil
@@ -50,6 +50,7 @@ return function(source)
         end
         local game={JobId='current',PlaceId=100,GetService=function() return service end,HttpGet=function()
             ctx.requests+=1
+            if ctx.meteorAfterFetch~=nil then ctx.meteor=ctx.meteorAfterFetch end
             if ctx.httpError then error('HTTP 429') end
             return ctx.pages and (ctx.pages[ctx.requests] or ctx.pages[#ctx.pages]) or {data={}}
         end}
@@ -98,6 +99,15 @@ return function(source)
     check(not api.t.hopRetry,'pausing cancels scheduled automatic hop retry')
     ctx={pages=available()};api=factory(ctx);api.t.hop(false);api.t.cancelHop(true)
     check(not api.t.hopPending and not api.t.hopRetry and ctx.disconnected,'Cancel Hop Retry removes pending listeners and retries')
+    ctx={pages=available()};api=factory(ctx);api.opt.huntRaid=false;api.opt.huntDabura=true;api.t.hunt.hopMeteor=false
+    api.t.hop('sig')
+    check(ctx.teleports==1 and api.t.hopPending,'Dabura-only Auto Hop teleports when no Meteor Crash is pending')
+    ctx={pages=available(),meteorAfterFetch=true};api=factory(ctx);api.opt.huntRaid=false;api.opt.huntDabura=true;api.t.hunt.hopMeteor=false
+    api.t.hop('sig')
+    check(ctx.teleports==0 and not api.t.hopPending,'new Meteor Crash during server fetch cancels Dabura-only teleport for a hunt recheck')
+    ctx={pages=available()};api=factory(ctx);api.opt.huntRaid=false;api.opt.huntDabura=true;api.opt.huntHop=false;api.t.hunt.hopMeteor=false
+    api.t.hop('sig')
+    check(ctx.teleports==0,'disabling Auto Hop prevents Dabura-only automatic teleport')
     ctx={role='Member',peer=true,pages=available()};api=factory(ctx);api.t.hop(false)
     check(ctx.requests==0 and ctx.teleports==0,'Member still cannot hop independently')
     local function member(busy) return {GetAttribute=function(_,key) return (key=='InRaid' or key=='InBattle') and busy or nil end} end

@@ -10,7 +10,11 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.79**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.80**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+
+## Dabura-only Auto Hop
+
+**v2.2.80** fixes **Auto Hunt Dabura + Auto Hop Server** staying on "Waiting for Meteor Crash" when no other boss hunt is enabled. With Auto Hop enabled, an absent Meteor Crash or a completed Dabura proceeds through the normal hunt cycle and server-hop pipeline. With Auto Hop disabled, the watcher stays in the current server and releases farming between spawns. A new Meteor Crash during server discovery cancels the pending hop so Dabura is rechecked; co-op Host waits for its configured group, and Member follows Host. Scheduler, late teleport and existing regression tests pass; a live cross-server run remains unverified.
 
 ## Submarine
 

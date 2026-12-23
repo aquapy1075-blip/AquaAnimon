@@ -181,6 +181,9 @@ return function(source)
     ctx.opt.coopRole="Host";ctx.opt.huntGiant=false;ctx.opt.huntDabura=true;ctx.peer=nil
     t.hunt.meteorPending=function() return false end
     check(not t.coopTick(),"idle Dabura watcher cannot make co-op wait for a partner and block farming")
+    ctx.opt.huntHop=true
+    check(t.coopTick(),"Dabura-only Auto Hop waits for configured co-op group even without a Meteor Crash")
+    ctx.opt.huntHop=false
     t.hunt.meteorPending=function() return true end
     check(t.coopTick(),"a spawned Meteor Crash activates the co-op partner gate")
     ctx.opt.huntDabura=false;ctx.opt.huntGiant=true
