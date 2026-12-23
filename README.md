@@ -10,7 +10,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/AquaA
 
 The script waits for the game, LocalPlayer, PlayerGui, and required replicated data to load, then waits another two seconds before starting. The same one-line loader can be used in AutoExec; no separate loading wrapper or local build file is required.
 
-**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.85**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
+**RightShift** opens the menu, **F6** stops Auto Hop, **F8** pauses, and **End** unloads. Current build: **v2.2.86**. Executor API support varies; a Roblox LocalScript alone cannot run this loader.
 
 ## Dabura-only Auto Hop
 

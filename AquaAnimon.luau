@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.85",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.86",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.85",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.86",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -130,6 +130,7 @@ end
 local opt={huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false, fastBattle=true, fastNPCDialogue=true, trainerSurfSpeed=40, healSlots={}, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0, coopMembers={},
     pawnAuto=false,pawnMode="Remote",pawnItems={},pawnRarities={"common","uncommon","rare","epic","legendary"},pawnQuantity=1,pawnReserve=0,pawnDone={},pawnLedger={},pawnRetryAfter=0,
+    fleeRaid=false,fleeDabura=false,fleeGiant=false,fleeKrampus=false,
     huntKrampus=false,catchKrampus=true,KrampusLoader="1",huntPresents=false,huntClown=false,
     zone="Route 1", targets={}, weaken=true, catchHP=25, catchCell="AniCell", catchCells={}, shinyCells={}, catch=false, slot=1, sideQuest=false, sideId="", talk=false, swap=false, ending=false,
     collect=false, radius=35, fly=false, speed=false, walk=24, air=34, noclip=false,
@@ -1074,6 +1075,21 @@ local function click(btn,guard,battleAction,pp)
             if pcall(firesignal,btn.MouseButton1Click) then busyUntil=now+.3;return true end
         end
     end
+    if attempt==2 then
+        local point=clickable(btn)
+        if point and (not guard or guard()) then
+            local pressed=pcall(function()
+                game:GetService("VirtualInputManager"):SendTouchEvent(38,0,point.X,point.Y)
+            end)
+            if pressed then
+                task.wait(.06)
+                local released=pcall(function()
+                    game:GetService("VirtualInputManager"):SendTouchEvent(38,2,point.X,point.Y)
+                end)
+                if released then busyUntil=os.clock()+.3;return true end
+            end
+        end
+    end
     local function fallback()
         local ok,handled=pcall(trainers.signalClick,btn,guard,battleAction,attempt==2)
         if ok and handled then
@@ -1676,9 +1692,14 @@ local function autoSwap()
             recovery.pp=nil
             recovery.swap=false
         end
+        if chosenSwap then
+            trainers.pendingMove=nil
+            recovery.swap=false
+        end
         chosenSwap=nil
         return false
     end
+    trainers.pendingMove=nil
     if soften.swap(view) then return true end
     say("Choosing a teammate")
     local hp=at(battleUI(),"PlayerPanel","HPNumbers")
@@ -1688,7 +1709,7 @@ local function autoSwap()
         or (not trainers.on and (recovery.swap or (opt.farm and fainted)))) then return true end
     if chosenSwap and chosenSwap.Parent==view and chosenSwap:GetAttribute("Fainted")==false and os.clock()-swapAt<5 then
         if os.clock()-swapAt>1 and os.clock()-swapAt<5 and chosenSwap:GetAttribute("Fainted")==false then
-            if click(at(view,"Swap")) then swapAt=os.clock()+1; if recovery.pp then recovery.pp.submitted=true end end
+            if click(at(view,"Swap"),nil,true) then swapAt=os.clock()+1; if recovery.pp then recovery.pp.submitted=true end end
         end
         return true
     end
@@ -1711,7 +1732,7 @@ local function autoSwap()
         end
     end
     if nextCard then
-        if click(at(nextCard,"Hit")) then
+        if click(at(nextCard,"Hit"),nil,true) then
             chosenSwap,swapAt=nextCard,os.clock()
             trainers.debug("Swap","pick","Selecting slot "..tostring(nextCard:GetAttribute("SwapIndex")))
         else trainers.debug("Swap","blocked","Next teammate blocked",true) end
@@ -2308,7 +2329,7 @@ local function battleStep()
         if not move then
             if macro and trainers.hunt.session.macroFinished then say("Raid macro finished • all configured units used")
             elseif recovery.pp and recovery.pp.macroFrom then say("Raid macro • switching to next teammate")
-            elseif macro then say("Raid macro • waiting for move confirmation / next turn")
+            elseif macro then say(trainers.hunt.session.moveWait or "Raid macro • waiting for move confirmation / next turn")
             else say("No usable attack • check PP or immunity") end
             return
         end
@@ -6808,6 +6829,7 @@ function trainers.coopNote(message)
     local c=trainers.coop
     if c.message==message then return end
     local ownsStatus=status=="Co-op • "..tostring(c.message)
+    c.busyNote=nil
     c.message=message
     if ownsStatus then say("Co-op • "..message) end
     if c.ui then pcall(function() c.ui:SetDesc(message) end) end
@@ -6827,6 +6849,7 @@ function trainers.coopSignature()
     return tostring(opt.coopRole).."/"..table.concat(parts,",")
 end
 function trainers.coopReset()
+    trainers.coop.busyNote=nil
     trainers.coop.absent=nil
     local c=trainers.coop
     c.generation=c.generation+1
@@ -7275,6 +7298,27 @@ function trainers.coopPrune(now)
     trainers.coopNote(message)
     notify(message)
 end
+function trainers.coopBusyNote(targets)
+    local c=trainers.coop
+    for _,target in ipairs(targets) do
+        local ok,reason=pcall(function()
+            local peer=Players:GetPlayerByUserId(target.id)
+            if not peer then return "not in server" end
+            if peer:GetAttribute("InBattle")==true then return "InBattle" end
+            -- A teammate can enter the next lobby before Host. Only the
+            -- post-round barrier needs to wait for raid cleanup.
+            if c.roundActive and peer:GetAttribute("InRaid")==true then return "InRaid" end
+        end)
+        if not ok or reason then
+            trainers.coopNote("Waiting for @"..target.name.." • "..(ok and reason or "status unavailable"))
+            c.busyNote=c.message
+            return true
+        end
+    end
+    c.busyNote=nil
+    trainers.coopNote("Together in server • "..trainers.coopLabel(opt))
+    return false
+end
 function trainers.coopTick()
     local c=trainers.coop
     if opt.coopRole=="Off" then return false end
@@ -7313,15 +7357,7 @@ function trainers.coopTick()
     local targets=trainers.coopTargets()
     if c.roundActive then
         if opt.coopRole=="Host" then
-            if not trainers.coopGroupSettled("Host",targets,Players) then
-                local waitMessage=nil
-                for _,target in ipairs(targets) do
-                    local ok,peer=pcall(function() return Players:GetPlayerByUserId(target.id) end)
-                    if not ok or not peer then waitMessage="Waiting for @"..target.name.." to rejoin after the raid";break end
-                    local okBusy,busy=pcall(function() return peer:GetAttribute("InBattle")==true or peer:GetAttribute("InRaid")==true end)
-                    if not okBusy or busy then waitMessage="Waiting for @"..target.name.." to finish battle, catch and rewards";break end
-                end
-                trainers.coopNote(waitMessage or "Waiting for co-op group to settle")
+            if trainers.coopBusyNote(targets) then
                 say("Co-op • "..c.message)
                 return true
             end
@@ -7356,8 +7392,7 @@ function trainers.coopTick()
         say("Co-op • "..c.message)
         return true
     end
-    if opt.coopRole=="Host" and not trainers.coopGroupSettled("Host",targets,Players) then
-        trainers.coopNote("Waiting for co-op Members to finish battle, catch and rewards")
+    if opt.coopRole=="Host" and trainers.coopBusyNote(targets) then
         say("Co-op • "..c.message)
         return true
     end
@@ -8543,7 +8578,8 @@ function trainers.hunt.setup()
                 describe(eventInfo,eventText())
             end)
         end
-        toggle(page,"Auto Catch After Fight - "..b,"catch"..b,"On: catch normal drops. Off: defeat them. Shiny catches respect the global shiny species filter.")
+        toggle(page,"Auto Catch After Fight - "..b,"catch"..b,"Catch normal drops when Auto Flee is off. Disable both to fight. Shiny catches respect the global shiny species filter.")
+        toggle(page,"Auto Flee After Fight - "..b,"flee"..b,"Run from normal catch encounters after victory. Overrides Auto Catch for normal drops only. Shinies keep their catch settings.")
         choice(page,b.." Loader",b.."Loader",b=="Raid" and trainers.raidBosses or {"1","2","3"})
         local summary=page:Paragraph({Title=b.." party and moves",Desc="No party saved"})
         H[b.."Summary"]=summary
@@ -8887,14 +8923,15 @@ function trainers.hunt.setup()
                 local btn=at(panel,"Move"..j)
                 local id=btn and btn:GetAttribute("MoveId")
                 if id=="" then id=nil end
-                if id~=u.moves[j] then match=false; break end
+                if tostring(id or "")~=tostring(u.moves[j] or "") then match=false; break end
             end
             if match then
-                if index then log("Duplicate movesets • cannot identify slot"); return end
+                if index then s.moveWait="Raid • duplicate movesets";log("Duplicate movesets • cannot identify slot"); return end
                 index=i
             end
         end
-        if not index then log("Waiting for matching moveset"); if s.recovered then return bestMove(list) end; return end
+        if not index then s.moveWait="Raid • waiting for saved moveset";log("Waiting for matching moveset"); if s.recovered then return bestMove(list) end; return end
+        s.moveWait=nil
         local u=s.profile.units[index]
         if not u.order then
             if recovery.empty(panel) then recovery.requestSwap(index); return end
@@ -11137,6 +11174,26 @@ function trainers.runFromBattle(label,guard)
     end
     return true
 end
+function trainers.fleeBossDrop(drop,session)
+    if not drop or not drop.seen or not session or not session.seen or session.boss~=drop.boss
+        or not opt["flee"..drop.boss] or paused or not inBattle() then return false end
+    local enemy=currentTarget()
+    local panel=at(battleUI(),"EnemyPanel")
+    if not enemy or enemy:GetAttribute("BattleCaught") or enemy:GetAttribute("BattleEnding") then return false end
+    local function rarity()
+        if drop.shiny or enemy:GetAttribute("Shiny") or enemy:GetAttribute("IsShiny")
+            or (panel and panel:GetAttribute("IsShiny")==true) then return "shiny" end
+        return identify(enemy,panel)
+    end
+    if rarity()=="shiny" then return false end
+    if os.clock()-seenAt<.5 or rarity()~="normal" then say("Checking boss shiny status before Run");return true end
+    local function valid()
+        return trainers.raidDrop==drop and trainers.hunt.session==session and opt["flee"..drop.boss]
+            and inBattle() and opponent()==enemy and not enemy:GetAttribute("BattleEnding")
+            and not enemy:GetAttribute("BattleCaught") and rarity()=="normal"
+    end
+    return trainers.runFromBattle(drop.boss.." catch",valid)
+end
 function trainers.wildModeStep()
     local state=trainers.wild
     local kind=tostring(player:GetAttribute("BattleKind")):lower()
@@ -11608,6 +11665,7 @@ local function update()
         end
         if not inBattle() and trainers.advanceBattle() then return end
     end
+    if trainers.fleeBossDrop(trainers.raidDrop,trainers.hunt.session) then halt();return end
     if raidCeremony() then halt(); return end
     if not paused and visible(at(pg,"Battle","SwapBattle","Main","Overview")) and
         (trainers.hunt.session or (player:GetAttribute("InRaid") and (opt.swap or opt.battle))) then
@@ -11782,6 +11840,9 @@ connect(Run.Heartbeat,function()
     local now=os.clock()
     if active and now>=(trainers.statusBoard.nextAt or 0) then
         trainers.statusBoard.nextAt=now+.5
+        if trainers.coop.busyNote and opt.coopRole=="Host" then
+            trainers.coopBusyNote(trainers.coopTargets())
+        end
         local ok,err=pcall(trainers.statusRefresh)
         if not ok then trainers.debug("Status","refresh",tostring(err)) end
         local divingOK,divingErr=pcall(trainers.refreshDiving,false)

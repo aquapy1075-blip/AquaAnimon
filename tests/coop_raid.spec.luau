@@ -104,7 +104,7 @@ return function(source)
         end
     end
     local runtime={}
-    for _,name in ipairs({"coopConfigured","coopNote","coopReadyState","coopMonitor","coopTick"}) do table.insert(runtime,extract(name)) end
+    for _,name in ipairs({"coopConfigured","coopNote","coopReadyState","coopMonitor","coopBusyNote","coopTick"}) do table.insert(runtime,extract(name)) end
     local factory=assert(loadstring([[return function(ctx)
         local trainers,opt=ctx.trainers,ctx.opt
         local active,paused,travelling=true,false,false

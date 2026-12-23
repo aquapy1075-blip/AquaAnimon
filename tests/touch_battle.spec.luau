@@ -7,10 +7,15 @@ return function(source)
         local UIS={TouchEnabled=ctx.touch}
         local os={clock=function()return ctx.now or 1 end}
         local function say()end
+        local task={wait=function()end}
+        local game={GetService=function()
+            assert(ctx.useTouch)
+            return {SendTouchEvent=function(_,_,phase)table.insert(ctx.events,phase) end}
+        end}
         local busyUntil,supported,virtual,opt=0,true,true,{}
         local function ready()return true end
         local function usable()return true end
-        local function clickable()return 1 end
+        local function clickable()return {X=12,Y=34} end
         local function getconnections(signal)return {{Function=signal}} end
         local trainers={debug=function()end,press=function()ctx.mouse=true;return true end}
     ]]..section('function trainers.signalClick','trainers.blockedPoints={}')..section('local clickPoints=', 'local templates=')..[[
@@ -38,5 +43,7 @@ return function(source)
     assert(run(c) and c.mouse and c.sent==0)
     c={touch=true,sent=0,cosmetic=true}
     assert(run(c) and c.sent==1 and not c.mouse)
-    return {passed=5}
+    c={touch=true,sent=0,cosmetic=true,useTouch=true,events={}}
+    assert(run(c) and c.events[1]==0 and c.events[2]==2 and not c.mouse)
+    return {passed=6}
 end

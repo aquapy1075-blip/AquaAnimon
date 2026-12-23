@@ -325,7 +325,7 @@ return function(source)
 
     -- Runtime Host waiting for every Member and multi-Member lobby readiness.
     local runtimeParts={}
-    for _,name in ipairs({"coopUsernameValid","normalizeCoopMembers","coopTargetList","coopLabel","coopLobbyDecision","coopTargets","coopConfigured","coopSignature","coopReset","coopReadyState","coopNote","coopTick"}) do table.insert(runtimeParts,extract(name)) end
+    for _,name in ipairs({"coopUsernameValid","normalizeCoopMembers","coopTargetList","coopLabel","coopLobbyDecision","coopTargets","coopConfigured","coopSignature","coopReset","coopReadyState","coopNote","coopBusyNote","coopTick"}) do table.insert(runtimeParts,extract(name)) end
     local runtimeFactory=assert(loadstring([[return function(ctx)
         local opt=ctx.opt
         local active,paused,travelling=true,false,false
@@ -360,10 +360,13 @@ return function(source)
     rctx.present[2]=player(false)
     check(rt.coopTick()==true and rt.coop.message:find("Waiting for @Beta to join this server",1,true)~=nil,"Host waits while any configured Member is absent")
     rctx.present[3]=player(true)
-    check(rt.coopTick()==true and rt.coop.message:find("Waiting for co-op Members to finish battle, catch and rewards",1,true)~=nil,"Host waits while a Member is still busy")
-    check(rt.coopTick()==true and rt.coop.message:find("Waiting for co-op Members",1,true)~=nil,"repeated ticks keep the same waiting message")
-    rctx.present[3]=player(false)
-    check(rt.coopTick()==false and rt.coop.message:find("Together in server • Host @Alpha, @Beta",1,true)~=nil,"Host proceeds only when the full group is present and settled")
+    check(rt.coopTick()==true and rt.coop.message:find("Waiting for @Beta • InBattle",1,true)~=nil,"Host waits while a Member is still busy")
+    check(rt.coopTick()==true and rt.coop.message:find("Waiting for @Beta",1,true)~=nil,"repeated ticks keep the same waiting message")
+    rctx.present[3]={GetAttribute=function(_,key)return key=="InRaid" end}
+    check(not rt.coopBusyNote(rt.coopTargets()) and not rt.coop.busyNote,"status refresh clears stale battle wait without a hunt tick")
+    check(rt.coopTick()==false and rt.coop.message:find("Together in server • Host @Alpha, @Beta",1,true)~=nil,"Host can join a teammate already waiting in the lobby")
+    rt.coop.roundActive=true
+    check(rt.coopTick() and rt.coop.message:find("@Beta • InRaid",1,true),"post-round still waits for raid cleanup")
     rt.coop.roundActive=true;rctx.present[3]=player(true)
     check(rt.coopTick()==true and rt.coop.roundActive==true and rt.coop.message:find("@Beta",1,true)~=nil,"round barrier waits for the busy Member by name")
     rctx.present[3]=player(false)

@@ -42,6 +42,8 @@ return function(source)
     end
     check(h.pick(p[1],{})==nil and requests[1]==1 and h.session.steps[1].done,'fifth acknowledged action completes the sequence and requests next unit')
     check(p[1].Move1.pp==5 and h.session.steps[1].pos==6,'remaining PP does not restart a completed sequence')
+    h.session.profile.units[2].moves[2]="42"
+    p[2].Move2.GetAttribute=function() return 42 end
     local button,sent=h.pick(p[2],{})
     check(button==p[2].Move2,'second unit starts its own sequence at position one')
     sent();button.pp-=1
