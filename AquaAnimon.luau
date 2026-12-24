@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.88",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.89",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.88",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.89",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -6042,7 +6042,7 @@ do
     end})
     updating=false
 end
-function trainers.buildCatchCatalog(encounters,dex)
+function trainers.buildCatchCatalog(encounters,dex,items)
     local catalog={zones={},areas={},aliases={}}
     local function key(name)
         return tostring(name):gsub("^Section%((.-)%)$","%1"):lower():gsub("%W","")
@@ -6081,6 +6081,45 @@ function trainers.buildCatchCatalog(encounters,dex)
             if dex[119] and dex[119].name=="Cursed King" then add(119) end
         end
     end
+    -- Item summons are separate from grass, water and cave encounter pools.
+    local itemArea={species={},ids={},names={},itemEncounters=true}
+    local byEvent={}
+    for id,unit in pairs(dex) do
+        if type(id)=="number" and type(unit)=="table" then
+            for _,name in ipairs({unit.name or "",unit.variantName or ""}) do
+                local event=key(name:gsub("^The%s+",""))
+                if event~="" and (not byEvent[event] or id<byEvent[event]) then byEvent[event]=id end
+            end
+        end
+    end
+    local eventNames={FullMetal="Fullmetal Alchemist",FestiveMage="Festive Last Great Mage"}
+    local function addItemSpecies(id)
+        if itemArea.ids[id] then return end
+        local unit=dex[id]
+        if type(unit)~="table" or type(unit.name)~="string" then return end
+        itemArea.ids[id]=true
+        -- Use the same canonical name as battle target matching, including variants.
+        if not itemArea.names[unit.name] then
+            itemArea.names[unit.name]=true
+            table.insert(itemArea.species,unit.name)
+        end
+        for _,evolution in ipairs(unit.evolvesTo or {}) do
+            if type(evolution.into)=="number" then addItemSpecies(evolution.into) end
+        end
+    end
+    for _,item in pairs(items or {}) do
+        if type(item)=="table" and type(item.eventUse)=="string"
+            and (item.category=="encounter" or item.eventUse=="DeathGod") then
+            local event=eventNames[item.eventUse] or item.eventUse
+            local id=byEvent[key(event)]
+            if id then addItemSpecies(id) end
+        end
+    end
+    if #itemArea.species>0 then
+        catalog.areas["Item Encounters"]=itemArea
+        catalog.aliases[key("Item Encounters")]="Item Encounters"
+        table.insert(catalog.zones,"Item Encounters")
+    end
     for old,name in pairs({["Dawn Island"]="Route 2",["Sukuna Cave"]="Cursed King's Cave",["Marine Ford"]="Route 4",["Marine Outpost"]="Route 4"}) do
         if catalog.areas[name] then catalog.aliases[key(old)]=name end
     end
@@ -6113,7 +6152,8 @@ function trainers.migrateCatchTargets(catalog,targets)
 end
 do
     local data=game:GetService("ReplicatedStorage").Data
-    trainers.catchCatalog=trainers.buildCatchCatalog(require(data.EncounterTables),require(data.AnimonData).Anidex)
+    local animon=require(data.AnimonData)
+    trainers.catchCatalog=trainers.buildCatchCatalog(require(data.EncounterTables),animon.Anidex,animon.Items)
 end
 local zones,catchAreas=trainers.catchCatalog.zones,trainers.catchCatalog.areas
 local function species(zone)
@@ -6127,7 +6167,7 @@ local function zoneFor(area)
     return trainers.catchCatalog.aliases[trainers.catchCatalog.key(area)]
 end
 opt.targets=trainers.migrateCatchTargets(trainers.catchCatalog,opt.targets)
-opt.zone=zoneFor(opt.area) or zoneFor(opt.zone) or (catchAreas["Route 1"] and "Route 1") or zones[1] or "Route 1"
+opt.zone=(catchAreas[opt.zone] and catchAreas[opt.zone].itemEncounters and opt.zone) or zoneFor(opt.area) or zoneFor(opt.zone) or (catchAreas["Route 1"] and "Route 1") or zones[1] or "Route 1"
 local function filtered(name)
     local result={}
     local allowed=species(name)
@@ -6247,7 +6287,7 @@ end
 toggle(shiny,"Weaken Before Catch","weaken","Normal targets only. Max damage must be below HP. Critical hits can KO. Retries missed catches.")
 slider(shiny,"Target HP (%)","catchHP",1,60)
 toggle(shiny,"Catch Once","catchOnce","Remove each caught species from this area’s selection.")
-local zonePicker=shiny:Dropdown({Title="Catch Area",Desc="All encounter regions from the game's encounter tables, including unloaded maps.",Values=zones,Value=opt.zone,Multi=false,Callback=function(v)
+local zonePicker=shiny:Dropdown({Title="Catch Area",Desc="Encounter regions, including unloaded maps. Item Encounters lists summons such as Death God.",Values=zones,Value=opt.zone,Multi=false,Callback=function(v)
     local name=type(v)=="table" and v[1] or v
     if not catchAreas[name] or name==opt.zone then return end
     opt.zone=name
@@ -6259,7 +6299,7 @@ local zonePicker=shiny:Dropdown({Title="Catch Area",Desc="All encounter regions 
         unitPicker:Select(saved)
     end
 end})
-unitPicker=shiny:Dropdown({Title="Target Species",Desc="Species and evolutions in this area. Cursed King roaming is listed everywhere; its story unlock is still required.",Values=species(opt.zone),Value=table.clone(picks()),Multi=true,AllowNone=true,Callback=function(v)
+unitPicker=shiny:Dropdown({Title="Target Species",Desc="Species and evolutions in the selected area or Item Encounters. Festive variants use their base species name. Cursed King roaming still requires its story unlock.",Values=species(opt.zone),Value=table.clone(picks()),Multi=true,AllowNone=true,Callback=function(v)
     if type(v)~="table" then return end
     local allowed=species(opt.zone)
     local result={}
