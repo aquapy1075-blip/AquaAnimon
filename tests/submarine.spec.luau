@@ -52,7 +52,7 @@ return function(source)
     check(r.submarine.data==prior,'late timed-out reply cannot overwrite current state')
     ctx.now=121;r.refreshDiving(false)
     check(ctx.text:find('stale',1,true)~=nil,'old state is labelled stale')
-    local go=between('function trainers.submarineGo()', '\ndo\n    local s=trainers.submarine')
+    local go=between('function trainers.submarineGo(auto)', '\ndo\n    local s=trainers.submarine')
     local goFactory=assert(loadstring([[return function(ctx)
         local active,paused,travelling=true,false,false
         local opt={fly=true}
@@ -84,5 +84,36 @@ return function(source)
     check(not state.running and paused and opt.fly,'travel exception also releases movement and restores settings')
     c={map='Map3(DawnIsland)',battle=true};state,paused=goFactory(c)
     check(not state.running and not paused and not c.hopCancelled,'battle blocks the trip before side effects')
+    local tick=between('function trainers.autoDiveTick()', 'function trainers.submarineGo(auto)')
+    local run=assert(loadstring([[return function(ctx)
+        local trainers={submarine=ctx.state,hunt={},divingRemaining=ctx.remaining,
+            submarineGo=function(auto)ctx.travel=auto end,refreshDiving=function()ctx.refresh=true end,
+            submarineStatus=function()end}
+        local opt={autoDiving=true}
+        local active,paused,recovery=true,false,{}
+        local os={clock=function()return 100 end}
+        local player={Character={GetAttribute=function()return ctx.surf end},GetAttribute=function(_,key)
+            if key=="CurrentMap" then return ctx.map end
+            return key=="SubLabBeaten"
+        end}
+        local function rig()return {},{Health=100} end
+        local function ready()return true end
+        local function currentMap()return {} end
+        local function inBattle()return ctx.battle end
+        local function pause()ctx.paused=true end
+        local supported,virtual=true,{SendKey=function(_,down)if down then ctx.jumped=true end end}
+        local task={delay=function(_,fn)fn() end}
+        local Enum={KeyCode={Space=1}}
+        local pg={FindFirstChild=function()return {Enabled=true,IsA=function()return true end} end}
+    ]]..tick..' return trainers.autoDiveTick() end'))()
+    local d={remaining=t.divingRemaining,state={data={ok=true,freeAt=101,now=100,paid=3},fetchedAt=100}}
+    run(d);check(not d.travel,'paid credits do not trigger travel during cooldown')
+    d.state.data.freeAt=100;d.battle=true;run(d);check(not d.travel,'battle holds free travel')
+    d.battle=false;d.state.fetchedAt=0;run(d);check(not d.travel,'stale status holds travel')
+    d.state.fetchedAt=100;run(d);check(d.travel,'confirmed free dive requests route')
+    d.state.retryAt=103;d.state.arriving=true
+    d.map='Map3(SubmarineLab)';d.surf=true;check(run(d) and not d.jumped,'wait for arrival to settle')
+    d.state.retryAt=99;run(d);check(d.jumped,'jump ashore before approaching NPC')
+    d.state.board=120;run(d);check(d.paused and not d.state.board,'native dive UI releases controls')
     return {passed=checks}
 end

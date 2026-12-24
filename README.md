@@ -18,7 +18,9 @@ The script waits for the game, LocalPlayer, PlayerGui, and required replicated d
 
 ## Submarine
 
-**Submarine → Teleport to Submarine** uses the existing route to Dawn Island, teleports to `-3109, 32, -1427`, clicks the nearby water and confirms the native **SURF?** prompt, then sails from outside into the black gate. The Travel tab's **Submarine Lab** destination uses the same route. Arrival requires the actual `Map3(SubmarineLab)` map; accepting a travel call alone is not success. Automation pauses after the trip so it does not immediately take the player away; **F8** resumes it. **Cancel Submarine Travel** stops movement and pauses automation.
+**Submarine → Teleport to Submarine** uses the existing route to Dawn Island, hovers above the water 35 studs in front of the cave entrance, clicks the nearby water and confirms the native **SURF?** prompt, then sails from outside into the black gate. The Travel tab's **Submarine Lab** destination uses the same route. Arrival requires the actual `Map3(SubmarineLab)` map; accepting a travel call alone is not success. Automation pauses after the trip so it does not immediately take the player away; **F8** resumes it. **Cancel Submarine Travel** stops movement and pauses automation.
+
+**Auto Diving** waits for a free dive on the server, travels to the lab, tries to jump ashore and starts the NPC dialogue. It pauses for manual play when the dive opens. Press F8 after finishing. Automatic dismount and dialogue confirmation still need a complete live test.
 
 **Diving cooldown** displays the remaining free dive time and paid dive credits from the server's read-only status response. It counts down locally, refreshes every 60 seconds and provides a manual refresh button. Missing, timed-out and stale responses are labelled rather than treated as a ready dive. Travel and cooldown display do not start a dive or buy a recharge.
 
