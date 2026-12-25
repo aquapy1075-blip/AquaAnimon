@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.2.89",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.2.90",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.2.89",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.2.90",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -6042,12 +6042,13 @@ do
     end})
     updating=false
 end
-function trainers.buildCatchCatalog(encounters,dex,items)
+function trainers.buildCatchCatalog(encounters,dex,items,roaming)
     local catalog={zones={},areas={},aliases={}}
     local function key(name)
         return tostring(name):gsub("^Section%((.-)%)$","%1"):lower():gsub("%W","")
     end
     catalog.key=key
+    local unlocks=type(roaming)=="table" and roaming.Unlocks
     for _,place in ipairs(encounters.Places or {}) do
         if type(place.name)=="string" and type(place.zones)=="table" then
             local entry=catalog.areas[place.name]
@@ -6077,8 +6078,16 @@ function trainers.buildCatchCatalog(encounters,dex,items)
                     if type(spawn[1])=="number" then add(spawn[1]) end
                 end
             end
-            -- Story-unlocked roaming encounters are injected outside the normal zone pools.
-            if dex[119] and dex[119].name=="Cursed King" then add(119) end
+            -- Quest and mastery roaming encounters are added outside normal zone pools.
+            -- List every configured species; the game enforces its unlock requirements.
+            if type(unlocks)=="table" then
+                for _,unlock in pairs(unlocks) do
+                    local id=type(unlock)=="table" and tonumber(unlock.speciesId)
+                    if id then add(id) end
+                end
+            elseif dex[119] and dex[119].name=="Cursed King" then
+                add(119)
+            end
         end
     end
     -- Item summons are separate from grass, water and cave encounter pools.
@@ -6153,7 +6162,9 @@ end
 do
     local data=game:GetService("ReplicatedStorage").Data
     local animon=require(data.AnimonData)
-    trainers.catchCatalog=trainers.buildCatchCatalog(require(data.EncounterTables),animon.Anidex,animon.Items)
+    local roamingModule=data:FindFirstChild("RoamingEncounters")
+    local roaming=roamingModule and require(roamingModule)
+    trainers.catchCatalog=trainers.buildCatchCatalog(require(data.EncounterTables),animon.Anidex,animon.Items,roaming)
 end
 local zones,catchAreas=trainers.catchCatalog.zones,trainers.catchCatalog.areas
 local function species(zone)
@@ -6299,7 +6310,7 @@ local zonePicker=shiny:Dropdown({Title="Catch Area",Desc="Encounter regions, inc
         unitPicker:Select(saved)
     end
 end})
-unitPicker=shiny:Dropdown({Title="Target Species",Desc="Species and evolutions in the selected area or Item Encounters. Festive variants use their base species name. Cursed King roaming still requires its story unlock.",Values=species(opt.zone),Value=table.clone(picks()),Multi=true,AllowNone=true,Callback=function(v)
+unitPicker=shiny:Dropdown({Title="Target Species",Desc="Area species, evolutions and quest/mastery roaming, including Star Student and Immortal Being. Game unlocks are still required. Festive variants use their base species name.",Values=species(opt.zone),Value=table.clone(picks()),Multi=true,AllowNone=true,Callback=function(v)
     if type(v)~="table" then return end
     local allowed=species(opt.zone)
     local result={}
@@ -6337,7 +6348,7 @@ do
     if not table.find(areaOptions,opt.shinyArea) then opt.shinyArea=areaOptions[1] end
     local visible=trainers.shinyAreaSpecies(trainers.catchCatalog,names,opt.shinyArea)
     local picker,refreshing
-    shiny:Dropdown({Title="Shiny Select Area",Desc="Filters the list below, not your saved catches. Cursed King roaming is included in every wild area; its story unlock is still required.",Values=areaOptions,Value=opt.shinyArea,Multi=false,Callback=function(value)
+    shiny:Dropdown({Title="Shiny Select Area",Desc="Filters the species list for this area. Saved catches stay selected. Quest/mastery roaming is included; game unlocks are still required.",Values=areaOptions,Value=opt.shinyArea,Multi=false,Callback=function(value)
         local area=type(value)=="table" and value[1] or value
         if not table.find(areaOptions,area) or area==opt.shinyArea then return end
         opt.shinyArea=area
