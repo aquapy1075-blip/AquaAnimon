@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.3.1",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.3.2",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.3.1",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.3.2",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -200,7 +200,7 @@ function trainers.portalHopCandidates(packet,options,job,now,visited,wallTime,sl
 end
 
 local opt={hopMode="Classic",autoDiving=false,huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
-    showDamage=true, catchOnce=false, fastBattle=true, fastNPCDialogue=true, trainerSurfSpeed=40, healSlots={}, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0, coopMembers={},
+    showDamage=true, catchOnce=false, fastBattle=true, fastNPCDialogue=true,fastTrainerCycle=true, trainerSurfSpeed=40, healSlots={}, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0, coopMembers={},
     pawnAuto=false,pawnMode="Remote",pawnItems={},pawnRarities={"common","uncommon","rare","epic","legendary"},pawnQuantity=1,pawnReserve=0,pawnDone={},pawnLedger={},pawnRetryAfter=0,
     fleeRaid=false,fleeDabura=false,fleeGiant=false,fleeKrampus=false,
     huntKrampus=false,catchKrampus=true,KrampusLoader="1",huntPresents=false,huntClown=false,
@@ -3148,6 +3148,9 @@ function trainers.screenHit(npc,hit)
     end
     return false,"NPC off screen or covered • face the trainer and clear the menu"
 end
+function trainers.trainerDelay(normal,fast)
+    return opt.fastTrainerCycle and fast or normal
+end
 function trainers.interact(npc,detector,hit,dist)
     local attempt=trainers.clicks+1
     local prefix=("%s • %.1f/%.1f studs • attempt %d/3 • "):format(npc.Name,dist,detector.MaxActivationDistance,attempt)
@@ -3157,7 +3160,7 @@ function trainers.interact(npc,detector,hit,dist)
         return
     end
     trainers.clicks=attempt
-    trainers.nextAt=os.clock()+4
+    trainers.nextAt=os.clock()+trainers.trainerDelay(4,1.2)
     local ok,result,method
     if attempt<=2 then
         method="ClickDetector (single argument)"
@@ -3256,7 +3259,7 @@ function trainers.step(root,h)
         if trainers.startSurf(map,root,h) then trainers.sail(root,h,best) end
         return
     end
-    trainers.nextAt=now+1.5
+    trainers.nextAt=now+trainers.trainerDelay(1.5,.3)
     local part=best.HumanoidRootPart
     local pos=(part.CFrame*CFrame.new(0,0,-4)).Position
     local params=RaycastParams.new()
@@ -6078,6 +6081,7 @@ if resumeTrainer then
         trainers.on,trainers.zone,trainers.nextAt=true,m.Name,os.clock()+2
     end
 end
+toggle(npcPage,"Fast Trainer Cycle","fastTrainerCycle","Reduce approach, interaction retry and post-battle idle waits. Round Delay still controls repeat rounds. Disable to restore normal pacing.")
 toggle(npcPage,"Fast NPC Dialogue","fastNPCDialogue","Skip typing and continue only the selected Auto NPC trainer's active dialogue. Rematch Yes keeps its existing checks. Manual, quest, shop, nurse, raid and story dialogue are unchanged.")
 toggle(npcPage,"Repeat NPC","repeatNPC","Repeat the route when rematches are available.")
 slider(npcPage,"Round Delay (seconds)","npcDelay",1,600)
@@ -12416,7 +12420,7 @@ local function update()
             end
             trainers.sailing=nil
         end
-        trainers.target=nil; trainers.nextAt=os.clock()+3
+        trainers.target=nil; trainers.nextAt=os.clock()+trainers.trainerDelay(3,.3)
     end
     if opt.sideQuest and trainers.on then trainers.stop() end
     if not opt.sideQuest and side.stamp~="" then side.stamp=""; side.reset(); halt() end
@@ -12455,7 +12459,7 @@ local function update()
         end
     end
     if visible(confirm) then halt(); if not side.confirm(confirm) then trainers.rematch(confirm) end; return end
-    if trainers.on and dialogue() then trainers.noteResponse("dialogue opened"); halt(); trainers.nextAt=os.clock()+2; return end
+    if trainers.on and dialogue() then trainers.noteResponse("dialogue opened"); halt(); trainers.nextAt=os.clock()+trainers.trainerDelay(2,.2); return end
     if inBattle() then halt(); battleStep(); return end
     if dialogue() then halt(); if opt.sideQuest then side.nextAt=os.clock()+1; side.refreshAt=0 end; return end
     if (opt.ending or opt.sideQuest or trainers.on) and visible(at(pg,"Battle","LevelUp_Ui")) then halt(); advance(at(pg,"Battle","LevelUp_Ui")); return end
