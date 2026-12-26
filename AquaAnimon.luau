@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.3.2",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.3.3",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.3.2",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.3.3",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -200,7 +200,7 @@ function trainers.portalHopCandidates(packet,options,job,now,visited,wallTime,sl
 end
 
 local opt={hopMode="Classic",autoDiving=false,huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
-    showDamage=true, catchOnce=false, fastBattle=true, fastNPCDialogue=true,fastTrainerCycle=true, trainerSurfSpeed=40, healSlots={}, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0, coopMembers={},
+    showDamage=true, catchOnce=false, fastBattle=true, fastNPCDialogue=true,fastTrainerCycle=true,skipTrainerIntro=true, trainerSurfSpeed=40, healSlots={}, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0, coopMembers={},
     pawnAuto=false,pawnMode="Remote",pawnItems={},pawnRarities={"common","uncommon","rare","epic","legendary"},pawnQuantity=1,pawnReserve=0,pawnDone={},pawnLedger={},pawnRetryAfter=0,
     fleeRaid=false,fleeDabura=false,fleeGiant=false,fleeKrampus=false,
     huntKrampus=false,catchKrampus=true,KrampusLoader="1",huntPresents=false,huntClown=false,
@@ -2059,6 +2059,26 @@ function trainers.bindFastFlee()
                 end
             end
         end
+    end
+end
+function trainers.skipTrainerIntroStep()
+    if not active or paused or not trainers.on or not opt.skipTrainerIntro or opt.sideQuest or travelling
+        or recovery.running or recovery.pending or trainers.hunt.session or trainers.raidDrop or trainers.eventFight
+        or player:GetAttribute("InRaid") or player:GetAttribute("CurrentMap")~=trainers.zone then return end
+    local story=player:GetAttribute("StoryScene")
+    if type(story)=="string" and story~="" then return end
+    local now=os.clock()
+    if now<(trainers.trainerIntroAt or 0) then return end
+    trainers.trainerIntroAt=now+.2
+    if not trainers.trainerIntroModule then
+        local module=at(game:GetService("ReplicatedStorage"),"Modules","BattleGuiModules","TrainerIntroCutscene")
+        local ok,value=pcall(function() return module and require(module) end)
+        if ok and type(value)=="table" then trainers.trainerIntroModule=value end
+    end
+    local m=trainers.trainerIntroModule
+    if type(m)=="table" and m.cameraLive==true and type(m.finishNow)=="function" then
+        local ok,err=pcall(m.finishNow)
+        trainers.debug("NPC","intro",ok and "Trainer intro finished through native handoff" or tostring(err),not ok)
     end
 end
 function trainers.quietBattleIntro()
@@ -6081,6 +6101,7 @@ if resumeTrainer then
         trainers.on,trainers.zone,trainers.nextAt=true,m.Name,os.clock()+2
     end
 end
+toggle(npcPage,"Skip Trainer Intro","skipTrainerIntro","Finish the trainer camera introduction using the native handoff. Auto Trainer only. Move animations and server turn timing remain native.")
 toggle(npcPage,"Fast Trainer Cycle","fastTrainerCycle","Reduce approach, interaction retry and post-battle idle waits. Round Delay still controls repeat rounds. Disable to restore normal pacing.")
 toggle(npcPage,"Fast NPC Dialogue","fastNPCDialogue","Skip typing and continue only the selected Auto NPC trainer's active dialogue. Rematch Yes keeps its existing checks. Manual, quest, shop, nurse, raid and story dialogue are unchanged.")
 toggle(npcPage,"Repeat NPC","repeatNPC","Repeat the route when rematches are available.")
@@ -12237,6 +12258,7 @@ local function playRetry(btn,tag,okText,badText)
     end
 end
 local function update()
+    trainers.skipTrainerIntroStep()
     trainers.watchShinyEncounters()
     local loadScreen=at(pg,"LoadScreenUi")
     local titleHit=loadScreen and loadScreen:FindFirstChild("PlayHit",true)
