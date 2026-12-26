@@ -1,3 +1,10 @@
+if game.PlaceId ~= 129477109743872 then return end
+if not game:IsLoaded() then game.Loaded:Wait() end
+do
+    local close = getgenv().AquaAnimonClose
+    if type(close) == "function" then close() end
+end
+
 -- Pure decisions, shared by the controller and the tests.
 local function classify(explicit, actual, normal, rare)
     if explicit == true then return "shiny" end
@@ -46,7 +53,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.3.7",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.3.8",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +122,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.3.7",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.3.8",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
