@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.3.5",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.3.6",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.3.5",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.3.6",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -6938,8 +6938,9 @@ function trainers.travelSurfLeg(leg,keepGoing)
     end
     local ok,result=pcall(function()
         local map,root,h,gate,stable
+        local gateReady=false
         local deadline=os.clock()+90
-        repeat
+        while not gateReady and os.clock()<=deadline do
             if not allowed() then return false end
             if player:GetAttribute("CurrentMap")==leg.to then return true end
             map=currentMap();root,h=rig()
@@ -6950,12 +6951,15 @@ function trainers.travelSurfLeg(leg,keepGoing)
             if gate and gate:IsA("BasePart") and root and h and h.Health>0 and h.WalkSpeed>0 and not root.Anchored
                 and not player:GetAttribute("InCutscene") and not loading then
                 stable=stable or os.clock()
-                if os.clock()-stable>=1.2 then break end
+                gateReady=os.clock()-stable>=1.2
             else stable=nil end
-            say("Travel • waiting for Marineford map and Surf gate")
-            task.wait(.25)
-        until os.clock()>deadline
-        if not stable or os.clock()>deadline then say("Travel • Surf gate load timed out");return false end
+            if not gateReady then
+                say("Travel • waiting for Marineford map and Surf gate")
+                task.wait(.25)
+            end
+        end
+        if not gateReady then say("Travel • Surf gate load timed out");return false end
+        say("Travel • finding water beside Marineford gate")
         local localPoint=gate.Size.X<gate.Size.Z and Vector3.new(gate.Size.X*.5+20,0,0) or Vector3.new(0,0,gate.Size.Z*.5+20)
         local outside=gate.CFrame:PointToWorldSpace(localPoint)
         local otherSide=gate.CFrame:PointToWorldSpace(-localPoint)
@@ -6977,6 +6981,7 @@ function trainers.travelSurfLeg(leg,keepGoing)
             camera.CameraType=Enum.CameraType.Scriptable
             camera.CFrame=CFrame.lookAt(hover+Vector3.new(0,9,12),point)
             local untilAt,nextClick=os.clock()+35,0
+            say("Travel • activating Surf for Marineford")
             while allowed() and currentMap()==map and os.clock()<untilAt and player.Character:GetAttribute("Surfing")~=true do
                 local box=at(mainUI("ConfirmBox_Ui"),"Box")
                 local q=at(box,"QuestionPanel","Question")
@@ -6992,6 +6997,7 @@ function trainers.travelSurfLeg(leg,keepGoing)
             release()
         end
         s.map=origin
+        say("Travel • sailing through Marineford gate")
         for _,aim in ipairs({outside,gate.Position}) do
             local untilAt=os.clock()+60
             local reached=false
