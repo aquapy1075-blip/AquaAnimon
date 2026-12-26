@@ -53,7 +53,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.3.10",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.3.11",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -122,7 +122,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.3.10",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.3.11",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -206,7 +206,7 @@ function trainers.portalHopCandidates(packet,options,job,now,visited,wallTime,sl
     return ids
 end
 
-local opt={farmUnitArea="",farmUnitTargets={},hopMode="Classic",autoDiving=false,huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
+local opt={language="English",farmUnitArea="",farmUnitTargets={},hopMode="Classic",autoDiving=false,huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false, fastBattle=true, fastNPCDialogue=true,fastTrainerCycle=true,skipTrainerIntro=true, trainerSurfSpeed=40, healSlots={}, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0, coopMembers={},
     pawnAuto=false,pawnMode="Remote",pawnItems={},pawnRarities={"common","uncommon","rare","epic","legendary"},pawnQuantity=1,pawnReserve=0,pawnDone={},pawnLedger={},pawnRetryAfter=0,
     fleeRaid=false,fleeDabura=false,fleeGiant=false,fleeKrampus=false,
@@ -1294,8 +1294,9 @@ function trainers.shinyCatchAllowed(enemy)
 end
 function trainers.shinyAreaSpecies(catalog,names,area)
     if area=="All Areas" then return table.clone(names) end
+    if area=="Roaming" then return table.clone(catalog.roaming or {}) end
     local entry=catalog.areas[area]
-    if entry then return table.clone(entry.species) end
+    if entry then return table.clone(entry.regular or entry.species) end
     if area~="Other / Special" then return {} end
     local wild,result={},{}
     for _,region in pairs(catalog.areas) do
@@ -2533,6 +2534,22 @@ end
 function trainers.caveSelected()
     return opt.farm and not trainers.on and not opt.sideQuest and table.find(trainers.caves,opt.area)
 end
+trainers.wildMaps={
+    ["Route 1"]="Map1(TimberTown)",Shibuya="Map2(Shibuya)",["Shibuya Shrine"]="Map2(Shibuya)",
+    ["Shibuya Sewers"]="Map2(DevilsSewer)",["Route 2"]="Map3(DawnIsland)",
+    ["Route 3"]="Map3(DawnIsland)",["Route 4"]="Map4(MarineOutpost)",["Christmas Island"]="Map(Christmas)",
+}
+for _,area in ipairs(trainers.caves) do trainers.wildMaps[area]="Map1(Route1Cave)" end
+function trainers.wildAreaName(area)
+    if area=="Dawn Island" then return "Route 2" end
+    local key=area:gsub("^Section%((.-)%)$","%1"):gsub("%s",""):lower()
+    for name in pairs(trainers.wildMaps) do
+        if name:gsub("%s",""):lower()==key then return name end
+    end
+    return area
+end
+opt.area=trainers.wildAreaName(opt.area)
+trainers.wildPatchNames={Bush1="Route 1",Bush2="Route 1",Bush3="Route 1",Bush4="Route 1",ShibuyaBush1="Shibuya",ShibuyaBush2="Shibuya",ShrineBush="Shibuya Shrine",["Snow Pile"]="Route 4",ChristmasSnow="Christmas Island"}
 function trainers.encounterLabel(id,fallback)
     if not trainers.encounterLabels then
         local labels={}
@@ -2568,6 +2585,7 @@ local function index(x)
         local section=x.Parent.Parent
         local id=x.Name:gsub("%s*%(G%d+%)$","")
         bushes[x]=trainers.encounterLabel(id,section and section.Name or "Map")
+        bushes[x]=trainers.wildPatchNames[id] or trainers.wildAreaName(bushes[x])
         trainers.encounterCache=nil
     end
 end
@@ -3587,10 +3605,6 @@ local function navigate(root,h,questArea)
     local searchArea=questArea or opt.area
     if anchor and math.abs(anchor.Y-pos.Y)>60 then anchor,bush,avoid,lockedArea=nil,nil,nil,nil end
     anchor=anchor or pos
-    local areaFound=false
-    for obj,area in pairs(bushes) do
-        if obj.Parent and area==searchArea then areaFound=true; break end
-    end
     if bush and questArea and bushes[bush]~=questArea then bush=nil end
     if bush and (not bush:IsDescendantOf(map) or os.clock()>stuckAt or (flat(where(bush),pos)<3.5 and math.abs(where(bush).Y-pos.Y)<6)) then
         avoid,bush=bush,nil
@@ -3601,7 +3615,7 @@ local function navigate(root,h,questArea)
         local forward=velocity.Magnitude>2 and velocity.Unit or Vector3.zero
         for obj,area in pairs(bushes) do
             if not obj:IsDescendantOf(map) then bushes[obj]=nil
-            elseif (searchArea=="Nearest" or searchArea=="Lock Area" or area==searchArea or (not questArea and not areaFound and area=="Shibuya Sewers")) and (questArea or not lockedArea or area==lockedArea) and (questArea or (where(obj)-anchor).Magnitude<=opt.range) then
+            elseif (searchArea=="Nearest" or searchArea=="Lock Area" or area==searchArea) and (questArea or not lockedArea or area==lockedArea) and (questArea or (where(obj)-anchor).Magnitude<=opt.range) then
                 local d=flat(where(obj),pos)
                 if obj~=avoid and d>=4 and os.clock()>(tries[obj] or 0) and math.abs(where(obj).Y-pos.Y)<20 then
                     local direction=(where(obj)-pos)*Vector3.new(1,0,1)/d
@@ -4238,6 +4252,345 @@ local function updateDamageLabels()
 end
 -- Kamio Mint v2 | adapter for the existing controller
 local WindUI=(function()
+local vi={
+ ["Advance combat dialogue, full-screen Continue prompts, results and level-ups."]="Tiếp tục hội thoại chiến đấu, kết quả và lên cấp.",
+ ["Advance text without choosing purchases or move changes."]="Tiếp tục hội thoại, không tự mua hay chọn chiêu.",
+ ["Alerts"]="Thông báo",
+ ["All Areas"]="Tất cả khu vực",
+ ["All accounts must be Roblox friends with joins enabled. No cloud, cookies or external server required."]="Mọi người phải kết bạn Roblox và bật cho phép tham gia.",
+ ["AniPortal Events"]="Sự kiện AniPortal",
+ ["Anti-AFK"]="Chống AFK",
+ ["Any match keeps the encounter. Shiny, Legend and Signature catch single targets. Item and Unit use Auto Battle. Protected hordes pause for manual catching."]="Shiny, Legend và Signature tự bắt quái đơn. Vật phẩm và Chọn quái dùng Tự chiến đấu. Gặp bầy có mục tiêu sẽ tạm dừng.",
+ ["Apply Raid Partners"]="Lưu đồng đội",
+ ["Arcade"]="Trò chơi",
+ ["Auto AniDance"]="Tự chơi AniDance",
+ ["Auto Battle"]="Tự chiến đấu",
+ ["Auto Battle also selects a teammate when prompted."]="Tự chọn đồng đội khi cần đổi quái trong trận.",
+ ["Auto Catch After Fight - "]="Tự bắt sau trận - ",
+ ["Auto Catch Shinies"]="Tự bắt Shiny",
+ ["Auto Clown Pirate"]="Tự săn Clown Pirate",
+ ["Auto Collect"]="Tự nhặt đồ",
+ ["Auto Collect Events"]="Tự nhặt đồ sự kiện",
+ ["Auto Comet Shower"]="Tự nhặt Comet Shower",
+ ["Auto Continue"]="Tự tiếp tục",
+ ["Auto Death Note"]="Tự nhặt Death Note",
+ ["Auto Den Rewards"]="Tự nhận thưởng Den",
+ ["Auto Dialogue"]="Tự hội thoại",
+ ["Auto Diving"]="Tự lặn",
+ ["Auto Flee After Fight - "]="Tự chạy sau trận - ",
+ ["Auto Heal"]="Tự hồi phục",
+ ["Auto Heal Slots"]="Vị trí cần hồi phục",
+ ["Auto Hop Mode"]="Kiểu đổi máy chủ",
+ ["Auto Hop Server"]="Tự đổi máy chủ",
+ ["Auto Hunt "]="Tự săn ",
+ ["Auto Karoo Run"]="Tự chơi Karoo Run",
+ ["Auto NPC"]="Tự đánh NPC",
+ ["Auto Roll"]="Tự quay",
+ ["Auto Roll "]="Tự quay ",
+ ["Auto Side Quest"]="Tự làm nhiệm vụ phụ",
+ ["Auto Swap"]="Tự đổi quái",
+ ["Auto The Execution"]="Tự tham gia The Execution",
+ ["Auto Wild Farm"]="Tự cày quái hoang",
+ ["Automation"]="Tự động",
+ ["Available from Shibuya or Shibuya Mall."]="Có thể đi từ Shibuya hoặc Shibuya Station.",
+ ["Background FPS"]="FPS chạy nền",
+ ["Battle"]="Chiến đấu",
+ ["Boss Hunt"]="Săn boss",
+ ["Boss drop Animon that ping @everyone in the drop webhook."]="Báo @everyone khi nhận được quái đã chọn từ boss.",
+ ["Cancel Hop Retry"]="Hủy thử lại",
+ ["Cancel Submarine Travel"]="Hủy đi tàu ngầm",
+ ["Catch Area"]="Nguồn quái",
+ ["Catch Ball"]="Bóng bắt quái",
+ ["Catch Ball order"]="Thứ tự bóng bắt quái",
+ ["Catch Ball • move to first"]="Ưu tiên bóng bắt quái",
+ ["Catch King of the Pirates"]="Bắt King of the Pirates",
+ ["Catch Once"]="Chỉ bắt một lần",
+ ["Catch Selected Shinies Only"]="Chỉ bắt Shiny đã chọn",
+ ["Catch settings"]="Cài đặt bắt quái",
+ ["Catch targets"]="Mục tiêu bắt",
+ ["Catching"]="Bắt quái",
+ ["Center"]="Căn giữa",
+ ["Checking free dive cooldown"]="Đang kiểm tra lượt lặn miễn phí.",
+ ["Checking native event state"]="Đang kiểm tra sự kiện.",
+ ["Checking native raid spawn timer"]="Đang kiểm tra giờ raid.",
+ ["Choose Encounter Area to travel and farm automatically. Nearest and Lock Area stay local. Route 3 uses Surf."]="Chọn khu để tự di chuyển và cày. Gần nhất và Khóa khu ở lại map hiện tại. Route 3 dùng Surf.",
+ ["Choose a region, Roaming, Item Encounters or Event Encounters. Other selections stay saved."]="Chọn khu, quái lang thang, vật phẩm hoặc sự kiện. Các lựa chọn khác vẫn được lưu.",
+ ["Choose a selected ball to move it to priority 1. Repeat to arrange the order shown above."]="Đưa một loại bóng đã chọn lên đầu danh sách ưu tiên.",
+ ["Choose one or more party slots. ANY selected slot fainted or out of attack PP triggers healing after battle."]="Chọn một hoặc nhiều vị trí. Chỉ cần một con gục hoặc hết PP tấn công để tự hồi.",
+ ["Christmas events"]="Sự kiện Giáng sinh",
+ ["Co-op Raid Role"]="Vai trò co-op",
+ ["Co-op Raid Usernames"]="Tên tài khoản co-op",
+ ["Co-op lobby timing"]="Quy tắc chờ co-op",
+ ["Collect Presents Per Server"]="Nhặt quà mỗi máy chủ",
+ ["Collect nearby AniCells and Star Candies."]="Nhặt AniCell và Star Candy gần đó.",
+ ["Collect nearby event drops, including active Christmas Presents on the loaded island. Waits during battles, dialogue and travel; no automatic gift purchases or opening."]="Nhặt đồ sự kiện gần nhân vật.",
+ ["Collection"]="Thu thập",
+ ["Color"]="Màu",
+ ["Confirmed rewards and caught bosses only. Selected catches ping @everyone."]="Chỉ báo thưởng đã xác nhận và quái boss đã bắt.",
+ ["Copy this account's settings, saved teams and macros as JSON. Discord webhook is excluded."]="Sao chép cấu hình, đội và macro dạng JSON. Không xuất webhook Discord.",
+ ["Custom HEX Color"]="Mã màu HEX",
+ ["Custom Walk Speed"]="Chỉnh tốc độ đi bộ",
+ ["Dawn Island • Stops farming, quests and collection."]="Đến Dawn Island. Dừng cày, nhiệm vụ và bay.",
+ ["Dawn Island → hover in front of gate → Surf → Submarine Lab. F8 resumes automation."]="Dawn Island → đứng trước cổng → Surf → Submarine Lab. F8 để tiếp tục.",
+ ["Death Note first, then Christmas Presents before Comet, bosses/raids, Pawn Shop and Wild/NPC. Existing battles/lobbies finish first. One bounded pass per server; never wait for new gifts."]="Ưu tiên Death Note rồi quà Giáng sinh trước Comet và các tác vụ khác. Mỗi máy chủ chỉ nhặt một lượt sau khi xong trận hoặc phòng chờ.",
+ ["Destination"]="Điểm đến",
+ ["Destinations"]="Điểm đến",
+ ["Disable Background Rendering"]="Tắt hiển thị khi chạy nền",
+ ["Disable collisions. Use with Fly to avoid falling."]="Tắt va chạm. Nên dùng cùng chế độ bay.",
+ ["Discord Webhook • Rewards Only"]="Discord Webhook • Thưởng",
+ ["Discord Webhook • Shiny Encounter"]="Discord Webhook • Shiny",
+ ["Display"]="Hiển thị",
+ ["Display Names"]="Tên hiển thị",
+ ["Distance"]="Khoảng cách",
+ ["Diving"]="Lặn",
+ ["Diving cooldown"]="Hồi lượt lặn",
+ ["Enable only after unlocking Map 4. Applies to the next run."]="Chỉ bật sau khi mở map 4. Áp dụng từ lượt sau.",
+ ["Encounter Area"]="Khu cày quái",
+ ["Encounters"]="Gặp quái",
+ ["Enter Big Top and teleport beside the statue. Catch its wild Clown Pirate using your selected balls; fight crew only when intercepted. Locked statues wait rather than clearing every trainer."]="Tới tượng ở Big Top để bắt Clown Pirate. Chỉ đánh khi bị chặn, chờ nếu tượng bị khóa.",
+ ["Event ESP"]="Đánh dấu sự kiện",
+ ["Event Encounters"]="Quái sự kiện",
+ ["Events"]="Sự kiện",
+ ["Export Config"]="Xuất cấu hình",
+ ["F6 disables Auto Hop and cancels scheduled retries without stopping farming or raids. An already processing Roblox teleport may still finish."]="F6 tắt tự đổi máy chủ và hủy lượt thử lại.",
+ ["F8 to pause or resume. Right Shift to show or hide the menu."]="F8 để tạm dừng hoặc tiếp tục. Shift phải để ẩn hoặc hiện menu.",
+ ["Farm Unit Area"]="Khu chọn quái",
+ ["Farm Units"]="Quái cần cày",
+ ["Farming"]="Cày quái",
+ ["Fast Battle"]="Đánh nhanh",
+ ["Fast NPC Dialogue"]="Tua hội thoại NPC",
+ ["Fast Trainer Cycle"]="Đánh NPC nhanh",
+ ["Fast retries: 1–8s after ordinary failures; explicit rejected targets move on after 0.15s. Rate limits and pending Roblox teleports are still respected."]="Thử lại sau 1–8 giây nếu lỗi. Bỏ qua máy chủ từ chối sau 0,15 giây. Vẫn tuân thủ giới hạn Roblox.",
+ ["Filter all automatic shiny catches, including raid drops. Unselected shinies pause; webhooks still report them. Off catches all shinies as before."]="Lọc mọi lần tự bắt Shiny, kể cả sau raid. Tạm dừng nếu gặp Shiny chưa chọn.",
+ ["Finds enabled Death Note, Dabura, Comet Shower, Execution and Clown Pirates events. Normal raids, Giant, Nicholas and Krampus use Classic when no matching event server is available. Event-only hunts wait 20 seconds between scans."]="Tìm các sự kiện và boss đã bật.",
+ ["Finish the trainer camera introduction using the native handoff. Auto Trainer only. Move animations and server turn timing remain native."]="Bỏ qua cảnh mở đầu của huấn luyện viên.",
+ ["Flee normal hordes. Hold for shinies, Target Species or unverified groups."]="Chạy khỏi bầy thường. Dừng khi có Shiny hoặc mục tiêu cần bắt.",
+ ["Flight Speed"]="Tốc độ bay",
+ ["Fly"]="Bay",
+ ["Foreground FPS"]="FPS khi chơi",
+ ["Gold = pickups. Blue = Secret Lair directions. ? = unverified object."]="Vàng là vật phẩm, xanh dương là lối vào Secret Lair.",
+ ["Heal the whole party now and return here. Works with Auto Heal off."]="Hồi cả đội rồi về chỗ cũ, kể cả khi tắt tự hồi.",
+ ["Healing Center"]="Trung tâm hồi phục",
+ ["Health"]="Máu",
+ ["Help"]="Trợ giúp",
+ ["Hop Server"]="Đổi máy chủ",
+ ["Hop after enabled hunts have no pending target. Auto Death Note works alone; active event pickups and battles block hopping. Requires teleport queue."]="Đổi máy chủ khi không còn mục tiêu. Không đổi lúc nhặt đồ hoặc chiến đấu. Cần hỗ trợ hàng đợi dịch chuyển.",
+ ["Horde Mode"]="Gặp bầy",
+ ["Host"]="Chủ phòng",
+ ["Host: all Member usernames. Member: Host first, then all other Members. Separate with commas; omit your own name. Ready waits for every listed teammate in the same lobby. Press Apply after editing."]="Chủ phòng nhập tên thành viên. Thành viên nhập tên chủ phòng và các bạn còn lại.",
+ ["Import Config"]="Nhập cấu hình",
+ ["Import Config JSON"]="Dán cấu hình JSON",
+ ["In Double battles, prefer attacks that can damage both remaining foes. Otherwise use the highest estimated damage. Skips immune attacks and empty PP; raid macros stay unchanged."]="Trong trận đôi, ưu tiên chiêu đánh nhiều mục tiêu.",
+ ["Include Marine Outpost Den"]="Gồm Den ở Marine Outpost",
+ ["Includes buffs, STAB and type matchups. * marks estimated stats. Excludes critical hits."]="Tính cả hiệu ứng, STAB và hệ. Dấu * là ước tính, chưa tính chí mạng.",
+ ["Instant Heal"]="Hồi phục ngay",
+ ["Interface"]="Giao diện",
+ ["Item Encounters"]="Gọi bằng vật phẩm",
+ ["Item Mode"]="Quái mang đồ",
+ ["Items"]="Vật phẩm",
+ ["Language"]="Ngôn ngữ",
+ ["Legend Mode"]="Săn huyền thoại",
+ ["Level-up moves"]="Chiêu khi lên cấp",
+ ["Limit Background FPS"]="Giới hạn FPS chạy nền",
+ ["Limit FPS"]="Giới hạn FPS",
+ ["Limits"]="Giới hạn",
+ ["Live status"]="Trạng thái",
+ ["Loading saved boss parties"]="Đang tải đội hình boss",
+ ["Location"]="Vị trí",
+ ["Lock Area"]="Khóa khu",
+ ["Lock Area uses the nearest encounter patch."]="Khóa khu dựa vào bụi gần nhất.",
+ ["Manual"]="Thủ công",
+ ["Max Distance (studs)"]="Xa nhất (stud)",
+ ["Max attempts per run"]="Số lần quay tối đa",
+ ["Member"]="Thành viên",
+ ["Members absent from the Host server for over 10 minutes are removed. A Host without Members switches to Off. All named players must occupy distinct slots with lineups in the same lobby before any Member readies. Host waits for every configured Member to Ready. Outsiders cannot replace missing teammates. If the lobby timer gets too low, leave and retry. Only Host enables server hopping."]="Loại người vắng khỏi máy chủ của chủ phòng quá 10 phút. Hết thành viên thì tắt co-op. Chờ đủ người đúng tên và đội hình. Chủ phòng sẵn sàng cuối cùng và là người duy nhất bật đổi máy chủ.",
+ ["Meteor Crash Guide"]="Hướng dẫn Meteor Crash",
+ ["Meteor Crash • Secret Lair via Sukuna Cave. Stops farming, quests and collection."]="Đến Secret Lair qua hang khi có Meteor Crash.",
+ ["Minimum Grade"]="Hạng tối thiểu",
+ ["Mode guide"]="Cách chọn chế độ",
+ ["Monitor"]="Theo dõi",
+ ["Move Learning"]="Học chiêu",
+ ["Movement"]="Di chuyển",
+ ["Multi-select OR: keep any matching encounter; Run from the rest. Unit Mode uses Farm Unit Area and Farm Units below. Shinies and catch targets stay protected. Empty = normal farming."]="Chỉ cần khớp một chế độ. Để trống để đánh bình thường. Shiny và mục tiêu bắt luôn được bảo vệ.",
+ ["Nearest"]="Gần nhất",
+ ["No encounters within range"]="Không tìm thấy quái trong phạm vi",
+ ["No matching controls"]="Không có kết quả",
+ ["No options"]="Không có lựa chọn",
+ ["No party saved"]="Chưa lưu đội",
+ ["Noclip"]="Xuyên tường",
+ ["Normal targets only. Max damage must be below HP. Critical hits can KO. Retries missed catches."]="Chỉ áp dụng với quái thường. Sát thương tối đa phải thấp hơn HP. Chí mạng vẫn có thể hạ quái.",
+ ["Now is the current activity or blocker. Hunt/Shop notes are the latest subsystem updates; older notes show their age. Other tabs contain settings, not duplicate status panels. Right Shift: menu • F8: pause • F6: stop Auto Hop."]="Dòng Hiện tại cho biết tác vụ đang chạy hoặc lý do chờ.",
+ ["Off"]="Tắt",
+ ["Off = solo. Enter every other teammate on each account. Member puts Host first and follows Host via Link or friends. Enable the same bosses and save each account's own party."]="Tắt để đánh một mình. Nhập đủ tên những người còn lại.",
+ ["Only hunt selected normal raid bosses. Empty = skip all normal raids. Auto Hop checks other enabled bosses first. Use the same targets on Host and Member."]="Chỉ săn boss raid thường đã chọn.",
+ ["Open AniDex"]="Mở AniDex",
+ ["Open AniPortal"]="Mở AniPortal",
+ ["Open Shiny Hunter"]="Mở Shiny Hunter",
+ ["Open Wonder Trading"]="Mở Wonder Trading",
+ ["Open native Shiny Hunter and gifting options."]="Mở Shiny Hunter trong game.",
+ ["Open native global raid and world event tracking."]="Mở bảng raid và sự kiện thế giới.",
+ ["Open native trading. Choose the mode and confirm trades yourself."]="Mở giao dịch trong game. Tự chọn quái.",
+ ["Open the in-game AniDex. Right Shift hides Aqua."]="Mở AniDex trong game. Shift phải để ẩn Aqua.",
+ ["Optional. Session only. Reports each confirmed shiny appearance, including shiny horde members, whether selected for catching or not. Clear to disable."]="Không bắt buộc. Chỉ dùng trong phiên này để báo Shiny.",
+ ["Other / Special"]="Khác / Đặc biệt",
+ ["Overview"]="Tổng quan",
+ ["Paste Export Config JSON here, then click Import Config. Same Roblox account only."]="Dán JSON đã xuất rồi bấm Nhập cấu hình.",
+ ["Pause Automation"]="Tạm dừng tự động",
+ ["Paused"]="Tạm dừng",
+ ["Pawn Item Rarities"]="Độ hiếm cần mua",
+ ["Pawn Items To Buy"]="Vật phẩm cần mua",
+ ["Pawn Keep Berry"]="Berry giữ lại",
+ ["Pawn Shop"]="Tiệm cầm đồ",
+ ["Pawn Shop Buy Mode"]="Chế độ mua đồ",
+ ["Performance"]="Hiệu năng",
+ ["Pickup Radius (studs)"]="Bán kính nhặt (stud)",
+ ["Ping Drop Targets"]="Báo vật phẩm cần tìm",
+ ["Player"]="Người chơi",
+ ["Player ESP"]="ESP người chơi",
+ ["Players"]="Người chơi",
+ ["Preferences"]="Tùy chọn",
+ ["Purchase"]="Mua hàng",
+ ["Quest and mastery unlocks, including Cursed King."]="Quái mở qua nhiệm vụ hoặc thông thạo, gồm Cursed King.",
+ ["Quests & Items"]="Nhiệm vụ và đồ",
+ ["RShop / Party Details"]="RShop và đội hình",
+ ["RShop: stop native Auto Roll, select a party unit and Ability or a matching stat. Uses Jewels. Keep Roll uncovered. Stops on any selected ability."]="Tắt Auto Roll của game, chọn quái và thuộc tính trong RShop. Tốn Jewels. Giữ nút Roll hiển thị.",
+ ["Raid Boss Targets"]="Boss raid cần săn",
+ ["Reading this panel"]="Cách đọc bảng",
+ ["Ready"]="Sẵn sàng",
+ ["Recovery"]="Hồi phục",
+ ["Reduce approach, interaction retry and post-battle idle waits. Round Delay still controls repeat rounds. Disable to restore normal pacing."]="Rút ngắn thời gian tiếp cận và thử lại.",
+ ["Refresh Areas"]="Tải lại khu vực",
+ ["Refresh Diving"]="Cập nhật lượt lặn",
+ ["Refresh Diving Cooldown"]="Cập nhật hồi lặn",
+ ["Refresh Quests"]="Tải lại nhiệm vụ",
+ ["Refresh Trainers"]="Tải lại huấn luyện viên",
+ ["Refresh the Auto NPC farming map while active; otherwise scan the current map. Turn Auto NPC off to choose another farming location."]="Tải lại danh sách NPC của map.",
+ ["Refresh the server's remaining free dive time."]="Kiểm tra thời gian còn lại trước lượt lặn miễn phí.",
+ ["Reload quest progress. [Done] means the objective is complete."]="Tải lại tiến độ. [Done] là đã hoàn thành.",
+ ["Remove each caught species from this area’s selection."]="Xóa loài đã bắt khỏi danh sách mục tiêu của khu này.",
+ ["Repeat NPC"]="Đánh lại NPC",
+ ["Repeat the route when rematches are available."]="Lặp lại khi có thể tái đấu.",
+ ["Restore rendering when Roblox regains focus."]="Bật lại hiển thị khi quay về Roblox.",
+ ["Return after battle if ANY selected party slot faints or runs out of attack PP. Works with Auto Battle, Auto Farm and Auto NPC."]="Sau trận, đi hồi nếu bất kỳ vị trí đã chọn nào gục hoặc hết PP tấn công.",
+ ["Rewards"]="Phần thưởng",
+ ["Roaming"]="Quái lang thang",
+ ["Round Delay (seconds)"]="Nghỉ giữa vòng (giây)",
+ ["Route 1 leads to Timber Town. Stops farming, quests, flight and collection."]="Route 1 dẫn đến Timber Town.",
+ ["Routes"]="Lộ trình",
+ ["Run from Hordes"]="Chạy khỏi bầy",
+ ["Run once, then switch to the next living saved teammate. Example 1:11111 uses move 1 five times. Empty PP on the next configured move switches early. auto keeps automatic move choice."]="Chạy một lần rồi đổi sang đồng đội còn sống. 1:11111 dùng chiêu 1 năm lần. Hết PP thì đổi sớm. auto để tự chọn chiêu.",
+ ["Santa Flyover refreshes Christmas Presents on Christmas Island. Auto Collect Events uses only present spots the game enables for your account. Snowflakes are Wild reward currency, not ground pickups: the native seasonal reward table lists 10–20 on Christmas Island, or 10 in Route 1 during Snowfall. Reward eligibility is controlled by the game. View availability in Overview; existing Wild modes still decide whether to catch, fight or run."]="Santa Flyover làm mới quà Giáng sinh.",
+ ["Save "]="Lưu ",
+ ["Save Now"]="Lưu ngay",
+ ["Save failed"]="Lưu thất bại",
+ ["Saved"]="Đã lưu",
+ ["Saved per map. While Auto NPC runs, this list stays pinned to its farming map through event trips. Locked/cooldown trainers remain listed but are not clicked."]="Lưu riêng theo từng map.",
+ ["Saved raid teams"]="Đội raid đã lưu",
+ ["Scan the current map."]="Quét lại map hiện tại.",
+ ["Search Radius (studs)"]="Bán kính tìm kiếm (stud)",
+ ["Search controls"]="Tìm cài đặt",
+ ["Select"]="Chọn",
+ ["Select All / Deselect All affects the selected rarities only. Hidden selections are kept. Empty = buy nothing."]="Chọn hoặc bỏ tất cả chỉ áp dụng với độ hiếm đang hiện. Để trống để không mua.",
+ ["Select a region, Item Encounters or Event Encounters. This does not change your farm destination."]="Chọn khu, quái gọi bằng vật phẩm hoặc sự kiện. Không đổi điểm cày.",
+ ["Send a test without mentions."]="Gửi thử không gắn thẻ.",
+ ["Send virtual Right Ctrl when idle. F8 pauses it."]="Gửi phím Ctrl phải khi đứng yên lâu.",
+ ["Session"]="Phiên chơi",
+ ["Set Farm Center"]="Đặt tâm vùng cày",
+ ["Settings"]="Cài đặt",
+ ["Settings auto-save every 5 seconds per account."]="Tự lưu mỗi 5 giây theo tài khoản.",
+ ["Shinies"]="Quái Shiny",
+ ["Shiny Catch Ball"]="Bóng bắt Shiny",
+ ["Shiny Catch Ball order"]="Thứ tự bóng bắt Shiny",
+ ["Shiny Catch Ball • move to first"]="Ưu tiên bóng bắt Shiny",
+ ["Shiny Mode"]="Săn Shiny",
+ ["Shiny Protection"]="Bảo vệ Shiny",
+ ["Shiny Select Area"]="Nguồn Shiny",
+ ["Shiny Species To Catch"]="Shiny cần bắt",
+ ["Shop"]="Cửa hàng",
+ ["Shorten automatic Wild entry/reveal, confirmed Wild/Horde flee recall and exit fades. Keeps native battle handoff and shiny/item verification. Manual, raid and story intros are unchanged."]="Rút ngắn mở đầu và kết thúc trận hoang dã.",
+ ["Show Damage Estimates"]="Ước tính sát thương",
+ ["Show Keybinds"]="Hiện phím tắt",
+ ["Show Objective"]="Hiện mục tiêu",
+ ["Show the selected quest step and restart navigation."]="Hiện bước hiện tại và mục tiêu.",
+ ["Side Quest • NPC"]="Nhiệm vụ phụ • NPC",
+ ["Side quests"]="Nhiệm vụ phụ",
+ ["Signature Mode"]="Kỹ năng đặc trưng",
+ ["Skip"]="Bỏ qua",
+ ["Skip Trainer Intro"]="Bỏ qua mở đầu",
+ ["Skip typing and continue only the selected Auto NPC trainer's active dialogue. Rematch Yes keeps its existing checks. Manual, quest, shop, nurse, raid and story dialogue are unchanged."]="Tua nhanh hội thoại với NPC.",
+ ["Smart"]="Thông minh",
+ ["Smart upgrades similar attacks and skips uncertain choices. Skip keeps your four moves. Manual leaves the decision to you."]="Thông minh ưu tiên nâng cấp chiêu tương tự. Bỏ qua giữ nguyên bốn chiêu. Thủ công để bạn tự quyết.",
+ ["Species and evolutions from the selected source."]="Các loài và dạng tiến hóa thuộc nguồn đã chọn.",
+ ["Species and evolutions in Shiny Select Area. Other areas' selections stay saved. Use Other / Special for non-wild units, or All Areas for the complete list."]="Các loài và dạng tiến hóa thuộc nguồn đã chọn. Chọn Tất cả khu vực để xem toàn bộ.",
+ ["St. Nicholas status"]="Trạng thái St. Nicholas",
+ ["Stand near the machine to play repeatedly. May spend Berry."]="Đứng gần máy để chơi.",
+ ["Start and play each round. May spend Berry."]="Tự bắt đầu và chơi từng vòng.",
+ ["Starting • current activity, co-op, hunt and recovery appear here"]="Đang tải trạng thái hoạt động.",
+ ["Stat"]="Chỉ số",
+ ["Stats"]="Chỉ số",
+ ["Stock"]="Kho hàng",
+ ["Stop Auto Hop • F6"]="Dừng đổi máy chủ • F6",
+ ["Stop automation and restore changed settings."]="Dừng tự động và khôi phục nhân vật.",
+ ["Stop scheduled hop retries. A teleport already processing in Roblox may still complete."]="Hủy lượt thử lại đã lên lịch. Không hủy dịch chuyển đang diễn ra.",
+ ["Stop the route and pause automation."]="Hủy lộ trình và tạm dừng tự động.",
+ ["Stops at target, attempt limit, party change or F8."]="Dừng khi đạt mục tiêu, hết lượt hoặc thiếu tài nguyên.",
+ ["Submarine"]="Tàu ngầm",
+ ["Target Abilities"]="Kỹ năng mục tiêu",
+ ["Target HP (%)"]="HP mục tiêu (%)",
+ ["Target Species"]="Loài cần bắt",
+ ["Teleport to Ancient Giant"]="Đến Ancient Giant",
+ ["Teleport to AniCenter"]="Đến AniCenter",
+ ["Teleport to AniDance"]="Đến AniDance",
+ ["Teleport to Area"]="Đến khu đã chọn",
+ ["Teleport to Dabura"]="Đến Dabura",
+ ["Teleport to Karoo Run"]="Đến Karoo Run",
+ ["Teleport to Submarine"]="Đến tàu ngầm",
+ ["Test Event Webhook"]="Thử webhook sự kiện",
+ ["The entrance marker shows the route even when the raid is closed."]="Lối vào vẫn được đánh dấu khi raid đóng.",
+ ["Throw the selected Shiny Catch Ball once per shiny without attacking."]="Dùng bóng Shiny đã chọn, không tấn công.",
+ ["Trainer Surf Speed (studs/s)"]="Tốc độ lướt sóng (stud/s)",
+ ["Trainers"]="Huấn luyện viên",
+ ["Travel"]="Đến khu vực",
+ ["Also available through encounter items."]="Có thể gọi bằng vật phẩm gặp quái.",
+ ["Travel & range"]="Di chuyển và phạm vi",
+ ["Travel and start the free dive when charged. Play the dive manually. F8 resumes automation."]="Tự đến và bắt đầu khi có lượt miễn phí. Bạn tự chơi phần lặn. F8 để tiếp tục.",
+ ["Travel status"]="Trạng thái di chuyển",
+ ["Travel to Marine Outpost during the event, enter the native guard encounter and challenge the King. Requires the story unlock. Death Note, Comet and Meteor retain priority."]="Đến Marine Outpost khi có sự kiện.",
+ ["Travel to Route 1 and collect comets. Takes priority over Meteor Crash and Giant."]="Đến Route 1 và nhặt vật phẩm sao chổi.",
+ ["Travel to Shibuya, collect the book and fight. Highest priority."]="Đến Shibuya và nhặt Death Note.",
+ ["Unit Mode"]="Chọn quái",
+ ["Unit Mode saves targets per area. Encounter Area controls travel."]="Lưu mục tiêu riêng cho từng khu. Chọn nơi di chuyển ở Khu cày quái.",
+ ["Unload Aqua • End"]="Thoát Aqua • End",
+ ["Unverified wild Pirate Hunter can be attacked. Other unverified wild targets pause for F7."]="Có thể đánh Pirate Hunter hoang dã chưa xác minh. Gặp loài khác chưa rõ sẽ chờ F7.",
+ ["Use Auto Catch ball and weaken settings for the King encounter. Off fights until defeated."]="Dùng bóng và thiết lập giảm HP đã chọn. Tắt để đánh đến khi thắng.",
+ ["Use the first stocked ball; only switch when empty. Only selected types may be used, including rare balls."]="Dùng bóng đầu tiên còn hàng theo thứ tự đã chọn. Chỉ đổi khi hết bóng.",
+ ["Validate and save pasted JSON, back up the old config, then reload paused. F8 resumes."]="Kiểm tra JSON, sao lưu cấu hình cũ rồi tải lại ở trạng thái tạm dừng. Nhấn F8 để tiếp tục.",
+ ["Visit Route 1, Shibuya and Route 2 once. Skip claimed rewards. Start outdoors."]="Ghé Route 1, Shibuya và Route 2 một lần. Bỏ qua thưởng đã nhận.",
+ ["Visit selected trainers and accept rematches. Enable Auto Battle to fight."]="Tới từng huấn luyện viên đã chọn và nhận trận.",
+ ["Visit the selected NPC, follow supported objectives and return for rewards. Enable Auto Battle for fights."]="Đến NPC đã chọn và làm nhiệm vụ theo từng bước.",
+ ["WASD to move, Space to rise, Left Ctrl to descend."]="WASD để di chuyển, Space để lên cao, Ctrl trái để hạ xuống.",
+ ["Wait for each map to load before continuing."]="Chờ tải xong từng map rồi mới đi tiếp.",
+ ["Waiting for battle or items"]="Đang chờ trận hoặc vật phẩm",
+ ["Waiting for map"]="Đang tải map",
+ ["Waiting for movement"]="Đang chờ di chuyển",
+ ["Walk Speed"]="Tốc độ đi bộ",
+ ["Walk speed"]="Tốc độ đi bộ",
+ ["Weaken Before Catch"]="Giảm HP trước khi bắt",
+ ["Wild Farm Modes"]="Chế độ cày quái",
+ ["Window position"]="Vị trí cửa sổ",
+ ["World & events"]="Thế giới và sự kiện",
+}
+local function tr(text)
+ if opt.language~="Tiếng Việt" or type(text)~="string" then return text end
+ if vi[text] then return vi[text] end
+ for _,prefix in ipairs({"Auto Catch After Fight - ","Auto Flee After Fight - ","Auto Hunt ","Auto Roll ","Save "}) do
+  if text:sub(1,#prefix)==prefix then return vi[prefix]..text:sub(#prefix+1) end
+ end
+ if text:find("Now: ",1,true)==1 then
+  return (text:gsub("Now: Ready","Hiện tại: Sẵn sàng"):gsub("Now: ","Hiện tại: "):gsub("Location: ","Vị trí: "):gsub("Paused • F8 to resume","Tạm dừng • F8 để tiếp tục"):gsub("Now: Ready","Hiện tại: Sẵn sàng"))
+ end
+ return text
+end
 local Kamio={}
 function Kamio:CreateWindow(config)
  local callbacks={destroy={},open={},close={}}
@@ -4338,9 +4691,14 @@ local function box(p,x,y,w,h,c,r,kind)
  if r then round(o,r) end
  return o
 end
+local originals=setmetatable({},{__mode="k"})
+local redraw={}
 local function label(p,s,x,y,w,h,size,c,bold,kind)
  local o=box(p,x,y,w,h,nil,nil,kind or "TextLabel")
- o.Text=s
+ if kind=="TextBox" then o.Text=s else
+  o.Text=tr(s)
+  if type(s)=="string" and s~="" then originals[o]=s end
+ end
  o.TextSize=math.max(12,size<=13 and size+1 or size)
  o.TextColor3=c or white
  o.Font=bold and boldFont or regularFont
@@ -4525,7 +4883,7 @@ icon(searchShell,"search",10,7,dim)
 local search=label(searchShell,"",38,0,162,34,13,white,false,"TextBox")
 search.Focused:Connect(function() tint(searchShell.UIStroke,{Color=mint}) end)
 search.FocusLost:Connect(function() tint(searchShell.UIStroke,{Color=line}) end)
-search.PlaceholderText="Search controls"
+search.PlaceholderText=tr("Search controls")
 search.PlaceholderColor3=dim
 search.ClearTextOnFocus=false
 local body=box(win,196,65,632,472,nil,nil,"ScrollingFrame")
@@ -4726,7 +5084,7 @@ local empty=label(body,"No matching controls",12,10,500,40,14,muted)
 render=function()
  local q=string.lower(search.Text)
  local y={2,2}
- title.Text=current
+ title.Text=tr(current)
  for name,p in pairs(pages) do
   local active=name==current
   for _,group in ipairs(p.sections) do
@@ -4735,7 +5093,7 @@ render=function()
    local collapsed=group.closed and q==""
    local last
    for _,r in ipairs(group.rows) do
-    local show=active and (string.find(group.key,q,1,true)~=nil or string.find(r.key,q,1,true)~=nil)
+    local show=active and not r.frame:GetAttribute("HiddenControl") and (string.find(group.key,q,1,true)~=nil or string.find(r.key,q,1,true)~=nil)
     matched=matched or show
     r.frame.Visible=show and not collapsed
     if r.frame.Visible then
@@ -4893,7 +5251,7 @@ local function arrange()
  for _,g in ipairs(groups) do
   if g.header then
    g.header.Position=xy(19,y)
-   g.header.Text=string.upper(g[1])
+   g.header.Text=tr(g[1])
    g.arrow.Rotation=g.closed and -90 or 0
    y+=30
   end
@@ -4938,10 +5296,10 @@ arrange()
 
 local sections={
  Overview={{"Live status",1},{"World & events",2,"World & events"},{"Help",1,"Reading this panel"}},
- Farming={{"Encounters",1},{"Location",2,"Encounter Area"},{"Recovery",1,"Auto Heal"}},
+ Farming={{"Encounters",1},{"Travel & range",2,"Encounter Area"},{"Unit Mode",2,"Farm Unit Area"},{"Recovery",1,"Auto Heal"}},
  Trainers={{"Trainers",1},{"Session",2,"Auto NPC"}},
  Battle={{"Battle",1},{"Alerts",2,"Discord Webhook"},{"Display",2,"Show Damage"},{"Automation",1,"Auto Swap"}},
- Catching={{"Catch settings",1},{"Targets",2,"Catch Area"},{"Shinies",2,"Auto Catch Shinies"}},
+ Catching={{"Catch settings",1},{"Catch targets",2,"Catch Area"},{"Shinies",2,"Auto Catch Shinies"}},
  ["Quests & Items"]={{"Rewards",1},{"Items",1,"Auto Collect"},{"Side quests",2,"Side Quest"}},
  Travel={{"Location",1},{"Destinations",2,"Teleport to Pawn"},{"Routes",2,"Destination"}},
  Submarine={{"Travel",1},{"Diving",2,"Diving"},{"Diving",2,"Refresh Diving"}},
@@ -4950,7 +5308,7 @@ local sections={
  Events={{"Display",1},{"Collection",2,"Auto Collect"}},
  Arcade={{"AniDance",1},{"Karoo Run",2,"Teleport to Karoo"}},
  ["Player ESP"]={{"Players",1},{"Display",2,"Color"}},
- Settings={{"Performance",1},{"Session",2,"Save Now"}},
+ Settings={{"Interface",1},{"Performance",1,"Anti-AFK"},{"Session",2,"Save Now"}},
  ["Auto Roll"]={{"Session",1},{"Stats",2,"Stat"}},
  ["Boss Hunt"]={{"Monitor",1},{"Giant",1,"Auto Hunt Giant"},{"Dabura",2,"Auto Hunt Dabura"},{"St. Nicholas",1,"Auto Hunt St. Nicholas"},{"Krampus",1,"Auto Hunt Krampus"},{"Raid",2,"Auto Hunt Raid"},{"Travel",2,"Auto Hop"}},
 }
@@ -4992,9 +5350,10 @@ local function control(p,opt,width,space)
   local h=top+(desc.Visible and wrap(desc,274)+5 or 0)
   h=math.max(43,h+(space or 4))
   f.Size=xy(298,h)
-  record.key=(cap.Text.." "..desc.Text):lower()
+  record.key=(opt.Title.." "..cap.Text.." "..desc.Text):lower()
   return h
  end
+ table.insert(redraw,resize)
  return f,resize(),resize,desc
 end
 local hotkeys={Fly={"Fly","F1"},["Custom Walk Speed"]={"WalkSpeedEnabled","F2"},Noclip={"NoClip","F3"}}
@@ -5021,13 +5380,15 @@ function methods:Toggle(opt)
  end
  if key then quick[Enum.KeyCode[key[2]]]=flip end
  button(f,"",0,0,298,h-1,flip).Name="Switch"
+ table.insert(redraw,function() f.Switch.Size=xy(298,f.Size.Y.Offset-1) end)
  paint()
  return {Set=function(_,v) if on~=(v==true) then on=v==true paint() end end}
 end
 function methods:Button(opt)
  local f,h=control(self,opt,242)
  centerText(f,"›",258,0,28,35,20,mint)
- button(f,"",0,0,298,h-1,function() invoke(opt) end)
+ local action=button(f,"",0,0,298,h-1,function() invoke(opt) end)
+ table.insert(redraw,function() action.Size=xy(298,f.Size.Y.Offset-1) end)
  return {}
 end
 function methods:Paragraph(opt)
@@ -5036,6 +5397,8 @@ function methods:Paragraph(opt)
  resize()
  local function change(t,v)
   v=tostring(v or "")
+  originals[t]=v
+  v=tr(v)
   if t.Text==v then return end
   t.Text=v
   resize()
@@ -5046,6 +5409,7 @@ end
 function methods:Input(opt)
  local f,h=control(self,opt,274,42)
  local shell=box(f,12,h-39,274,30,field,7)
+ table.insert(redraw,function() shell.Position=xy(12,f.Size.Y.Offset-39) end)
  local t=label(shell,tostring(opt.Value or ""),9,0,256,30,13,white,false,"TextBox")
  t.PlaceholderText=opt.Placeholder or ""
  t.PlaceholderColor3=dim
@@ -5105,7 +5469,7 @@ function methods:Dropdown(opt)
  local multi=opt.Multi==true
  local values=table.clone(opt.Values or {})
  local inline=not opt.Desc and measure:GetTextSize(opt.Title,14,regularFont,Vector2.new(1000,100)).X<=100
- local frame,baseHeight=control(self,opt,inline and 104 or 274,inline and 4 or 42)
+ local frame,baseHeight,resize=control(self,opt,inline and 104 or 274,inline and 4 or 42)
  local bx,bw=inline and 117 or 12,inline and 168 or 274
  if inline then frame.Caption.Position=xy(12,0) frame.Caption.Size=xy(104,43) end
  local menu=box(frame,12,baseHeight,274,0,side,7,"ScrollingFrame")
@@ -5141,14 +5505,14 @@ local chosen=""
    local function captionText()
     if multi then
      if #selections==0 then
-      caption.Text="Select"
+      caption.Text=tr("Select")
      elseif #selections==1 then
-      caption.Text=tostring(selections[1])
+      caption.Text=tr(tostring(selections[1]))
      else
-      caption.Text=#selections.." selected"
+      caption.Text=tr("Select").." ("..#selections..")"
      end
     else
-     caption.Text=chosen~="" and chosen or "Select"
+     caption.Text=tr(chosen~="" and chosen or "Select")
     end
    end
 
@@ -5184,6 +5548,19 @@ local chosen=""
  rebuild()
  captionText()
 local handle={}
+   table.insert(redraw,function()
+    baseHeight=resize()
+    if inline then frame.Caption.Position=xy(12,0);frame.Caption.Size=xy(104,43) end
+    menu.Position=xy(12,baseHeight)
+    b.Position=xy(bx,inline and 7 or baseHeight-39)
+    captionText()
+    layout()
+   end)
+   function handle:Show(enabled)
+    frame:SetAttribute("HiddenControl",not enabled)
+    if not enabled then menu.Visible=false end
+    layout()
+   end
    function handle:Refresh(list)
     values=table.clone(list or {})
     if multi then
@@ -5260,6 +5637,16 @@ function api:Tab(info)
   solid(button(position,"Center",196,7,89,29,center,mint),field)
  end
  return p
+end
+function api:RefreshLanguage()
+ for object,original in pairs(originals) do
+  if object.Parent then object.Text=tr(original) end
+ end
+ search.Text=""
+ search.PlaceholderText=tr("Search controls")
+ for _,fn in ipairs(redraw) do fn() end
+ arrange()
+ render()
 end
 function api:SelectTab(index)
  current=order[index] or current
@@ -5878,6 +6265,13 @@ end
 local arcade=win:Tab({Title="Arcade",Icon="gamepad-2"})
 local esp=win:Tab({Title="Player ESP",Icon="eye"})
 local perf=win:Tab({Title="Settings",Icon="settings"})
+perf:Dropdown({Title="Language",Values={"English","Tiếng Việt"},Value=opt.language,Multi=false,Callback=function(value)
+    local language=type(value)=="table" and value[1] or value
+    if language~="English" and language~="Tiếng Việt" then return end
+    opt.language=language
+    win:RefreshLanguage()
+    if not pcall(saveConfig) then notify("Save failed") end
+end})
 do
     local page=win:Tab({Title="Auto Roll",Icon="dice-5"})
     local rank={F=1,D=2,C=3,B=4,A=5,S=6,SS=7,SSS=8}
@@ -6105,13 +6499,13 @@ switches.pause.ui=farm:Toggle({Title="Pause Automation",Desc="F8 to pause or res
     switches.pause.value=v
     if paused~=v then pause() end
 end})
-toggle(farm,"Auto Wild Farm","farm","Search grass and moss. Select Route 3 on Dawn Island to Surf through seaweed.")
+toggle(farm,"Auto Wild Farm","farm","Choose Encounter Area to travel and farm automatically. Nearest and Lock Area stay local. Route 3 uses Surf.")
 farm:Dropdown({Title="Wild Farm Modes",Desc="Multi-select OR: keep any matching encounter; Run from the rest. Unit Mode uses Farm Unit Area and Farm Units below. Shinies and catch targets stay protected. Empty = normal farming.",Values=trainers.wild.labels,Value=table.clone(opt.wildModes),Multi=true,AllowNone=true,Callback=function(value)
     opt.wildModes=trainers.normalizeWildModes(value)
     trainers.wild.session=nil
     trainers.held,trainers.alerted,trainers.sent,trainers.seenCount=nil,false,false,""
 end})
-farm:Paragraph({Title="Wild mode targets",Desc="Shiny/Legend/Signature modes auto-catch matching single enemies. Signature uses the actual rolled ability and throws balls without attacking, even with Weaken enabled. Missing ability data waits. Legend uses the game's Legendary tag. Item keeps loot carriers for Auto Battle; Horde requires multiple enemies. Protected horde targets pause for manual catching. Modes combine with OR and override Run from Hordes; trainer/raid/event battles are unchanged."})
+farm:Paragraph({Title="Mode guide",Desc="Any match keeps the encounter. Shiny, Legend and Signature catch single targets. Item and Unit use Auto Battle. Protected hordes pause for manual catching."})
 do
     local picker,zone,refreshing,checkAt,last
     local function refresh(force)
@@ -6194,6 +6588,10 @@ toggle(chat,"Show Damage Estimates","showDamage","Includes buffs, STAB and type 
 local function areas()
     updateMap()
     local seen,options={},{"Nearest","Lock Area"}
+    for _,area in ipairs({"Route 1","Shibuya","Shibuya Shrine","Shibuya Sewers","Route 2","Route 3","Route 4","Christmas Island"}) do
+        seen[area]=true
+        table.insert(options,area)
+    end
     for _,label in ipairs(trainers.caves) do
         seen[label]=true
         table.insert(options,label)
@@ -6259,7 +6657,7 @@ function trainers.buildCatchCatalog(encounters,dex,items,roaming,eventRaids)
         if type(place.name)=="string" and type(place.zones)=="table" then
             local entry=catalog.areas[place.name]
             if not entry then
-                entry={map=place.map,species={},ids={},names={}}
+                entry={map=place.map,species={},ids={},names={},localNames={}}
                 catalog.areas[place.name]=entry
                 table.insert(catalog.zones,place.name)
             end
@@ -6284,6 +6682,7 @@ function trainers.buildCatchCatalog(encounters,dex,items,roaming,eventRaids)
                     if type(spawn[1])=="number" then add(spawn[1]) end
                 end
             end
+            for _,name in ipairs(entry.species) do entry.localNames[name]=true end
             -- Quest and mastery roaming encounters are added outside normal zone pools.
             -- List every configured species; the game enforces its unlock requirements.
             if type(unlocks)=="table" then
@@ -6357,7 +6756,22 @@ function trainers.buildCatchCatalog(encounters,dex,items,roaming,eventRaids)
     for old,name in pairs({["Dawn Island"]="Route 2",["Sukuna Cave"]="Cursed King's Cave",["Marine Ford"]="Route 4",["Marine Outpost"]="Route 4"}) do
         if catalog.areas[name] then catalog.aliases[key(old)]=name end
     end
-    for _,entry in pairs(catalog.areas) do table.sort(entry.species) end
+    catalog.roaming={}
+    for _,entry in pairs(catalog.areas) do
+        table.sort(entry.species)
+        entry.regular,entry.roam,entry.summons={},{},{}
+        for _,name in ipairs(entry.species) do
+            if entry.localNames and not entry.localNames[name] and itemArea.names[name] then
+                table.insert(entry.summons,name)
+            elseif entry.localNames and not entry.localNames[name] then
+                table.insert(entry.roam,name)
+                if not table.find(catalog.roaming,name) then table.insert(catalog.roaming,name) end
+            else
+                table.insert(entry.regular,name)
+            end
+        end
+    end
+    table.sort(catalog.roaming)
     table.sort(catalog.zones)
     return catalog
 end
@@ -6393,35 +6807,53 @@ do
     trainers.catchCatalog=trainers.buildCatchCatalog(require(data.EncounterTables),animon.Anidex,animon.Items,roaming,raidConfig.EventRaids)
 end
 local zones,catchAreas=trainers.catchCatalog.zones,trainers.catchCatalog.areas
+function trainers.targetLists(page,title,area,read,write)
+    local controls,refreshing={},false
+    local function values(group)
+        local entry=catchAreas[area()]
+        return entry and entry[group] or {}
+    end
+    for _,key in ipairs({"regular","roam","summons"}) do
+        local group=key
+        local list=values(group)
+        controls[group]=page:Dropdown({
+            Title=group=="regular" and title or group=="roam" and "Roaming" or "Item Encounters",
+            Desc=group=="regular" and "Species and evolutions from the selected source." or group=="roam" and "Quest and mastery unlocks, including Cursed King." or "Also available through encounter items.",
+            Values=list,Value=trainers.visibleShinySelections(read(),list),Multi=true,AllowNone=true,
+            Callback=function(value)
+                if refreshing or type(value)~="table" then return end
+                write(trainers.mergeShinySelections(read(),values(group),value))
+                pcall(saveConfig)
+            end})
+        controls[group]:Show(#list>0)
+    end
+    return function()
+        refreshing=true
+        for group,control in pairs(controls) do
+            local list=values(group)
+            control:Refresh(list)
+            control:Select(trainers.visibleShinySelections(read(),list))
+            control:Show(#list>0)
+        end
+        refreshing=false
+    end
+end
 do
     local areas={}
     for _,name in ipairs(zones) do if catchAreas[name].map then table.insert(areas,name) end end
     if not table.find(areas,opt.farmUnitArea) then opt.farmUnitArea=areas[1] or "" end
-    local picker,refreshing
-    local function values() return catchAreas[opt.farmUnitArea] and catchAreas[opt.farmUnitArea].species or {} end
-    local function selected()
-        local result={}
-        for _,name in ipairs(opt.farmUnitTargets[opt.farmUnitArea] or {}) do
-            if table.find(values(),name) then table.insert(result,name) end
-        end
-        return result
-    end
-    farm:Dropdown({Title="Farm Unit Area",Desc="Filters the unit list. Each area's selections are saved separately. Enable Unit Mode above.",Values=areas,Value=opt.farmUnitArea,Multi=false,Callback=function(v)
+    local picker
+    farm:Dropdown({Title="Farm Unit Area",Desc="Unit Mode saves targets per area. Encounter Area controls travel.",Values=areas,Value=opt.farmUnitArea,Multi=false,Callback=function(v)
         local name=type(v)=="table" and v[1] or v
         if not table.find(areas,name) then return end
         opt.farmUnitArea=name
         trainers.wild.session=nil
-        if picker then refreshing=true;picker:Refresh(values());picker:Select(selected());refreshing=false end
+        if picker then picker() end
         pcall(saveConfig)
     end})
-    picker=farm:Dropdown({Title="Farm Units",Desc="Unit Mode fights these units and runs from other normal encounters. Choose multiple units. Other enabled Wild Farm Modes also keep matching encounters.",Values=values(),Value=selected(),Multi=true,AllowNone=true,Callback=function(v)
-        if refreshing or type(v)~="table" then return end
-        local clean={}
-        for _,name in ipairs(v) do if table.find(values(),name) and not table.find(clean,name) then table.insert(clean,name) end end
-        opt.farmUnitTargets[opt.farmUnitArea]=clean
-        trainers.wild.session=nil
-        pcall(saveConfig)
-    end})
+    picker=trainers.targetLists(farm,"Farm Units",function() return opt.farmUnitArea end,
+        function() return opt.farmUnitTargets[opt.farmUnitArea] or {} end,
+        function(list) opt.farmUnitTargets[opt.farmUnitArea]=list;trainers.wild.session=nil end)
 end
 local function species(zone)
     local entry=catchAreas[zone]
@@ -6459,7 +6891,7 @@ watchCatch=function(enemy)
         table.remove(list,index)
         local saved=pcall(saveConfig)
         if zone==opt.zone and unitPicker then
-            pcall(function() unitPicker:Select(table.clone(list)) end)
+            pcall(unitPicker)
         end
         notify("Caught "..name.." • Removed from "..zone..(saved and "" or " • Save failed"))
     end
@@ -6554,31 +6986,20 @@ end
 toggle(shiny,"Weaken Before Catch","weaken","Normal targets only. Max damage must be below HP. Critical hits can KO. Retries missed catches.")
 slider(shiny,"Target HP (%)","catchHP",1,60)
 toggle(shiny,"Catch Once","catchOnce","Remove each caught species from this area’s selection.")
-local zonePicker=shiny:Dropdown({Title="Catch Area",Desc="Wild regions, Item Encounters and Event Encounters. The three Admirals roam Route 4 after their unlocks.",Values=zones,Value=opt.zone,Multi=false,Callback=function(v)
+local zonePicker=shiny:Dropdown({Title="Catch Area",Desc="Select a region, Item Encounters or Event Encounters. This does not change your farm destination.",Values=zones,Value=opt.zone,Multi=false,Callback=function(v)
     local name=type(v)=="table" and v[1] or v
     if not catchAreas[name] or name==opt.zone then return end
     opt.zone=name
-    if zoneFor(opt.area) and zoneFor(opt.area)~=name then areaPicker:Select("Nearest") end
-    local saved=filtered(name)
-    if unitPicker then
-        unitPicker:Select({})
-        unitPicker:Refresh(species(name))
-        unitPicker:Select(saved)
-    end
+    filtered(name)
+    if unitPicker then unitPicker() end
+    pcall(saveConfig)
 end})
-unitPicker=shiny:Dropdown({Title="Target Species",Desc="Area species, evolutions and quest/mastery roaming, including Star Student and Immortal Being. Game unlocks are still required. Festive variants use their base species name.",Values=species(opt.zone),Value=table.clone(picks()),Multi=true,AllowNone=true,Callback=function(v)
-    if type(v)~="table" then return end
-    local allowed=species(opt.zone)
-    local result={}
-    for k,item in pairs(v) do
-        local name=item==true and k or item
-        if table.find(allowed,name) and not table.find(result,name) then table.insert(result,name) end
-    end
-    opt.targets[opt.zone]=result
-end})
+unitPicker=trainers.targetLists(shiny,"Target Species",function() return opt.zone end,picks,
+    function(list) opt.targets[opt.zone]=list end)
 syncZone=function(area)
     local name=zoneFor(area)
-    if name and name~=opt.zone then zonePicker:Select(name) end
+    local current=catchAreas[opt.zone]
+    if name and name~=opt.zone and not (current and (current.itemEncounters or current.specialEncounters)) then zonePicker:Select(name) end
 end
 toggle(shiny,"Auto Catch Shinies","catch","Throw the selected Shiny Catch Ball once per shiny without attacking.")
 toggle(shiny,"Catch Selected Shinies Only","shinyFilter","Filter all automatic shiny catches, including raid drops. Unselected shinies pause; webhooks still report them. Off catches all shinies as before.")
@@ -6598,13 +7019,14 @@ do
     end
     table.sort(names)
     local areaOptions=table.clone(zones)
+    table.insert(areaOptions,"Roaming")
     table.insert(areaOptions,"Other / Special")
     table.insert(areaOptions,"All Areas")
     if not table.find(areaOptions,opt.shinyArea) then opt.shinyArea=zoneFor(opt.area) or opt.zone end
     if not table.find(areaOptions,opt.shinyArea) then opt.shinyArea=areaOptions[1] end
     local visible=trainers.shinyAreaSpecies(trainers.catchCatalog,names,opt.shinyArea)
     local picker,refreshing
-    shiny:Dropdown({Title="Shiny Select Area",Desc="Filters the species list for this area. Saved catches stay selected. Quest/mastery roaming is included; game unlocks are still required.",Values=areaOptions,Value=opt.shinyArea,Multi=false,Callback=function(value)
+    shiny:Dropdown({Title="Shiny Select Area",Desc="Choose a region, Roaming, Item Encounters or Event Encounters. Other selections stay saved.",Values=areaOptions,Value=opt.shinyArea,Multi=false,Callback=function(value)
         local area=type(value)=="table" and value[1] or value
         if not table.find(areaOptions,area) or area==opt.shinyArea then return end
         opt.shinyArea=area
@@ -7194,6 +7616,73 @@ local function travelTask(callback)
         travelling=false
         if not ok then warn(tostring(err)); notify("Travel interrupted") end
     end)
+end
+function trainers.wildTravel(root)
+    local area=opt.area
+    local dest=trainers.wildMaps[area]
+    if not dest then return false end
+    local function allowed()
+        return active and opt.farm and opt.area==area and not paused and not trainers.on and not opt.sideQuest
+            and not opt.fly and not inBattle() and not player:GetAttribute("InRaid") and not recovery.running
+            and not recovery.pending and not trainers.hopPending
+    end
+    updateMap()
+    if not map or not allowed() or player:GetAttribute("InCutscene") then halt();return true end
+    if trainers.currentRoomName() then halt();say("Wild - leave the room first");return true end
+    local now=os.clock()
+    if area=="Shibuya Sewers" and map.Name=="Map2(ShibuyaStation)" then
+        for obj,label in pairs(bushes) do
+            if label==area and obj:IsDescendantOf(map) then dest=map.Name;break end
+        end
+    end
+    if map.Name~=dest then
+        halt()
+        if trainers.wildRetryArea==area and now<(trainers.wildRetryAt or 0) then say("Wild - waiting to retry "..area);return true end
+        trainers.wildRetryArea,trainers.wildRetryAt=area,now+12
+        local route=mapPath(dest)
+        if not route then say("Wild - no route to "..area);return true end
+        anchor,bush,avoid,lockedArea=nil,nil,nil,nil
+        trainers.caveState,trainers.weed=nil,nil
+        restoreMove()
+        travelTask(function()
+            if allowed() and not followMaps(route,dest,area,false,allowed) then trainers.wildRetryAt=os.clock()+12 end
+        end)
+        return true
+    end
+    trainers.wildRetryAt=nil
+    if area=="Route 3" or trainers.caveSelected() then return false end
+    local pos=root.Position
+    if anchor and bush and bushes[bush]==area and bush:IsDescendantOf(map) and (anchor-pos).Magnitude<=opt.range then return false end
+    local nearest,dist=nil,math.huge
+    for obj,label in pairs(bushes) do
+        if label==area and obj:IsDescendantOf(map) and (not trainers.badLanding or obj~=trainers.badLanding or now>=trainers.retryLanding) then
+            local d=(where(obj)-pos).Magnitude
+            if d<dist then nearest,dist=obj,d end
+        end
+    end
+    if not nearest then halt();say("Wild - loading "..area);return true end
+    local point=where(nearest)
+    if dist<=math.min(55,opt.range) and math.abs(pos.Y-point.Y)<18 then
+        if not anchor or (anchor-point).Magnitude>opt.range then anchor=pos end
+        return false
+    end
+    halt()
+    if now<(trainers.nextWildLanding or 0) then return true end
+    trainers.nextWildLanding=now+3
+    local params=RaycastParams.new()
+    params.RespectCanCollide=true
+    params.FilterDescendantsInstances={player.Character,nearest}
+    local hit=world:Raycast(point+Vector3.new(0,6,0),Vector3.new(0,-24,0),params)
+    if not hit or hit.Normal.Y<.6 or hit.Material==Enum.Material.Water then
+        trainers.badLanding,trainers.retryLanding=nearest,now+15
+        say("Wild - no safe ground at "..area);return true
+    end
+    restoreMove()
+    anchor,bush,avoid,lockedArea=hit.Position,nil,nil,nil
+    player.Character:PivotTo(CFrame.new(anchor+Vector3.new(0,3,0)))
+    root.AssemblyLinearVelocity=Vector3.zero
+    say("Wild - arriving at "..area)
+    return true
 end
 function trainers.npcHomeValid(home)
     return home and trainers.on and trainers.zone==home.map and home.job==game.JobId and home.character==player.Character
@@ -11987,7 +12476,7 @@ function side.step(root,h)
     end
     if wild then
         if not opt.battle then side.wait("Enable Auto Battle for Route 2"); return end
-        navigate(root,h,"Dawn Island")
+        navigate(root,h,"Route 2")
         return
     end
     if room and not cur then
@@ -12758,6 +13247,7 @@ local function update()
         say("Waiting for movement")
         return
     end
+    if opt.farm and trainers.wildTravel(root) then return end
     navigate(root,h)
 end
 connect(UIS.InputBegan,function(input,processed)
