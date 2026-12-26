@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.3.0",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.3.1",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.3.0",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.3.1",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -168,7 +168,38 @@ function trainers.executionFinished(packet,userId)
     return how=="claimed" and packet.byId~=nil and tonumber(packet.byId)~=userId
 end
 
-local opt={autoDiving=false,huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
+function trainers.portalHopRanks(options)
+    local ranks={}
+    for i,v in ipairs({{"DeathNote","huntNote"},{"Meteor","huntDabura"},{"StarStudent","huntStar"},{"KingExecution","huntExecution"},{"ClownPirates","huntClown"}}) do
+        if options[v[2]] then ranks[v[1]]=i end
+    end
+    return ranks
+end
+function trainers.portalHopCandidates(packet,options,job,now,visited,wallTime,slots)
+    if type(packet)~="table" or packet.key~="Main" or type(packet.rows)~="table" then return nil end
+    local ranks=trainers.portalHopRanks(options)
+    local rows,seen={},{}
+    for _,r in ipairs(packet.rows) do
+        if type(r)=="table" and ranks[r.ev] and type(r.job)=="string" and r.job~="" and r.job~=job
+            and type(r.n)=="number" and type(r.max)=="number" and r.max-r.n>=slots
+            and type(r.e)=="number" and r.e>now+60
+            and (not visited[r.job] or wallTime-visited[r.job]>1200) then
+            table.insert(rows,r)
+        end
+    end
+    table.sort(rows,function(a,b)
+        if ranks[a.ev]~=ranks[b.ev] then return ranks[a.ev]<ranks[b.ev] end
+        if a.e~=b.e then return a.e>b.e end
+        return a.job<b.job
+    end)
+    local ids={}
+    for _,r in ipairs(rows) do
+        if not seen[r.job] then seen[r.job]=true;table.insert(ids,r.job) end
+    end
+    return ids
+end
+
+local opt={hopMode="Classic",autoDiving=false,huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false, fastBattle=true, fastNPCDialogue=true, trainerSurfSpeed=40, healSlots={}, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0, coopMembers={},
     pawnAuto=false,pawnMode="Remote",pawnItems={},pawnRarities={"common","uncommon","rare","epic","legendary"},pawnQuantity=1,pawnReserve=0,pawnDone={},pawnLedger={},pawnRetryAfter=0,
     fleeRaid=false,fleeDabura=false,fleeGiant=false,fleeKrampus=false,
@@ -7843,7 +7874,27 @@ function trainers.hop(auto)
         local ids={}
         local recent={}
         local seen={}
-        for page=1,5 do
+        local portalMode=auto and opt.hopMode=="AniPortal Events"
+        if portalMode and next(trainers.portalHopRanks(opt)) then
+            local remote=at(game:GetService("ReplicatedStorage"),"Remotes","PortalRemotes","Portal_Servers")
+            local response,finished
+            task.spawn(function()
+                local ok,data=pcall(function() return remote and remote:InvokeServer("events") end)
+                if ok then response=data end
+                finished=true
+            end)
+            local deadline=os.clock()+8
+            repeat task.wait(.1) until finished or not active or (trainers.hopSerial or 0)~=serial or os.clock()>deadline
+            if not active or (trainers.hopSerial or 0)~=serial then return end
+            ids=trainers.portalHopCandidates(response,opt,game.JobId,world:GetServerTimeNow(),opt.huntVisited,os.time(),trainers.coopRequiredSlots(opt)) or {}
+            if #ids==0 and not (opt.huntRaid or opt.huntGiant or opt.huntNicholas or opt.huntKrampus) then
+                trainers.hunt.next=os.clock()+20
+                trainers.hopNote("AniPortal • no eligible event server; retrying in 20s")
+                return
+            end
+            trainers.debug("Travel","portal",#ids>0 and ("AniPortal • "..#ids.." matching event servers") or "AniPortal • continuing Classic search for other enabled bosses")
+        end
+        for page=1,(#ids>0 and 0 or 5) do
             local url=("https://games.roblox.com/v1/games/%s/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100"):format(tostring(game.PlaceId))
             if cursor then url=url.."&cursor="..http:UrlEncode(cursor) end
             local data,reason=trainers.fetchHopServers(url,serial)
@@ -7867,7 +7918,7 @@ function trainers.hop(auto)
             if not trainers.coopGroupHopAllowed(opt.coopRole,trainers.coopTargets(),Players,auto) then return false end
             return not auto or (opt.huntHop and not drops.watch() and not (trainers.clownBusy and trainers.clownBusy()) and not trainers.eventFight
                 and not (trainers.eventUntil and os.clock()<trainers.eventUntil) and not paused
-                and (opt.huntNote or opt.huntGiant or opt.huntRaid or opt.huntNicholas or opt.huntKrampus or opt.huntDabura)
+                and (opt.huntNote or opt.huntStar or opt.huntExecution or opt.huntClown or opt.huntGiant or opt.huntRaid or opt.huntNicholas or opt.huntKrampus or opt.huntDabura)
                 and trainers.hunt.signature()==auto and (not opt.huntDabura or trainers.hunt.hopMeteor==trainers.hunt.meteorPending()))
         end
         if not valid() then return end
@@ -7880,7 +7931,7 @@ function trainers.hop(auto)
         for attempt=1,math.min(6,#ids) do
             if not valid() then return end
             if not active or inBattle() or player:GetAttribute("InRaid") then return end
-            local id=table.remove(ids,math.random(#ids))
+            local id=table.remove(ids,portalMode and 1 or math.random(#ids))
             trainers.debug("Travel","pick"..attempt,"Server "..string.sub(id,1,8).." • attempt "..attempt)
             local failed=false
             local processing=false
@@ -9041,6 +9092,8 @@ function trainers.hunt.setup()
             if not stored then notify("Could not save "..k.." macro to config"); trainers.debug("Hunt","macro"..k,tostring(reason),true) end
         end})
     end
+    choice(page,"Auto Hop Mode","hopMode",{"Classic","AniPortal Events"})
+    page:Paragraph({Title="AniPortal Events",Desc="Finds enabled Death Note, Dabura, Comet Shower, Execution and Clown Pirates events. Normal raids, Giant, Nicholas and Krampus use Classic when no matching event server is available. Event-only hunts wait 20 seconds between scans."})
     toggle(page,"Auto Hop Server","huntHop","Hop after enabled hunts have no pending target. Auto Death Note works alone; active event pickups and battles block hopping. Requires teleport queue.")
     page:Paragraph({Title="Stop Auto Hop • F6",Desc="F6 disables Auto Hop and cancels scheduled retries without stopping farming or raids. An already processing Roblox teleport may still finish."})
     do
@@ -9402,6 +9455,7 @@ function trainers.hunt.setup()
             .."|DeathNote="..tostring(opt.huntNote)
             .."|Clown="..tostring(opt.huntClown)
             .."|Execution="..tostring(opt.huntExecution)
+            .."|HopMode="..tostring(opt.hopMode).."|Star="..tostring(opt.huntStar)
     end
     local function meteorActive()
         local map=workspace:GetAttribute("MeteorCrashMap")
@@ -9630,6 +9684,15 @@ function trainers.hunt.setup()
             else return true end
         end
         if trainers.coopTick() then return true end
+        if opt.hopMode=="AniPortal Events" and opt.huntHop and next(trainers.portalHopRanks(opt))
+            and not (opt.huntGiant or opt.huntDabura or opt.huntRaid or opt.huntNicholas or opt.huntKrampus)
+            and active and not paused and not inBattle() and not player:GetAttribute("InRaid") then
+            if travelling or H.busy or opt.fly or player:GetAttribute("InCutscene") or not rig() or not currentMap()
+                or drops.watch() or trainers.executionPending() or trainers.eventFight or (trainers.clownBusy and trainers.clownBusy())
+                or trainers.eventUntil and now<trainers.eventUntil then return false end
+            if now>=(H.next or 0) then H.next=now+20;trainers.hop(sig) end
+            return false
+        end
         if opt.huntNote and opt.huntHop and not (opt.huntGiant or opt.huntDabura or opt.huntRaid or opt.huntNicholas or opt.huntKrampus) then
             H.noteSearchAt=H.noteSearchAt or now+5
             local action=trainers.noteHopAction(opt,{
