@@ -53,7 +53,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.3.11",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.3.12",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -122,7 +122,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.3.11",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.3.12",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -7176,7 +7176,11 @@ function trainers.refreshDiving(force)
         if active and s.divingUI then s.divingUI:SetDesc("Diving status timed out • refresh to retry") end
     end)
 end
-function trainers.submarineWater(map,position)
+function trainers.submarineWater(map,position,gateHeight)
+    -- A tall Surf gate can have its center far above sea level.
+    local half=(gateHeight or 0)*.5
+    local rise=8+half
+    local drop=math.max(25,half+8)
     local water=at(map,"Surf","OceanWater")
     if not water then return nil end
     local params=RaycastParams.new()
@@ -7188,8 +7192,8 @@ function trainers.submarineWater(map,position)
         for i=0,15 do
             local angle=i*math.pi/8
             local point=position+Vector3.new(math.cos(angle)*radius,0,math.sin(angle)*radius)
-            local hit=world:Raycast(Vector3.new(point.X,position.Y+8,point.Z),Vector3.new(0,-60,0),params)
-            if hit and hit.Instance:IsDescendantOf(water) and position.Y-hit.Position.Y<=25 then
+            local hit=world:Raycast(Vector3.new(point.X,position.Y+rise,point.Z),Vector3.new(0,-math.max(60,rise+drop),0),params)
+            if hit and hit.Instance:IsDescendantOf(water) and position.Y-hit.Position.Y<=drop then
                 local cost=(hit.Position-position).Magnitude
                 if not distance or cost<distance then best,distance=hit.Position,cost end
             end
@@ -7361,12 +7365,13 @@ trainers.travelSurf={}
 function trainers.travelSurfLeg(leg,keepGoing)
     local s=trainers.travelSurf
     local origin=leg.from
-    local camera,previous
+    local camera,previous,hold
     local function allowed()
         return active and not paused and not inBattle() and not player:GetAttribute("InRaid")
             and (not keepGoing or keepGoing())
     end
     local function release()
+        if hold then hold:Destroy();hold=nil end
         s.drive,s.map=nil,nil
         trainers.stopSurfDrive()
         if camera and previous then pcall(function() camera.CameraType=previous.kind;camera.CFrame=previous.cf end) end
@@ -7402,25 +7407,30 @@ function trainers.travelSurfLeg(leg,keepGoing)
         if (root.Position-otherSide).Magnitude<(root.Position-outside).Magnitude then outside,otherSide=otherSide,outside end
         if player.Character:GetAttribute("Surfing")~=true then
             local hover=Vector3.new(outside.X,gate.Position.Y+2,outside.Z)
-            local water,point=trainers.submarineWater(map,hover)
+            local water,point=trainers.submarineWater(map,hover,gate.Size.Y)
             if not point then
                 outside=otherSide
                 hover=Vector3.new(outside.X,gate.Position.Y+2,outside.Z)
-                water,point=trainers.submarineWater(map,hover)
+                water,point=trainers.submarineWater(map,hover,gate.Size.Y)
             end
             if not water or not point then say("Travel • no nearby water at the Marineford gate");return false end
-            hover=point+Vector3.new(0,5,0)
+            hover=Vector3.new(outside.X,point.Y+8,outside.Z)
+            hold=Instance.new("BodyPosition")
+            hold.MaxForce=Vector3.new(1e6,1e6,1e6)
+            hold.Position=hover
             player.Character:PivotTo(CFrame.lookAt(hover,point+Vector3.new(0,0,5)))
             root.AssemblyLinearVelocity=Vector3.zero
+            hold.Parent=root
             camera=world.CurrentCamera
             previous={kind=camera.CameraType,cf=camera.CFrame}
             camera.CameraType=Enum.CameraType.Scriptable
             camera.CFrame=CFrame.lookAt(hover+Vector3.new(0,9,12),point)
+            task.wait(1.2)
             local untilAt,nextClick=os.clock()+35,0
             say("Travel • activating Surf for Marineford")
             while allowed() and currentMap()==map and os.clock()<untilAt and player.Character:GetAttribute("Surfing")~=true do
                 local box=at(mainUI("ConfirmBox_Ui"),"Box")
-                local q=at(box,"QuestionPanel","Question")
+                local q=at(box,"QuestionPanel","Question") or (box and box:FindFirstChild("Question",true))
                 if visible(q) and q.Text:upper():match("^%s*SURF%s*%?%s*$") then
                     click(at(box,"YesButton"),function() return allowed() and visible(q) and q.Text:upper():match("^%s*SURF%s*%?%s*$")~=nil end)
                 elseif not visible(box) and os.clock()>=nextClick and not player:GetAttribute("InCutscene") then
