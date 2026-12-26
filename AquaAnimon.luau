@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.3.6",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.3.7",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.3.6",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.3.7",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -8178,6 +8178,40 @@ function recovery.settleNurse(allowed,seconds)
     until os.clock()>=deadline
     return false
 end
+function recovery.nurseFallback()
+    local r,h=rig()
+    local nurse=at(world,"SharedRooms","Room(AniCenter)","Nurse","HumanoidRootPart")
+    if not recovery.running or not r or not h or not nurse or paused or inBattle()
+        or player:GetAttribute("InRaid") or player:GetAttribute("InIndoorArea")~=true
+        or player:GetAttribute("InCutscene") or r.Anchored or h.WalkSpeed<=0
+        or (r.Position-nurse.Position).Magnitude>6
+        or visible(at(pg,"World","DialogueBubble","Bubble"))
+        or visible(at(mainUI("ConfirmBox_Ui"),"Box")) then return false end
+    local now=os.clock()
+    local previous=recovery.nurseRequest
+    if previous and (not previous.done or now-previous.started<8) then return false end
+    local remotes=at(game:GetService("ReplicatedStorage"),"Remotes","AniCenterRemotes")
+    local request=at(remotes,"AniCenter_HealRequest")
+    local plain=at(remotes,"AniCenter_Heal")
+    if not (request and request:IsA("RemoteFunction")) and not (plain and plain:IsA("RemoteEvent")) then return false end
+    local pending={started=now}
+    recovery.nurseRequest=pending
+    trainers.debug("Heal","native-request","Nurse click did not open dialogue; requesting native heal")
+    task.spawn(function()
+        local ok,result,reason=pcall(function()
+            if request and request:IsA("RemoteFunction") then return request:InvokeServer() end
+            plain:FireServer()
+        end)
+        pending.done=true
+        pending.accepted=ok and result==true
+        trainers.debug("Heal","native-reply",not ok and ("Native heal error: "..tostring(result))
+            or result==false and ("Native heal refused: "..tostring(reason))
+            or result==true and "Native heal accepted; verifying party HP/PP"
+            or "Native heal sent; awaiting party HP/PP",not ok or result==false)
+    end)
+    return true
+end
+
 function recovery.directNurse(allowed,huntCheck)
     local room=at(world,"SharedRooms","Room(AniCenter)")
     local nurse=at(room,"Nurse","HumanoidRootPart")
@@ -8196,7 +8230,8 @@ function recovery.directNurse(allowed,huntCheck)
         local sent=false
         if (r.Position-nurse.Position).Magnitude<=distanceLimit then sent=pcall(fireclickdetector,detector) end
         trainers.debug("Heal","direct-nurse"..attempt,"Direct nurse visit "..attempt.."/3",not sent)
-        local deadline=os.clock()+50
+        local openedAt=os.clock()
+        local deadline=openedAt+50
         local nextClick,nextCheck=0,0
         local fullAt
         repeat
@@ -8208,6 +8243,7 @@ function recovery.directNurse(allowed,huntCheck)
                 nextCheck=now+1
                 if recovery.confirmed(huntCheck) then fullAt=fullAt or now else fullAt=nil end
             end
+            if not visible(bubble) and not fullAt and now-openedAt>=3 then recovery.nurseFallback() end
             if now>=nextClick then recovery.nurseStep(bubble); nextClick=now+1.25 end
             if fullAt and now-fullAt>=1 and not visible(bubble) and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") then return true end
             if not visible(bubble) and not fullAt and (r.Position-nurse.Position).Magnitude>30 then break end
@@ -8391,7 +8427,10 @@ function recovery.perform(huntValid,huntCheck)
                 quiet=now
             elseif h.WalkSpeed<=0 or r.Anchored or player:GetAttribute("InCutscene") then
                 quiet=now
-            elseif not started and now-quiet>10 then return true end
+            elseif not started then
+                if now-quiet>=3 then recovery.nurseFallback() end
+                if now-quiet>10 then return true end
+            end
             return false
         end,sent and 55 or 1)
         if not allowed() then return end
