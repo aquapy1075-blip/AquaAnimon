@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.3.4",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.3.5",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,7 +115,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.3.4",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.3.5",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -1579,11 +1579,65 @@ function recovery.selectedNeeds(party,slots)
     if unknown then return nil end
     return false
 end
+function recovery.nursePromptAllowed(text)
+    local s=tostring(text or ""):lower()
+    if s:find("buy",1,true) or s:find("purchase",1,true) or s:find("berry",1,true) or s:find("jewel",1,true) then return false end
+    return (s:find("heal",1,true) or s:find("recover",1,true) or s:find("restore",1,true))~=nil
+        and (s:find("animon",1,true) or s:find("party",1,true) or s:find("team",1,true))~=nil
+end
+function recovery.nurseStep(bubble)
+    local r=rig()
+    local nurse=at(world,"SharedRooms","Room(AniCenter)","Nurse","HumanoidRootPart")
+    if not recovery.running or not r or not nurse or player:GetAttribute("InIndoorArea")~=true
+        or (r.Position-nurse.Position).Magnitude>10 then return false end
+    local box=at(mainUI("ConfirmBox_Ui"),"Box")
+    local question=box and box:FindFirstChild("Question",true)
+    if visible(box) then
+        if visible(question) and recovery.nursePromptAllowed(question.Text) then
+            local line=question.Text
+            return click(at(box,"YesButton"),function()
+                return recovery.running and visible(question) and question.Text==line and recovery.nursePromptAllowed(line)
+            end)
+        end
+        return false
+    end
+    if not visible(bubble) then return false end
+    local event=at(game:GetService("ReplicatedStorage"),"Dialogue_ForceClose")
+    if event and event:IsA("BindableEvent") then
+        local ok=pcall(function() event:Fire() end)
+        if ok then return true end
+    end
+    return trainers.continueText(bubble)
+end
+function recovery.readParty()
+    local now=os.clock()
+    local request=recovery.partyRequest
+    if request and now-request.started>12 then recovery.partyRequest=nil;request=nil end
+    if not request then
+        local remote=at(game:GetService("ReplicatedStorage"),"Remotes","AniCenterRemotes","AniCenter_GetParty")
+        if not remote then return nil end
+        request={started=now}
+        recovery.partyRequest=request
+        task.spawn(function()
+            local ok,data=pcall(function() return remote:InvokeServer() end)
+            if recovery.partyRequest~=request then return end
+            request.done=true
+            if ok and type(data)=="table" then request.party=data end
+        end)
+    end
+    local deadline=now+4
+    while active and not request.done and os.clock()<deadline do task.wait(.1) end
+    if request.done then
+        if recovery.partyRequest==request then recovery.partyRequest=nil end
+        return request.party
+    end
+    trainers.debug("Heal","party-timeout","Party response timed out; heal visit remains retryable",true)
+    return nil
+end
+
 function recovery.checkParty(slots)
-    local remote=at(game:GetService("ReplicatedStorage"),"Remotes","AniCenterRemotes","AniCenter_GetParty")
-    if not remote then return nil end
-    local ok,party=pcall(function() return remote:InvokeServer() end)
-    if ok and type(party)=="table" then return recovery.selectedNeeds(party,slots or recovery.slots()) end
+    local party=recovery.readParty()
+    if party then return recovery.selectedNeeds(party,slots or recovery.slots()) end
 end
 function recovery.full(party)
     if type(party)~="table" or #party<1 or #party>5 then return false end
@@ -1600,10 +1654,8 @@ function recovery.full(party)
     return true
 end
 function recovery.confirmed(huntCheck)
-    local remote=at(game:GetService("ReplicatedStorage"),"Remotes","AniCenterRemotes","AniCenter_GetParty")
-    if not remote then return false end
-    local ok,party=pcall(function() return remote:InvokeServer() end)
-    return ok and recovery.full(party) and (not huntCheck or huntCheck()==true)
+    local party=recovery.readParty()
+    return party~=nil and recovery.full(party) and (not huntCheck or huntCheck()==true)
 end
 function recovery.preflight()
     if not recovery.enabled() or inBattle() or player:GetAttribute("InRaid") then return false end
@@ -8100,11 +8152,17 @@ function recovery.settleNurse(allowed,seconds)
         if not r or not h or not nurse or player:GetAttribute("InIndoorArea")~=true or (r.Position-nurse.Position).Magnitude>=160 then return false end
         local bubble=at(pg,"World","DialogueBubble","Bubble")
         local showing=visible(bubble)
+        local confirm=at(mainUI("ConfirmBox_Ui"),"Box")
+        if visible(confirm) then
+            if os.clock()>=nextInput then recovery.nurseStep(bubble);nextInput=os.clock()+1 end
+            task.wait(.15)
+            continue
+        end
         if not showing and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") then recovery.nurseClosing=nil;return true end
         if (showing or recovery.nurseClosing or player:GetAttribute("DialogueOpen")==true) and not player:GetAttribute("InDoorTransition") and os.clock()>=nextInput then
             nextInput=os.clock()+1
             if showing then
-                if not recovery.nurseRefused(bubble) then trainers.continueText(bubble) end
+                if not recovery.nurseRefused(bubble) then recovery.nurseStep(bubble) end
             else
                 local close=at(game:GetService("ReplicatedStorage"),"Dialogue_ForceClose")
                 if close and close:IsA("BindableEvent") then close:Fire() end
@@ -8144,7 +8202,7 @@ function recovery.directNurse(allowed,huntCheck)
                 nextCheck=now+1
                 if recovery.confirmed(huntCheck) then fullAt=fullAt or now else fullAt=nil end
             end
-            if visible(bubble) and now>=nextClick then trainers.continueText(bubble); nextClick=now+1.25 end
+            if now>=nextClick then recovery.nurseStep(bubble); nextClick=now+1.25 end
             if fullAt and now-fullAt>=1 and not visible(bubble) and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") then return true end
             if not visible(bubble) and not fullAt and (r.Position-nurse.Position).Magnitude>30 then break end
             task.wait(.1)
@@ -8190,7 +8248,9 @@ function recovery.perform(huntValid,huntCheck)
     halt()
     local function roomParts()
         local room=at(world,"SharedRooms","Room(AniCenter)")
-        return at(room,"Nurse","HumanoidRootPart"),at(room,"Nurse","ClickDetector"),at(room,"AniDoor")
+        local exit=room and room:FindFirstChild("ExitTrigger",true)
+        if not exit or not exit:IsA("BasePart") then exit=at(room,"AniDoor") end
+        return at(room,"Nurse","HumanoidRootPart"),at(room,"Nurse","ClickDetector"),exit
     end
     local function inside()
         local r=rig()
@@ -8319,7 +8379,7 @@ function recovery.perform(huntValid,huntCheck)
             if visible(bubble) then
                 started=true
                 if now>=nextClick then
-                    trainers.continueText(bubble)
+                    recovery.nurseStep(bubble)
                     nextClick=now+1.25
                 end
                 quiet=now
@@ -8342,10 +8402,17 @@ function recovery.perform(huntValid,huntCheck)
     end
     if not allowed() then return end
     if inside() then
-        if not door then return false end
+        if not door then return false,"AniCenter exit trigger missing" end
         phase("leaving AniCenter")
         if not walkTo(door.Position,outsideRoom,30) then
-            if not outsideRoom() then return false end
+            if not outsideRoom() then
+                if not allowed() or not inside() or not recovery.confirmed(huntCheck) then return false end
+                local r,h=rig()
+                if not r or not h or r.Anchored or h.WalkSpeed<=0 or player:GetAttribute("InCutscene") then return false end
+                trainers.debug("Heal","exit-fallback","Exit walking path blocked; approaching native exit trigger",true)
+                player.Character:PivotTo(door.CFrame+Vector3.new(0,2,0))
+                h:MoveTo(door.Position)
+            end
         end
         if not waitFor(outsideRoom,20) then return false end
         if not waitFor(function() local r,h=rig(); return r and h and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") end,15) then return false end
