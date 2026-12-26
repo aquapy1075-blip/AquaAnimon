@@ -53,7 +53,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.3.13",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.3.14",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -122,7 +122,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.3.13",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.3.14",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -175,12 +175,46 @@ function trainers.executionFinished(packet,userId)
     return how=="claimed" and packet.byId~=nil and tonumber(packet.byId)~=userId
 end
 
+function trainers.bossOrder(options)
+    local order={"Dabura","Nicholas","Krampus","Raid","Giant"}
+    if options.bossPriority=="St. Nicholas" then order[1],order[2]=order[2],order[1] end
+    return order
+end
 function trainers.portalHopRanks(options)
     local ranks={}
     for i,v in ipairs({{"DeathNote","huntNote"},{"Meteor","huntDabura"},{"StarStudent","huntStar"},{"KingExecution","huntExecution"},{"ClownPirates","huntClown"}}) do
         if options[v[2]] then ranks[v[1]]=i end
     end
+    if options.huntNicholas then
+        ranks.StNicholas=options.bossPriority=="St. Nicholas" and 1.5 or 2.5
+    end
     return ranks
+end
+function trainers.portalPacket(events,raids,config)
+    local packet={key="Main",rows={}}
+    local definitions=config and config.EventRaids or {}
+    local species={}
+    if definitions.StNicholas and definitions.StNicholas.speciesId then species[definitions.StNicholas.speciesId]="StNicholas" end
+    if definitions.MeteorCrash and definitions.MeteorCrash.speciesId then species[definitions.MeteorCrash.speciesId]="Meteor" end
+    local function append(data,raid)
+        if type(data)~="table" or data.key~="Main" or type(data.rows)~="table" then return end
+        for _,row in ipairs(data.rows) do
+            if type(row)=="table" then
+                local ev=row.ev
+                if raid then ev=species[tonumber(row.s)] or ev end
+                if ev=="Nicholas" or ev=="St. Nicholas" then ev="StNicholas" end
+                if ev=="MeteorCrash" then ev="Meteor" end
+                if ev then
+                    local copy=table.clone(row)
+                    copy.ev=ev
+                    table.insert(packet.rows,copy)
+                end
+            end
+        end
+    end
+    append(events,false)
+    append(raids,true)
+    return packet
 end
 function trainers.portalHopCandidates(packet,options,job,now,visited,wallTime,slots)
     if type(packet)~="table" or packet.key~="Main" or type(packet.rows)~="table" then return nil end
@@ -206,7 +240,7 @@ function trainers.portalHopCandidates(packet,options,job,now,visited,wallTime,sl
     return ids
 end
 
-local opt={language="English",farmUnitArea="",farmUnitTargets={},hopMode="Classic",autoDiving=false,huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
+local opt={language="English",farmUnitArea="",farmUnitTargets={},hopMode="Classic",bossPriority="Dabura",autoDiving=false,huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false, fastBattle=true, fastNPCDialogue=true,fastTrainerCycle=true,skipTrainerIntro=true, trainerSurfSpeed=40, healSlots={}, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0, coopMembers={},
     pawnAuto=false,pawnMode="Remote",pawnItems={},pawnRarities={"common","uncommon","rare","epic","legendary"},pawnQuantity=1,pawnReserve=0,pawnDone={},pawnLedger={},pawnRetryAfter=0,
     fleeRaid=false,fleeDabura=false,fleeGiant=false,fleeKrampus=false,
@@ -4280,6 +4314,9 @@ local vi={
  ["Auto Flee After Fight - "]="Tự chạy sau trận - ",
  ["Auto Heal"]="Tự hồi phục",
  ["Auto Heal Slots"]="Vị trí cần hồi phục",
+ ["Boss Priority"]="Boss ưu tiên",
+ ["Check this boss first on the current server and in AniPortal. Only enabled hunts are considered."]="Ưu tiên boss này trên máy chủ hiện tại và khi tìm qua AniPortal. Chỉ xét boss đã bật.",
+ ["Searches events and St. Nicholas raids. Falls back to Classic if Nicholas or other raid hunts are enabled and no server matches."]="Tìm sự kiện và raid St. Nicholas. Nếu không có máy chủ phù hợp và đang săn Nicholas hoặc raid khác, chuyển sang cách tìm thường.",
  ["Auto Hop Mode"]="Kiểu đổi máy chủ",
  ["Auto Hop Server"]="Tự đổi máy chủ",
  ["Auto Hunt "]="Tự săn ",
@@ -8546,15 +8583,22 @@ function trainers.hop(auto)
         local portalMode=auto and opt.hopMode=="AniPortal Events"
         if portalMode and next(trainers.portalHopRanks(opt)) then
             local remote=at(game:GetService("ReplicatedStorage"),"Remotes","PortalRemotes","Portal_Servers")
-            local response,finished
-            task.spawn(function()
-                local ok,data=pcall(function() return remote and remote:InvokeServer("events") end)
-                if ok then response=data end
-                finished=true
-            end)
+            local packets,pending={},0
+            local function request(kind)
+                pending+=1
+                task.spawn(function()
+                    local ok,data=pcall(function() return remote and remote:InvokeServer(kind) end)
+                    if ok then packets[kind]=data end
+                    pending-=1
+                end)
+            end
+            if opt.huntDabura or opt.huntNote or opt.huntStar or opt.huntExecution or opt.huntClown then request("events") end
+            if opt.huntNicholas then request("raids") end
             local deadline=os.clock()+8
-            repeat task.wait(.1) until finished or not active or (trainers.hopSerial or 0)~=serial or os.clock()>deadline
-            if not active or (trainers.hopSerial or 0)~=serial then return end
+            while pending>0 and active and (trainers.hopSerial or 0)==serial and os.clock()<deadline do task.wait(.1) end
+            if not active or (trainers.hopSerial or 0)~=serial or trainers.hunt.signature()~=auto then return end
+            local ok,config=pcall(function() return require(game:GetService("ReplicatedStorage").Data.RaidConfig) end)
+            local response=trainers.portalPacket(packets.events,packets.raids,ok and config or nil)
             ids=trainers.portalHopCandidates(response,opt,game.JobId,world:GetServerTimeNow(),opt.huntVisited,os.time(),trainers.coopRequiredSlots(opt)) or {}
             if #ids==0 and not (opt.huntRaid or opt.huntGiant or opt.huntNicholas or opt.huntKrampus) then
                 trainers.hunt.next=os.clock()+20
@@ -9871,7 +9915,14 @@ function trainers.hunt.setup()
         end})
     end
     choice(page,"Auto Hop Mode","hopMode",{"Classic","AniPortal Events"})
-    page:Paragraph({Title="AniPortal Events",Desc="Finds enabled Death Note, Dabura, Comet Shower, Execution and Clown Pirates events. Normal raids, Giant, Nicholas and Krampus use Classic when no matching event server is available. Event-only hunts wait 20 seconds between scans."})
+    page:Dropdown({Title="Boss Priority",Desc="Check this boss first on the current server and in AniPortal. Only enabled hunts are considered.",Values={"Dabura","St. Nicholas"},Value=opt.bossPriority,Multi=false,Callback=function(v)
+        local boss=type(v)=="table" and v[1] or v
+        if (boss~="Dabura" and boss~="St. Nicholas") or boss==opt.bossPriority then return end
+        opt.bossPriority=boss
+        H.next,H.wantHop,H.idle=0,nil,nil
+        pcall(saveConfig)
+    end})
+    page:Paragraph({Title="AniPortal Events",Desc="Searches events and St. Nicholas raids. Falls back to Classic if Nicholas or other raid hunts are enabled and no server matches."})
     toggle(page,"Auto Hop Server","huntHop","Hop after enabled hunts have no pending target. Auto Death Note works alone; active event pickups and battles block hopping. Requires teleport queue.")
     page:Paragraph({Title="Stop Auto Hop • F6",Desc="F6 disables Auto Hop and cancels scheduled retries without stopping farming or raids. An already processing Roblox teleport may still finish."})
     do
@@ -10233,7 +10284,7 @@ function trainers.hunt.setup()
             .."|DeathNote="..tostring(opt.huntNote)
             .."|Clown="..tostring(opt.huntClown)
             .."|Execution="..tostring(opt.huntExecution)
-            .."|HopMode="..tostring(opt.hopMode).."|Star="..tostring(opt.huntStar)
+            .."|Priority="..tostring(opt.bossPriority).."|HopMode="..tostring(opt.hopMode).."|Star="..tostring(opt.huntStar)
     end
     local function meteorActive()
         local map=workspace:GetAttribute("MeteorCrashMap")
@@ -10257,7 +10308,7 @@ function trainers.hunt.setup()
             return active and not paused and not opt.fly and not inBattle() and signature()==sig
         end
         local unknown=false
-        local order={"Dabura","Nicholas","Krampus","Raid","Giant"}
+        local order=trainers.bossOrder(opt)
         for _,b in ipairs(order) do
             local d=defs[b]
             if b=="Dabura" and opt.huntDabura and not meteorActive() then
