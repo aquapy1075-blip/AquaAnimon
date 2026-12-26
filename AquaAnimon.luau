@@ -53,7 +53,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.3.12",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.3.13",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -122,7 +122,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.3.12",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.3.13",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -7365,13 +7365,19 @@ trainers.travelSurf={}
 function trainers.travelSurfLeg(leg,keepGoing)
     local s=trainers.travelSurf
     local origin=leg.from
-    local camera,previous,hold
+    local camera,previous,hold,home,character
     local function allowed()
         return active and not paused and not inBattle() and not player:GetAttribute("InRaid")
             and (not keepGoing or keepGoing())
     end
     local function release()
-        if hold then hold:Destroy();hold=nil end
+        if hold then
+            hold:Destroy();hold=nil
+            if home and character==player.Character and player:GetAttribute("CurrentMap")==origin
+                and not character:GetAttribute("Surfing") and not player:GetAttribute("InCutscene") and not inBattle() then
+                character:PivotTo(home)
+            end
+        end
         s.drive,s.map=nil,nil
         trainers.stopSurfDrive()
         if camera and previous then pcall(function() camera.CameraType=previous.kind;camera.CFrame=previous.cf end) end
@@ -7379,6 +7385,22 @@ function trainers.travelSurfLeg(leg,keepGoing)
     end
     local ok,result=pcall(function()
         local map,root,h,gate,stable
+        if trainers.currentRoomName()=="Room(AniCenter)" then
+            local room=at(world,"SharedRooms","Room(AniCenter)")
+            local exit=room and (room:FindFirstChild("ExitTrigger",true) or room:FindFirstChild("AniDoor"))
+            if not exit or not exit:IsA("BasePart") then return false end
+            say("Travel - leaving AniCenter")
+            local deadline=os.clock()+15
+            repeat
+                if not allowed() or os.clock()>deadline then return false end
+                local r,hum=rig()
+                if r and hum and not r.Anchored and hum.WalkSpeed>0 and not player:GetAttribute("InCutscene") then
+                    if (r.Position-exit.Position).Magnitude>12 then player.Character:PivotTo(exit.CFrame*CFrame.new(0,2,5)) end
+                    hum:MoveTo(exit.Position)
+                end
+                task.wait(.4)
+            until not trainers.currentRoomName() and not player:GetAttribute("InIndoorArea")
+        end
         local gateReady=false
         local deadline=os.clock()+90
         while not gateReady and os.clock()<=deadline do
@@ -7415,6 +7437,8 @@ function trainers.travelSurfLeg(leg,keepGoing)
             end
             if not water or not point then say("Travel • no nearby water at the Marineford gate");return false end
             hover=Vector3.new(outside.X,point.Y+8,outside.Z)
+            character=player.Character
+            home=character:GetPivot()
             hold=Instance.new("BodyPosition")
             hold.MaxForce=Vector3.new(1e6,1e6,1e6)
             hold.Position=hover
@@ -7426,7 +7450,7 @@ function trainers.travelSurfLeg(leg,keepGoing)
             camera.CameraType=Enum.CameraType.Scriptable
             camera.CFrame=CFrame.lookAt(hover+Vector3.new(0,9,12),point)
             task.wait(1.2)
-            local untilAt,nextClick=os.clock()+35,0
+            local untilAt,nextClick,attempt=os.clock()+35,0,0
             say("Travel • activating Surf for Marineford")
             while allowed() and currentMap()==map and os.clock()<untilAt and player.Character:GetAttribute("Surfing")~=true do
                 local box=at(mainUI("ConfirmBox_Ui"),"Box")
@@ -7435,7 +7459,15 @@ function trainers.travelSurfLeg(leg,keepGoing)
                     click(at(box,"YesButton"),function() return allowed() and visible(q) and q.Text:upper():match("^%s*SURF%s*%?%s*$")~=nil end)
                 elseif not visible(box) and os.clock()>=nextClick and not player:GetAttribute("InCutscene") then
                     nextClick=os.clock()+5
-                    trainers.clickWater(map,water,root,point,true)
+                    attempt+=1
+                    local detector=at(water,"ClickDetector")
+                    if attempt%3==2 and detector and (root.Position-point).Magnitude<=detector.MaxActivationDistance then
+                        pcall(fireclickdetector,detector)
+                    elseif attempt%3==0 then
+                        trainers.clickWater(map,water,root,point)
+                    else
+                        trainers.clickWater(map,water,root,point,true)
+                    end
                 end
                 task.wait(.25)
             end
