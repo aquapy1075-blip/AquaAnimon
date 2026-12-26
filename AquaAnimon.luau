@@ -46,7 +46,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.3.3",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.3.4",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -115,11 +115,11 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.3.3",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.3.4",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
-trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode"}}
+trainers.wild={labels={"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Horde Mode","Unit Mode"}}
 trainers.coop={generation=0}
 function trainers.currentRoomName()
     for _,key in ipairs({"CurrentRoom","RestoreRoom"}) do
@@ -199,7 +199,7 @@ function trainers.portalHopCandidates(packet,options,job,now,visited,wallTime,sl
     return ids
 end
 
-local opt={hopMode="Classic",autoDiving=false,huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
+local opt={farmUnitArea="",farmUnitTargets={},hopMode="Classic",autoDiving=false,huntNote=false,huntStar=false,catchGiant=true,catchDabura=true,catchRaid=true,huntGiant=false,huntDabura=false,huntRaid=false,huntHop=false,dropWebhook="",dropTargets={},GiantLoader="1",DaburaLoader="1",RaidLoader="Blood Commander",raidProfiles={},huntVisited={},shinyCell="AniCell",rollLimit=5,rollGrade="S",rollStat="Attack",rollAbility="",rollAbilities={},skipHorde=true,learnMode="Manual",eventESP=false,eventAuto=false,healZone="Route 1",healLocations={},antiAFK=true, npcChoices={},autoHeal=false,healSlot=1,repeatNPC=false, npcDelay=60, farm=false, battle=false, area="Nearest", range=250,
     showDamage=true, catchOnce=false, fastBattle=true, fastNPCDialogue=true,fastTrainerCycle=true,skipTrainerIntro=true, trainerSurfSpeed=40, healSlots={}, shinyFilter=false, shinySpecies={}, shinyArea="", wildModes={}, raidTargets=table.clone(trainers.raidBosses), coopRole="Off", coopPeerName="", coopPeerId=0, coopMembers={},
     pawnAuto=false,pawnMode="Remote",pawnItems={},pawnRarities={"common","uncommon","rare","epic","legendary"},pawnQuantity=1,pawnReserve=0,pawnDone={},pawnLedger={},pawnRetryAfter=0,
     fleeRaid=false,fleeDabura=false,fleeGiant=false,fleeKrampus=false,
@@ -254,6 +254,15 @@ function trainers.normalizeHealSlots(value,legacy)
     end
     return result
 end
+function trainers.farmUnitFact(mon,area,targets)
+    local list=type(targets)=="table" and targets[area]
+    if type(list)~="table" or #list==0 or type(mon)~="table" or type(mon.name)~="string" then return nil end
+    return table.find(list,mon.name)~=nil
+end
+function trainers.wildModeSignature()
+    return table.concat(opt.wildModes,"|").."|"..opt.farmUnitArea.."|"..table.concat(opt.farmUnitTargets[opt.farmUnitArea] or {},"|")
+end
+
 function trainers.normalizeWildModes(value)
     local result={}
     if type(value)~="table" then return result end
@@ -264,6 +273,8 @@ function trainers.normalizeWildModes(value)
 end
 function trainers.wildModeDecision(modes,facts)
     if #modes==0 then return "off" end
+    if table.find(modes,"Unit Mode") and facts["Shiny Mode"]==true then return "keep" end
+    if table.find(modes,"Unit Mode") and facts["Shiny Mode"]==nil then return "wait" end
     local unknown=false
     for _,label in ipairs(modes) do
         if facts[label]==true then return "keep" end
@@ -297,7 +308,7 @@ function trainers.wildMonFacts(mon,tags,data)
 end
 function trainers.wildGroupFacts(members,isHorde)
     local facts={["Horde Mode"]=isHorde and #members>=2 or false}
-    for _,label in ipairs({"Shiny Mode","Legend Mode","Signature Mode","Item Mode"}) do
+    for _,label in ipairs({"Shiny Mode","Legend Mode","Signature Mode","Item Mode","Unit Mode"}) do
         local found,unknown=false,#members==0
         for _,member in ipairs(members) do
             found=found or member[label]==true
@@ -738,7 +749,7 @@ function trainers.prepareConfigImport(document,current,userId)
         for _,key in ipairs({"rollAbilities","wildModes","raidTargets","dropTargets","pawnItems","pawnRarities","shinySpecies","catchCells","shinyCells"}) do
             if merged[key]~=nil then assert(type(merged[key])=="table" and strings(merged[key]),"Invalid list: "..key) end
         end
-        for _,key in ipairs({"npcChoices","targets"}) do
+        for _,key in ipairs({"npcChoices","targets","farmUnitTargets"}) do
             for zone,list in pairs(merged[key]) do assert(type(zone)=="string" and type(list)=="table" and strings(list),"Invalid selections: "..key) end
         end
         for zone,position in pairs(merged.healLocations) do
@@ -6032,7 +6043,7 @@ switches.pause.ui=farm:Toggle({Title="Pause Automation",Desc="F8 to pause or res
     if paused~=v then pause() end
 end})
 toggle(farm,"Auto Wild Farm","farm","Search grass and moss. Select Route 3 on Dawn Island to Surf through seaweed.")
-farm:Dropdown({Title="Wild Farm Modes",Desc="Multi-select OR: keep any matching encounter; Run from the rest. Empty = normal farming. Item/Horde use Auto Battle.",Values=trainers.wild.labels,Value=table.clone(opt.wildModes),Multi=true,AllowNone=true,Callback=function(value)
+farm:Dropdown({Title="Wild Farm Modes",Desc="Multi-select OR: keep any matching encounter; Run from the rest. Unit Mode uses Farm Unit Area and Farm Units below. Shinies and catch targets stay protected. Empty = normal farming.",Values=trainers.wild.labels,Value=table.clone(opt.wildModes),Multi=true,AllowNone=true,Callback=function(value)
     opt.wildModes=trainers.normalizeWildModes(value)
     trainers.wild.session=nil
     trainers.held,trainers.alerted,trainers.sent,trainers.seenCount=nil,false,false,""
@@ -6316,6 +6327,36 @@ do
     trainers.catchCatalog=trainers.buildCatchCatalog(require(data.EncounterTables),animon.Anidex,animon.Items,roaming,raidConfig.EventRaids)
 end
 local zones,catchAreas=trainers.catchCatalog.zones,trainers.catchCatalog.areas
+do
+    local areas={}
+    for _,name in ipairs(zones) do if catchAreas[name].map then table.insert(areas,name) end end
+    if not table.find(areas,opt.farmUnitArea) then opt.farmUnitArea=areas[1] or "" end
+    local picker,refreshing
+    local function values() return catchAreas[opt.farmUnitArea] and catchAreas[opt.farmUnitArea].species or {} end
+    local function selected()
+        local result={}
+        for _,name in ipairs(opt.farmUnitTargets[opt.farmUnitArea] or {}) do
+            if table.find(values(),name) then table.insert(result,name) end
+        end
+        return result
+    end
+    farm:Dropdown({Title="Farm Unit Area",Desc="Filters the unit list. Each area's selections are saved separately. Enable Unit Mode above.",Values=areas,Value=opt.farmUnitArea,Multi=false,Callback=function(v)
+        local name=type(v)=="table" and v[1] or v
+        if not table.find(areas,name) then return end
+        opt.farmUnitArea=name
+        trainers.wild.session=nil
+        if picker then refreshing=true;picker:Refresh(values());picker:Select(selected());refreshing=false end
+        pcall(saveConfig)
+    end})
+    picker=farm:Dropdown({Title="Farm Units",Desc="Unit Mode fights these units and runs from other normal encounters. Choose multiple units. Other enabled Wild Farm Modes also keep matching encounters.",Values=values(),Value=selected(),Multi=true,AllowNone=true,Callback=function(v)
+        if refreshing or type(v)~="table" then return end
+        local clean={}
+        for _,name in ipairs(v) do if table.find(values(),name) and not table.find(clean,name) then table.insert(clean,name) end end
+        opt.farmUnitTargets[opt.farmUnitArea]=clean
+        trainers.wild.session=nil
+        pcall(saveConfig)
+    end})
+end
 local function species(zone)
     local entry=catchAreas[zone]
     return entry and table.clone(entry.species) or {}
@@ -11837,6 +11878,7 @@ function trainers.wildSnapshot(kind)
     local function add(mon)
         local ok,tags=pcall(state.data.TagsOf,mon)
         local facts=trainers.wildMonFacts(mon,ok and tags or nil,state.data)
+        facts["Unit Mode"]=trainers.farmUnitFact(mon,opt.farmUnitArea,opt.farmUnitTargets)
         table.insert(members,facts)
         if facts["Legend Mode"] or facts["Shiny Mode"] or facts["Signature Mode"] then
             table.insert(names,(facts["Shiny Mode"] and "Shiny " or facts["Signature Mode"] and "Signature " or "Legend ")..tostring(mon.name))
@@ -11921,7 +11963,10 @@ function trainers.wildModeStep()
     if not inBattle() or not trainers.wildModeActive(kind) then state.session=nil; return false end
     halt()
     if paused or not ready() then return true end
-    local signature=table.concat(opt.wildModes,"|")
+    local signature=trainers.wildModeSignature()
+    if table.find(opt.wildModes,"Unit Mode") and #(opt.farmUnitTargets[opt.farmUnitArea] or {})==0 then
+        say("Unit Mode • select Farm Units for this area");return true
+    end
     local signatureMode=table.find(opt.wildModes,"Signature Mode")~=nil
     local session=state.session
     if not session or session.signature~=signature or session.kind~=kind or session.decision~="keep"
@@ -11951,7 +11996,7 @@ function trainers.wildModeStep()
     if session.decision=="run" then
         return trainers.runFromBattle("Wild modes • no match",function()
             if not (state.session==session and inBattle() and trainers.wildModeActive(kind)
-                and table.concat(opt.wildModes,"|")==session.signature
+                and trainers.wildModeSignature()==session.signature
                 and tostring(player:GetAttribute("BattleKind")):lower()==kind) then return false end
             local ok,current=pcall(trainers.wildSnapshot,kind)
             if ok and current and opt.shinyFilter and current.facts["Shiny Mode"]==true
