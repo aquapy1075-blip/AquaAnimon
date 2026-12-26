@@ -43,7 +43,7 @@ return function(source)
         local CFrame={new=function(x) return cf(x) end,lookAt=function(pos) return cf(pos.X) end}
         local Vector3={zero=vec(0)}
         local function flat(a,b) return math.abs(a.X-b.X) end
-        local root={Position=vec(ctx.startInside and 1000 or -100),Anchored=false}
+        local root={Position=vec(ctx.staleDialogue and 1024 or ctx.startInside and 1000 or -100),Anchored=false}
         local hum={WalkSpeed=ctx.walkSpeed or 16,Health=100}
         ctx.indoor=ctx.startInside or false
         ctx.currentMap='origin'
@@ -90,6 +90,12 @@ return function(source)
         end}
         local pg={World={DialogueBubble={Bubble=bubble}}}
         local game={GetService=function() return {Dialogue_ForceClose={IsA=function(_,kind) return kind=='BindableEvent' end,Fire=function()
+            if ctx.dialogue and not ctx.refused then
+                ctx.advanced=true
+                event('dialogue')
+                if ctx.staleDialogue then ctx.staleDialogue=false;ctx.dialogue=false;hum.WalkSpeed=16 end
+                return
+            end
             ctx.closeCalls=(ctx.closeCalls or 0)+1
             if ctx.closeCalls<=(ctx.missedCloses or 0) then return end
             ctx.refused=false;ctx.dialogue=false;hum.WalkSpeed=16;event('refusal-closed')
@@ -100,7 +106,7 @@ return function(source)
         end}
         local task={wait=function(seconds)
             clock+=seconds or 0
-            if ctx.clickedAt and not ctx.refused and ctx.clicks>=(ctx.healAttempt or 1) and clock-ctx.clickedAt>=(ctx.healDelay or 5) and not ctx.neverHeal then
+            if ctx.clickedAt and (not ctx.requireAdvance or ctx.advanced) and not ctx.refused and ctx.clicks>=(ctx.healAttempt or 1) and clock-ctx.clickedAt>=(ctx.healDelay or 5) and not ctx.neverHeal then
                 if not ctx.full then event('healed') end
                 ctx.full=true;ctx.dialogue=false
             end
@@ -123,15 +129,19 @@ return function(source)
         player.Character.GetAttribute=function()return nil end
         world.SharedRooms['Room(AniCenter)'].FindFirstChild=function()return nil end
         local function travelTask(fn)fn()end
-        recovery.nurseStep=trainers.continueText
+
         recovery.nurseFallback=function() return false end
-        ]]..roomHelper..'\n'..extract('nurseRefused')..'\n'..extract('settleNurse')..'\n'..extract('directNurse')..'\n'..extract('perform')..'\n'..extract('run')..'\n'..extract('instant')..[[
+        ]]..roomHelper..'\n'..extract('nurseStep')..'\n'..extract('nurseRefused')..'\n'..extract('settleNurse')..'\n'..extract('directNurse')..'\n'..extract('perform')..'\n'..extract('run')..'\n'..extract('instant')..[[
         ctx.isPaused=function()return paused end
         return {run=function() return recovery.run(ctx.hunt and function() return true end or nil,ctx.hunt and function() return ctx.full end or nil) end,recovery=recovery}
     end]]))()
     local function index(events,name)
         for i,event in ipairs(events) do if event==name then return i end end
     end
+    local direct={enabled=false,noRoute=true,requireAdvance=true}
+    local visit=factory(direct)
+    visit.recovery.instant()
+    check(direct.advanced and direct.full and index(direct.events,'home') and not direct.indoor,'direct manual visit advances nurse greeting without indoor flag and returns')
     local manual={enabled=false,paused=true}
     local apiManual=factory(manual)
     apiManual.recovery.pending=false

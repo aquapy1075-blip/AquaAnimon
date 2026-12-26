@@ -53,7 +53,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.3.9",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.3.10",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -122,7 +122,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.3.9",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.3.10",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -1592,11 +1592,15 @@ function recovery.nursePromptAllowed(text)
     return (s:find("heal",1,true) or s:find("recover",1,true) or s:find("restore",1,true))~=nil
         and (s:find("animon",1,true) or s:find("party",1,true) or s:find("team",1,true))~=nil
 end
-function recovery.nurseStep(bubble)
+function recovery.nurseStep(bubble,directVisit)
     local r=rig()
     local nurse=at(world,"SharedRooms","Room(AniCenter)","Nurse","HumanoidRootPart")
-    if not recovery.running or not r or not nurse or player:GetAttribute("InIndoorArea")~=true
-        or (r.Position-nurse.Position).Magnitude>10 then return false end
+    if not recovery.running or not r or not nurse or paused or inBattle() or player:GetAttribute("InRaid") then return false end
+    local distance=(r.Position-nurse.Position).Magnitude
+    if player:GetAttribute("InIndoorArea")~=true then
+        -- A direct visit can open the nurse dialogue without entering an indoor region.
+        if not directVisit or distance>6 or trainers.currentRoomName() then return false end
+    elseif distance>10 then return false end
     local box=at(mainUI("ConfirmBox_Ui"),"Box")
     local question=box and box:FindFirstChild("Question",true)
     if visible(box) then
@@ -8254,7 +8258,7 @@ function recovery.directNurse(allowed,huntCheck)
                 if recovery.confirmed(huntCheck) then fullAt=fullAt or now else fullAt=nil end
             end
             if not visible(bubble) and not fullAt and now-openedAt>=3 then recovery.nurseFallback() end
-            if now>=nextClick then recovery.nurseStep(bubble); nextClick=now+1.25 end
+            if now>=nextClick then recovery.nurseStep(bubble,sent); nextClick=now+1.25 end
             if fullAt and now-fullAt>=1 and not visible(bubble) and h.WalkSpeed>0 and not r.Anchored and not player:GetAttribute("InCutscene") then return true end
             if not visible(bubble) and not fullAt and (r.Position-nurse.Position).Magnitude>30 then break end
             task.wait(.1)
