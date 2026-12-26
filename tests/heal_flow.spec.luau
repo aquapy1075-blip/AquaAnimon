@@ -27,7 +27,7 @@ return function(source)
     check(not full(data),'all party members must recover, not just the selected slot')
 
     local factory=assert(loadstring([[return function(ctx)
-        local active,paused=true,false
+        local active,paused=true,ctx.paused or false
         local opt={healZone='Town',healLocations={}}
         local recovery={pending=true,home=ctx.home,enabled=function() return ctx.enabled~=false end}
         local clock=0
@@ -83,7 +83,8 @@ return function(source)
         local function halt() event('halt') end
         local function say(message) ctx.status=message end
         local function notify(message) ctx.notice=message end
-        local function visible() return ctx.dialogue==true end
+        local function mainUI() return nil end
+        local function visible(x) return x~=nil and ctx.dialogue==true end
         local bubble={FindFirstChild=function()
             return {IsA=function(_,kind) return kind=='TextLabel' end,Text=ctx.refused and "I couldn't heal your Animon just now. Please talk to me again." or 'Your Animon are all healed up!'}
         end}
@@ -119,12 +120,28 @@ return function(source)
             return {Status='success',ComputeAsync=function() end,GetWaypoints=function() return {{Position=vec(ctx.indoor and (ctx.full and 1000 or 1032) or 0)}} end,Destroy=function() end}
         end}
         local Enum={PathStatus={Success='success'},PathWaypointAction={Jump='jump'}}
-        ]]..roomHelper..'\n'..extract('nurseRefused')..'\n'..extract('settleNurse')..'\n'..extract('directNurse')..'\n'..extract('perform')..'\n'..extract('run')..[[
+        player.Character.GetAttribute=function()return nil end
+        world.SharedRooms['Room(AniCenter)'].FindFirstChild=function()return nil end
+        local function travelTask(fn)fn()end
+        recovery.nurseStep=trainers.continueText
+        recovery.nurseFallback=function() return false end
+        ]]..roomHelper..'\n'..extract('nurseRefused')..'\n'..extract('settleNurse')..'\n'..extract('directNurse')..'\n'..extract('perform')..'\n'..extract('run')..'\n'..extract('instant')..[[
+        ctx.isPaused=function()return paused end
         return {run=function() return recovery.run(ctx.hunt and function() return true end or nil,ctx.hunt and function() return ctx.full end or nil) end,recovery=recovery}
     end]]))()
     local function index(events,name)
         for i,event in ipairs(events) do if event==name then return i end end
     end
+    local manual={enabled=false,paused=true}
+    local apiManual=factory(manual)
+    apiManual.recovery.pending=false
+    apiManual.recovery.last=0
+    apiManual.recovery.instant()
+    check(manual.full and index(manual.events,'home') and manual.isPaused(),'button heals and returns even with auto off, paused and cooldown active')
+    check(not apiManual.recovery.retry and not apiManual.recovery.manual,'one-shot visit releases state')
+    local raid={raid=true}
+    factory(raid).recovery.instant()
+    check(#raid.events==0,'button cannot leave a raid')
     local ctx={hunt=true}
     local api=factory(ctx)
     check(api.run(),'raid heal completes through actual entry, walking, nurse and exit')

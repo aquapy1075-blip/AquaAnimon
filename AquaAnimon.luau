@@ -53,7 +53,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.3.8",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.3.9",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -122,7 +122,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.3.8",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.3.9",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -6217,6 +6217,9 @@ if env.AquaResumeHealOnce then
     opt.autoHeal=true
 end
 toggle(farm,"Auto Heal","autoHeal","Return after battle if ANY selected party slot faints or runs out of attack PP. Works with Auto Battle, Auto Farm and Auto NPC.")
+button(farm,"Instant Heal","Heal the whole party now and return here. Works with Auto Heal off.",function()
+    recovery.instant()
+end)
 do
     local labels={"Slot 1","Slot 2","Slot 3","Slot 4","Slot 5"}
     local function selectedLabels()
@@ -8263,7 +8266,7 @@ function recovery.perform(huntValid,huntCheck)
     local origin=currentMap()
     local root=rig()
     local home=huntValid and recovery.visit and recovery.visit.home or (not huntValid and recovery.home)
-    local label=huntValid and "Raid Heal" or "Auto Heal"
+    local label=recovery.manual and "Instant Heal" or huntValid and "Raid Heal" or "Auto Heal"
     local function phase(text)
         recovery.phase=label.." • "..text
         say(recovery.phase)
@@ -8283,6 +8286,7 @@ function recovery.perform(huntValid,huntCheck)
     end
     if not origin or not root or not allowed() then return end
     local alreadyFull=recovery.confirmed(huntCheck)
+    if recovery.manual and home and home.indoor and alreadyFull then return true end
     if alreadyFull and not trainers.currentRoomName() then
         trainers.debug("Heal","full","Party already recovered")
         if home and home.cf and (root.Position-home.cf.Position).Magnitude>15 then
@@ -8453,6 +8457,13 @@ function recovery.perform(huntValid,huntCheck)
         return false,"Full HP/PP not confirmed; retrying nurse inside"
     end
     if not allowed() then return end
+    if recovery.manual and home and home.indoor then
+        phase("returning to starting point")
+        return walkTo(home.cf.Position,function()
+            local r=rig()
+            return r and (r.Position-home.cf.Position).Magnitude<3
+        end,20)
+    end
     if inside() then
         if not door then return false,"AniCenter exit trigger missing" end
         phase("leaving AniCenter")
@@ -8509,6 +8520,53 @@ function recovery.run(huntValid,huntCheck)
         trainers.debug("Heal","retry",tostring(reason or (ok and recovery.phase or result)).." • retry in 5s",true)
     end
     return result==true
+end
+function recovery.instant()
+    if travelling or recovery.running or recovery.manual or recovery.retry or recovery.locked
+        or trainers.hopPending or trainers.hunt.busy or trainers.hunt.session or trainers.raidDrop
+        or inBattle() or player:GetAttribute("InRaid") then
+        notify("Instant Heal • finish the current battle, trip or heal first")
+        return
+    end
+    local root,h=rig()
+    local character=player.Character
+    local zone=player:GetAttribute("CurrentMap")
+    local room=trainers.currentRoomName()
+    if not root or not h or h.Health<=0 or root.Anchored or not zone or not currentMap()
+        or player:GetAttribute("InCutscene") or player:GetAttribute("DialogueOpen")
+        or character:GetAttribute("Surfing") or opt.fly or (room and room~="Room(AniCenter)") then
+        notify("Instant Heal • stand on land outside or in an AniCenter first")
+        return
+    end
+    local home=not room and {cf=character:GetPivot(),zone=zone} or recovery.manualHome
+    if home and (home.zone~=zone or home.character and home.character~=character) then home=nil end
+    home=home or {cf=character:GetPivot(),zone=zone,indoor=true}
+    home.character=character
+    recovery.manualHome=home
+    local wasPaused=paused
+    local function valid()
+        return active and not paused and player.Character==character and h.Health>0
+            and player:GetAttribute("CurrentMap")==zone and not inBattle() and not player:GetAttribute("InRaid")
+    end
+    recovery.manual=true
+    recovery.checkRequest,recovery.checking=nil,nil
+    travelTask(function()
+        if wasPaused then paused=false end
+        local previous=recovery.visit
+        recovery.visit={owner="manual",home=home}
+        recovery.running=true
+        local ok,done,reason=pcall(recovery.perform,valid)
+        recovery.running,recovery.manual,recovery.visit=nil,nil,previous
+        if wasPaused then paused=true end
+        if not active then return end
+        if ok and done==true then
+            recovery.manualHome,recovery.pending,recovery.home,recovery.failed=nil,false,nil,nil
+            recovery.checkAt,recovery.checkFailed=nil,nil
+            notify("Instant Heal • party HP and PP full")
+        else
+            notify("Instant Heal • "..tostring(ok and (reason or "interrupted • retry when ready") or done))
+        end
+    end)
 end
 function drops.watch()
     local now=os.clock()
@@ -12442,7 +12500,7 @@ local function update()
         return
     end
     trainers.playMiss=0
-    if trainers.submarine.running or trainers.submarine.leg then return end
+    if recovery.manual or trainers.submarine.running or trainers.submarine.leg then return end
     trainers.coopPrune(os.clock())
     if trainers.autoDiveTick() then return end
     if trainers.hopTick() then return end
