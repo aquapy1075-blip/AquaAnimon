@@ -11,7 +11,7 @@ return function(source)
         local active,paused=true,false
         local opt=ctx.opt or {huntPresents=true,huntHop=true}
         local recovery={}
-        local trainers={}
+        local trainers={hunt={}}
         local Players=ctx.Players or {}
         trainers.coopTargets=function() return ctx.targets or {} end
         trainers.coopGroupSettled=function(role,targets,lookup) return ctx.settled~=false and lookup~=nil end
@@ -36,13 +36,14 @@ return function(source)
             if ctx.interruptAfter and ctx.sent>=ctx.interruptAfter then ctx.priority=true end
         end
         trainers.currentRoomName=function() return ctx.room end
+        trainers.exitForGifts=function() return false end
         trainers.presentApproach=function(_,allowed)
             ctx.approaches=(ctx.approaches or 0)+1
             if ctx.approachPriority then ctx.priority=true end
             if ctx.failApproaches and ctx.approaches<=ctx.failApproaches then return false end
             return ctx.approach~=false
         end
-        ]]..extract('presentState')..'\n'..extract('presentNote')..'\n'..extract('presentVisit')..[[
+         ]]..extract('giftsBeforeHop')..'\n'..extract('presentState')..'\n'..extract('presentNote')..'\n'..extract('presentVisit')..[[
         trainers.run=function() return trainers.presentVisit(function() return not ctx.priority end) end
         trainers.rejoin=function(job) game.JobId=job end
         return trainers
@@ -73,11 +74,17 @@ return function(source)
     ctx=context();ctx.approachPriority=true;t=factory(ctx)
     check(t.run()=='interrupted' and ctx.sent==0,'priority is rechecked after movement and immediately before clicking')
     ctx=context();ctx.noRoute=true;t=factory(ctx)
-    check(t.run()=='done' and t.presentState().done and ctx.sent==0,'unavailable route skips the pass instead of holding hop forever')
+    check(t.run()=='retry' and not t.presentState().done and not t.giftsBeforeHop(),'unavailable route blocks auto hop')
+    ctx.noRoute=false
+    check(t.run()=='done' and ctx.sent==3 and t.giftsBeforeHop(),'a successful retry releases hop')
+    t.rejoin('C')
+    check(not t.giftsBeforeHop(),'new server must be scanned again')
+    ctx=context();ctx.folder={GetChildren=function() return {} end};t=factory(ctx)
+    check(t.run()=='retry' and not t.giftsBeforeHop(),'empty streaming folder is not a successful scan')
     ctx=context();ctx.folder=nil;t=factory(ctx)
-    check(t.run()=='done' and ctx.now<110 and ctx.sent==0,'unloaded spots have an eight-second bound')
+    check(t.run()=='retry' and not t.giftsBeforeHop() and ctx.now<110 and ctx.sent==0,'unloaded spots have an eight-second bound')
     ctx=context();ctx.confirm=false;t=factory(ctx)
-    check(t.run()=='done' and ctx.sent==9 and ctx.status:find('0 confirmed',1,true)~=nil,'unacknowledged clicks retry at most three times and never claim success')
+    check(t.run()=='retry' and not t.giftsBeforeHop() and ctx.sent==9 and ctx.status:find('0 confirmed',1,true)~=nil,'unacknowledged clicks retry at most three times and never claim success')
     check(ctx.now<130,'missing receipts cannot create an endless per-gift wait')
     check(ctx.status:find('3 still enabled',1,true)~=nil,'uncollected gifts remain explicit in the completion status')
     ctx=context();ctx.availableAt=101.5;t=factory(ctx)
@@ -85,12 +92,12 @@ return function(source)
     ctx=context();ctx.failApproaches=3;t=factory(ctx)
     check(t.run()=='done' and ctx.sent==3 and ctx.approaches==6,'temporary approach failure retries enabled gifts before releasing bosses')
     ctx=context();ctx.approach=false;t=factory(ctx)
-    check(t.run()=='done' and ctx.sent==0 and ctx.approaches==9,'permanent approach failures are bounded to three sweeps')
+    check(t.run()=='retry' and not t.giftsBeforeHop() and ctx.sent==0 and ctx.approaches==9,'permanent approach failures are bounded to three sweeps')
     check(ctx.status:find('3 still enabled',1,true)~=nil,'zero-attempt failure cannot silently look like an empty island')
-    local previous=ctx.approaches;t.run()
-    check(ctx.approaches==previous,'bounded failed pass does not block bosses with infinite retries')
+    ctx.approach=true;ctx.now+=11;t.run()
+    check(ctx.sent==3 and t.giftsBeforeHop(),'remaining gifts are collected on retry before hopping')
     ctx=context();ctx.room='Room(Other)';t=factory(ctx)
-    check(t.run()=='done' and ctx.trips==0,'actual rooms are not forcibly cleared to enter gift travel')
+    check(t.run()=='retry' and not t.giftsBeforeHop() and ctx.trips==0,'actual rooms are not forcibly cleared to enter gift travel')
     ctx=context();ctx.opt={huntPresents=true,huntHop=true,coopRole='Host'};ctx.targets={{id=2,name='Alpha'}};ctx.settled=false;t=factory(ctx)
     check(t.run()=='interrupted' and ctx.sent==0 and ctx.trips==0,'unsynced co-op group stops gift travel and pickup')
     ctx=context();ctx.opt={huntPresents=true,huntHop=true,coopRole='Host'};ctx.targets={{id=2,name='Alpha'}};ctx.settled=true;t=factory(ctx)

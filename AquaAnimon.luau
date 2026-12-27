@@ -53,7 +53,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.3.14",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.3.15",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -122,7 +122,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.3.14",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.3.15",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -4369,7 +4369,7 @@ local vi={
  ["Custom Walk Speed"]="Chỉnh tốc độ đi bộ",
  ["Dawn Island • Stops farming, quests and collection."]="Đến Dawn Island. Dừng cày, nhiệm vụ và bay.",
  ["Dawn Island → hover in front of gate → Surf → Submarine Lab. F8 resumes automation."]="Dawn Island → đứng trước cổng → Surf → Submarine Lab. F8 để tiếp tục.",
- ["Death Note first, then Christmas Presents before Comet, bosses/raids, Pawn Shop and Wild/NPC. Existing battles/lobbies finish first. One bounded pass per server; never wait for new gifts."]="Ưu tiên Death Note rồi quà Giáng sinh trước Comet và các tác vụ khác. Mỗi máy chủ chỉ nhặt một lượt sau khi xong trận hoặc phòng chờ.",
+ ["Death Note first, then Christmas Presents before Comet, bosses/raids, Pawn Shop and Wild/NPC. Existing battles/lobbies finish first. Auto Hop waits for a successful island check. Santa refreshes trigger another check."]="Ưu tiên Death Note rồi quà Giáng sinh trước Comet và các tác vụ khác. Tự đổi máy chủ sau khi kiểm tra đảo. Kiểm tra lại khi Santa làm mới quà.",
  ["Destination"]="Điểm đến",
  ["Destinations"]="Điểm đến",
  ["Disable Background Rendering"]="Tắt hiển thị khi chạy nền",
@@ -6215,6 +6215,11 @@ function drops.presentReceipt(kind,mask)
         trainers.statusBoard.fields.presentReceipt="Present collected (server confirmed)"
     elseif kind=="santa" then
         trainers.statusBoard.fields.presentReceipt="Santa refreshed present availability"
+        local state=trainers.presents
+        if state and state.job==game.JobId then
+            state.done,state.retryAt,state.refresh=nil,nil,true
+            table.clear(state.attempted)
+        end
     end
 end
 function trainers.statusRefresh()
@@ -6295,7 +6300,7 @@ do
     toggle(events,"Auto The Execution","huntExecution","Travel to Marine Outpost during the event, enter the native guard encounter and challenge the King. Requires the story unlock. Death Note, Comet and Meteor retain priority.")
     toggle(events,"Catch King of the Pirates","catchExecution","Use Auto Catch ball and weaken settings for the King encounter. Off fights until defeated.")
     toggle(events,"Auto Comet Shower","huntStar","Travel to Route 1 and collect comets. Takes priority over Meteor Crash and Giant.")
-    toggle(events,"Collect Presents Per Server","huntPresents","Death Note first, then Christmas Presents before Comet, bosses/raids, Pawn Shop and Wild/NPC. Existing battles/lobbies finish first. One bounded pass per server; never wait for new gifts.")
+    toggle(events,"Collect Presents Per Server","huntPresents","Death Note first, then Christmas Presents before Comet, bosses/raids, Pawn Shop and Wild/NPC. Existing battles/lobbies finish first. Auto Hop waits for a successful island check. Santa refreshes trigger another check.")
     toggle(events,"Auto Collect Events","eventAuto","Collect nearby event drops, including active Christmas Presents on the loaded island. Waits during battles, dialogue and travel; no automatic gift purchases or opening.")
     events:Paragraph({Title="Christmas events",Desc="Santa Flyover refreshes Christmas Presents on Christmas Island. Auto Collect Events uses only present spots the game enables for your account. Snowflakes are Wild reward currency, not ground pickups: the native seasonal reward table lists 10–20 on Christmas Island, or 10 in Route 1 during Snowfall. Reward eligibility is controlled by the game. View availability in Overview; existing Wild modes still decide whether to catch, fight or run."})
 end
@@ -8555,7 +8560,16 @@ function trainers.hopTick()
     end
     return true
 end
+function trainers.giftsBeforeHop()
+    if not opt.huntPresents then return true end
+    local state=trainers.presentState()
+    if state.done and not state.busy then return true end
+    trainers.hunt.wantHop=nil
+    trainers.hunt.next=os.clock()+2
+    return false
+end
 function trainers.hop(auto)
+    if auto and not trainers.giftsBeforeHop() then return false end
     if auto and trainers.executionPending and trainers.executionPending() then trainers.hunt.wantHop=nil;trainers.hunt.next=0;return false end
     if trainers.hopPending then return false end
     if os.clock()<(trainers.hopRateLimitUntil or 0) then
@@ -8642,7 +8656,7 @@ function trainers.hop(auto)
             if not trainers.queueLoader() then notify("Teleport queue unavailable"); if auto or opt.coopRole~="Off" then trainers.scheduleHopRetry(auto,"Teleport queue unavailable"); return end end
         end
         for attempt=1,math.min(6,#ids) do
-            if not valid() then return end
+            if not valid() or (auto and not trainers.giftsBeforeHop()) then return end
             if not active or inBattle() or player:GetAttribute("InRaid") then return end
             local id=table.remove(ids,portalMode and 1 or math.random(#ids))
             trainers.debug("Travel","pick"..attempt,"Server "..string.sub(id,1,8).." • attempt "..attempt)
@@ -11058,9 +11072,27 @@ function trainers.presentRestore(priorityAllowed)
     trainers.presentNote("Pass finished • farming position restored")
     return true
 end
+function trainers.exitForGifts(allowed)
+    local room=trainers.currentRoomName()
+    if not room then return true end
+    local name="Room("..side.room(room)..")"
+    local door=side.exit(at(world,"SharedRooms",name) or at(currentMap(),"Rooms",name))
+    if not door then return false end
+    local untilAt=os.clock()+12
+    while trainers.currentRoomName() or player:GetAttribute("InIndoorArea") do
+        if not allowed() or os.clock()>untilAt or not door.Parent then return false end
+        local root,h=rig()
+        if root and h and h.Health>0 and h.WalkSpeed>0 and not root.Anchored and not player:GetAttribute("InCutscene") then
+            side.approach(door,root,h,true)
+        end
+        task.wait(.5)
+    end
+    return true
+end
 function trainers.presentVisit(priorityAllowed)
     local state=trainers.presentState()
-    if not opt.huntPresents or state.done or state.busy then return "done" end
+    if not opt.huntPresents or state.done then return "done" end
+    if state.busy then return "interrupted" end
     local deadline=os.clock()+120
     local interrupted=false
     local collecting=false
@@ -11075,15 +11107,17 @@ function trainers.presentVisit(priorityAllowed)
     end
     if not allowed() then return "interrupted" end
     state.busy=true
+    state.refresh=nil
+    local scanned=false
     if not state.home and (opt.farm or trainers.on) and player.Character and currentMap() and not trainers.currentRoomName() then
         state.home={cf=player.Character:GetPivot(),map=currentMap().Name,character=player.Character,farm=opt.farm,npc=trainers.on,area=opt.area}
     end
     local ok,reason=pcall(function()
-        if trainers.currentRoomName() then trainers.presentNote("Current room blocks gift travel • skipping this pass");return end
+        if trainers.currentRoomName() and not trainers.exitForGifts(allowed) then trainers.presentNote("Leave room to collect gifts • hop on hold");return end
         trainers.presentNote("Travelling to Christmas Island • before bosses/raids")
         local route=mapPath("Map(Christmas)")
         if not route or not followMaps(route,"Map(Christmas)","Christmas Presents",false,allowed) then
-            trainers.presentNote("Christmas route unavailable • pass ended");return
+            trainers.presentNote("Christmas route unavailable • retrying before hop");return
         end
         local folder,prepared
         local loadUntil=math.min(deadline,os.clock()+8)
@@ -11091,11 +11125,11 @@ function trainers.presentVisit(priorityAllowed)
             if not allowed() then return end
             folder=at(currentMap(),"Present Spawn")
             local root,h=rig()
-            if folder and root and h and h.Health>0 and h.WalkSpeed>0 and not root.Anchored
+            if folder and #folder:GetChildren()>0 and root and h and h.Health>0 and h.WalkSpeed>0 and not root.Anchored
                 and not player:GetAttribute("InCutscene") and not player:GetAttribute("DialogueOpen") and ready() then prepared=true;break end
             task.wait(.25)
         until os.clock()>=loadUntil
-        if not prepared then trainers.presentNote("Present spots or movement not ready • pass ended");return end
+        if not prepared then trainers.presentNote("Present spots or movement not ready • retrying before hop");return end
         trainers.presentNote("Checking loaded gifts • settling availability")
         local settleUntil=math.min(deadline,os.clock()+2)
         repeat
@@ -11108,10 +11142,10 @@ function trainers.presentVisit(priorityAllowed)
         for sweep=1,3 do
             remaining=0
             folder=at(currentMap(),"Present Spawn")
-            if not folder then trainers.presentNote("Present spots unloaded • pass ended");return end
+            if not folder or #folder:GetChildren()==0 then trainers.presentNote("Present spots unloaded • retrying before hop");return end
             for _,model in ipairs(folder:GetChildren()) do
                 if not allowed() then return end
-                if os.clock()<(drops.presentBlockedUntil or 0) then trainers.presentNote("Gift inventory full • pass ended");return end
+                if os.clock()<(drops.presentBlockedUntil or 0) then scanned=true;trainers.presentNote("Gift inventory full • pass ended");return end
                 if model:IsA("Model") and model.Name=="Present" then
                     local input=model:FindFirstChildWhichIsA("ClickDetector")
                     local d=input and drops.inspect(input)
@@ -11143,12 +11177,19 @@ function trainers.presentVisit(priorityAllowed)
                 task.wait(.5)
             end
         end
-        trainers.presentNote("Pass finished • "..sent.." attempts, "..confirmed.." confirmed • "..remaining.." still enabled • no spawn waiting")
+        scanned=remaining==0
+        trainers.presentNote((scanned and "Pass finished" or "Retry before hop").." • "..sent.." attempts, "..confirmed.." confirmed • "..remaining.." still enabled • no spawn waiting")
     end)
     state.busy=nil
-    if not ok then trainers.presentNote("Pass error • skipping: "..tostring(reason):sub(1,120)) end
+    if not ok then trainers.presentNote("Pass error • retrying: "..tostring(reason):sub(1,120)) end
     if interrupted then trainers.presentNote("Interrupted • higher priority or paused; remaining gifts saved");return "interrupted" end
+    if not ok or not scanned or state.refresh then
+        table.clear(state.attempted)
+        state.retryAt=os.clock()+10
+        return "retry"
+    end
     state.done=true
+    state.retryAt=nil
     return "done"
 end
 function trainers.presentIdle()
@@ -11169,9 +11210,9 @@ function trainers.presentIdle()
     end
     if state.done and not state.home then return false end
     if (state.done or not opt.huntPresents) and not canRestore() then return false end
-    if os.clock()<(state.retryAt or 0) then return state.home~=nil end
+    if os.clock()<(state.retryAt or 0) then return state.home~=nil and state.done==true end
     travelTask(function()
-        trainers.presentVisit(allowed)
+        if trainers.presentVisit(allowed)~="done" and not state.done then return end
         if state.home and canRestore() then
             local ok,restored=pcall(trainers.presentRestore,canRestore)
             if not ok or not restored then state.retryAt=os.clock()+5;trainers.presentNote("Farm return pending • retrying after higher priorities") end
