@@ -53,7 +53,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.3.17",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.3.18",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -122,7 +122,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.3.17",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.3.18",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -7380,16 +7380,16 @@ function trainers.travelSurfLeg(leg,keepGoing)
                 local q=at(box,"QuestionPanel","Question") or (box and box:FindFirstChild("Question",true))
                 if visible(q) and q.Text:upper():match("^%s*SURF%s*%?%s*$") then
                     click(at(box,"YesButton"),function() return allowed() and visible(q) and q.Text:upper():match("^%s*SURF%s*%?%s*$")~=nil end)
-                elseif not visible(box) and os.clock()>=nextClick and not player:GetAttribute("InCutscene") then
-                    nextClick=os.clock()+5
-                    attempt+=1
-                    local detector=at(water,"ClickDetector")
-                    if attempt%3==2 and detector and (root.Position-point).Magnitude<=detector.MaxActivationDistance then
-                        pcall(trainers.detectorClick,detector)
-                    elseif attempt%3==0 then
-                        trainers.clickWater(map,water,root,point)
-                    else
-                        trainers.clickWater(map,water,root,point,true)
+                elseif not visible(box) then
+                    local bubble=at(pg,"World","DialogueBubble","Bubble")
+                    -- Surf first opens ordinary dialogue while InCutscene is true.
+                    -- Advance it before waiting for the SURF? confirmation.
+                    if visible(bubble) then
+                        trainers.continueText(bubble)
+                    elseif os.clock()>=nextClick and not player:GetAttribute("InCutscene") then
+                        nextClick=os.clock()+5
+                        attempt+=1
+                        trainers.clickWater(map,water,root,point,attempt%3~=0)
                     end
                 end
                 task.wait(.25)
