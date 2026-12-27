@@ -53,7 +53,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.3.15",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.3.16",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -122,7 +122,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.3.15",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.3.16",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -2384,6 +2384,8 @@ local function battleStep()
         pendingThrow=nil; throwHistory[enemy]=nil; return
     end
     local wanted=(selected(enemy) or trainers.wildCatch(enemy)) and kind=="wild"
+    local fallback=kind=="wild" and trainers.wild.session and trainers.wild.session.catchOnly
+    if fallback and (not wanted or trainers.wild.session.model~=enemy) then return end
     if drop and enemy then
         if rarity=="shiny" or (panel and panel:GetAttribute("IsShiny")==true) then drop.shiny=true end
         if drop.shiny then rarity="shiny" end
@@ -2438,7 +2440,7 @@ local function battleStep()
         if not remote or not remote:IsA("RemoteEvent") then say("Battle_ThrowBall unavailable"); return end
         if not canCatch() or not ready() then return end
         if pendingThrow and pendingThrow.enemy~=enemy then pendingThrow=nil end
-        if opt.weaken and wanted and rarity=="normal" and not trainers.wildSignatureCatch(enemy) and not visible(picker) then
+        if not fallback and opt.weaken and wanted and rarity=="normal" and not trainers.wildSignatureCatch(enemy) and not visible(picker) then
             local hp,max=soften.hp(panel)
             if not hp or hp<=0 then say("Waiting for HP"); return end
             if not soften.state or soften.state.enemy~=enemy then
@@ -12761,22 +12763,43 @@ function trainers.fleeBossDrop(drop,session)
     end
     return trainers.runFromBattle(drop.boss.." catch",valid)
 end
+function trainers.selectedWildFallback(kind,signature)
+    if kind~="wild" then return false end
+    local enemy=opponent()
+    if not enemy or not selected(enemy) or enemy:GetAttribute("BattleEnding") or enemy:GetAttribute("BattleCaught") then return false end
+    local b=battleUI()
+    local panel=at(b,"EnemyPanel")
+    if not visible(panel) then return false end
+    local ballUI=visible(mainUI("AniCellSelect_Ui"))
+    if not ballUI and not usable(at(b,"Buttons","Catch")) and not usable(at(b,"MovePanel","BackBtn")) then return false end
+    local rarity=identify(enemy,panel)
+    if opt.shinyFilter and rarity=="unknown" and not trainers.shinyCatchAllowed(enemy) then return false end
+    -- A selected single encounter can use the normal catch path while ActionPanel is incomplete.
+    trainers.wild.session={kind=kind,model=enemy,signature=signature,decision="keep",facts={},catchOnly=true}
+    return true
+end
 function trainers.wildModeStep()
     local state=trainers.wild
     local kind=tostring(player:GetAttribute("BattleKind")):lower()
     if not inBattle() or not trainers.wildModeActive(kind) then state.session=nil; return false end
     halt()
     if paused or not ready() then return true end
+    if visible(at(pg,"Battle","SwapBattle","Main","Overview")) then
+        autoSwap()
+        return true
+    end
+    if trainers.prompt(at(mainUI("ConfirmBox_Ui"),"Box")) then return true end
     local signature=trainers.wildModeSignature()
     if table.find(opt.wildModes,"Unit Mode") and #(opt.farmUnitTargets[opt.farmUnitArea] or {})==0 then
         say("Unit Mode • select Farm Units for this area");return true
     end
     local signatureMode=table.find(opt.wildModes,"Signature Mode")~=nil
     local session=state.session
-    if not session or session.signature~=signature or session.kind~=kind or session.decision~="keep"
+    if not session or session.catchOnly or session.signature~=signature or session.kind~=kind or session.decision~="keep"
         or (signatureMode and session.facts["Signature Mode"]==nil) then
         local ok,snapshot=pcall(trainers.wildSnapshot,kind)
         if not ok or not snapshot then
+            if trainers.selectedWildFallback(kind,signature) then return false end
             say("Wild modes • checking encounter")
             if not ok then trainers.debug("Wild","metadata",tostring(snapshot),true) end
             trainers.advanceBattle()
@@ -12789,6 +12812,7 @@ function trainers.wildModeStep()
     session.decision=trainers.wildModeDecision(opt.wildModes,session.facts)
     if session.decision=="run" and trainers.wildTargeted and trainers.wildTargeted(kind,session) then session.decision="keep" end
     if session.decision=="wait" or (signatureMode and session.facts["Signature Mode"]==nil) then
+        if trainers.selectedWildFallback(kind,signature) then return false end
         say("Wild modes • waiting for encounter data")
         trainers.advanceBattle()
         return true
