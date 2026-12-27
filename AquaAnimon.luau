@@ -53,7 +53,7 @@ do
     if type(env.AquaAnimonClose)=="function" then return end
     local boot=env.AquaAnimonBoot
     if type(boot)=="table" and type(boot.at)=="number" and os.clock()-boot.at<150 then return end
-    env.AquaAnimonBoot={build="v2.3.16",at=os.clock()}
+    env.AquaAnimonBoot={build="v2.3.17",at=os.clock()}
 end
 do
     local players=game:GetService("Players")
@@ -122,7 +122,7 @@ local function trustedFocus()
     return isrbxactive() and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
 local travelling=false
-local trainers={version="v2.3.16",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
+local trainers={version="v2.3.17",webhook=nil,alerted=false,sent=false,held=nil,stable=0,seenCount="",on=false,zone="",seen={},clicks=0,nextAt=0,target=nil}
 trainers.submarine={message="Ready",serial=0}
 trainers.hunt={miss={}}
 trainers.raidBosses={"Blood Commander","Ant King","Beast King","China's Strongest","Goliath","King of Dragons"}
@@ -1074,6 +1074,8 @@ local panelShown=true
 local function ready()
     return active and not paused and not UIS:GetFocusedTextBox() and not Gui.MenuIsOpen
 end
+-- Virtual keyboard is retained for keyboard-only minigames; pointer input is never sent.
+trainers.noScreenInput=true
 local supported,virtual=pcall(function() return UIS:CreateVirtualInput() end)
 local busyUntil=0
 trainers.logTimes={}
@@ -1085,162 +1087,107 @@ function trainers.debug(group,key,msg,failed)
     local line="[Aqua]["..group.."] "..msg
     if failed then warn(line) else print(line) end
 end
+-- Game-owned handlers only. No synthetic pointer events or global GC scan.
+function trainers.nativeFunction(roots,name,source,maxDepth)
+    if type(debug)~="table" or type(debug.info)~="function" or type(debug.getupvalues)~="function" then return nil end
+    local seen,count={},0
+    local function visit(fn,depth)
+        if type(fn)~="function" or seen[fn] or count>=80 then return nil end
+        seen[fn]=true;count=count+1
+        local ok,src,fnName=pcall(function() return debug.info(fn,"s"),debug.info(fn,"n") end)
+        if not ok or type(src)~="string" then return nil end
+        local matching=src:sub(-#source)==source
+        if matching and fnName==name then return fn end
+        if not matching and src:sub(-17)~="Modules.Clickable" then return nil end
+        if depth>=maxDepth then return nil end
+        local good,values=pcall(debug.getupvalues,fn)
+        if good and type(values)=="table" then
+            -- Upvalues can contain nil holes; ipairs would stop before the handler.
+            for _,value in pairs(values) do
+                local found=visit(value,depth+1)
+                if found then return found end
+            end
+        end
+    end
+    for _,fn in ipairs(roots) do local found=visit(fn,0);if found then return found end end
+end
+function trainers.connectionFunctions(signal)
+    local result={}
+    if type(getconnections)~="function" then return result end
+    local ok,list=pcall(getconnections,signal)
+    if not ok or type(list)~="table" then return result end
+    for _,c in pairs(list) do
+        local good,fn=pcall(function() return c.Function end)
+        local enabledOk,enabled=pcall(function() return c.Enabled end)
+        local connectedOk,connected=pcall(function() return c.Connected end)
+        if good and type(fn)=="function" and (not enabledOk or enabled~=false) and (not connectedOk or connected~=false) then table.insert(result,fn) end
+    end
+    return result
+end
+function trainers.detectorClick(detector)
+    if not ready() or not detector or not detector.Parent or not detector:IsA("ClickDetector") then error("Detector unavailable",0) end
+    local root=rig()
+    local parent=detector.Parent
+    local model=parent:IsA("Model") and parent or parent:FindFirstAncestorOfClass("Model")
+    local part=parent:IsA("BasePart") and parent or (model and (model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart",true)))
+    if not root or not part or detector.MaxActivationDistance<=0 or (root.Position-part.Position).Magnitude>detector.MaxActivationDistance then error("Detector out of range",0) end
+    if player:GetAttribute("DialogueOpen")==true then error("Dialogue still open",0) end
+    local closed=player:GetAttribute("DialogueClosedAt")
+    if type(closed)=="number" and os.clock()-closed<.5 then error("Dialogue closing",0) end
+    local ok,handled=pcall(function()
+        local module=at(game:GetService("ReplicatedStorage"),"Modules","Clickable")
+        local clickable=module and require(module)
+        return clickable and type(clickable.fire)=="function" and clickable.fire(detector,player)==true
+    end)
+    if ok and handled then return true end
+    -- Detector API is not a screen click. Keep it for server-only detectors.
+    if type(fireclickdetector)=="function" then fireclickdetector(detector);return true end
+    error("Native detector handler unavailable",0)
+end
+function trainers.reorderRaid(src,dst)
+    if not ready() then return false end
+    local roots=trainers.connectionFunctions(UIS.InputEnded)
+    local fn=trainers.nativeFunction(roots,"moveInLineup","UI.RaidLobbyUI",1)
+    if not fn then trainers.debug("Raid","native-reorder","Native lineup handler unavailable; Ready withheld",true);return false end
+    local ok,result=pcall(fn,src,dst)
+    if not ok then trainers.debug("Raid","native-reorder-error",tostring(result),true) end
+    return ok and result==true
+end
+
 function trainers.signalClick(btn,guard,battleAction,alternate)
-    if type(getconnections)~="function" or not usable(btn) then return false end
-    local fired,seen=false,{}
+    if not usable(btn) then return false end
+    local seen={}
     local signals=alternate and {btn.MouseButton1Click,btn.Activated} or {btn.Activated,btn.MouseButton1Click}
     for _,signal in ipairs(signals) do
-        local ok,list=pcall(getconnections,signal)
-        if ok and type(list)=="table" then
-            for _,c in ipairs(list) do
-                local readable,fn=pcall(function() return c.Function end)
-                if readable and type(fn)=="function" and not seen[fn] then
-                    seen[fn]=true
-                    if guard and not guard() then return fired end
-                    local good,err=pcall(fn)
-                    if good then fired=true end
-                    if not good then trainers.debug("Input","click",btn.Name.." handler error: "..tostring(err),true) end
+        local fired=false
+        for _,fn in ipairs(trainers.connectionFunctions(signal)) do
+            local ok,source=pcall(function() return debug.info(fn,"s") end)
+            -- ButtonJuice's Activated listener only releases visual effects.
+            -- It must not hide a real MouseButton1Click listener (e.g. Yes/No).
+            local cosmetic=ok and type(source)=="string" and source:sub(-14)=="UI.ButtonJuice"
+            if not cosmetic and not seen[fn] then
+                seen[fn]=true
+                if guard and not guard() then return fired end
+                local good,err=pcall(fn,nil,1)
+                if not good then
+                    trainers.debug("Input","handler-"..btn.Name,btn.Name.." handler error: "..tostring(err),true)
+                    return fired
                 end
+                fired=true
             end
-            if battleAction and fired then return true end
         end
+        -- One signal only, even when the same action has listeners on both.
+        if fired then return true end
     end
-    return fired
+    return false
 end
-trainers.blockedPoints={}
-function trainers.pointBlocked(pos)
-    local now=os.clock()
-    for key,untilTime in pairs(trainers.blockedPoints) do
-        if untilTime<=now then trainers.blockedPoints[key]=nil end
-    end
-    return trainers.blockedPoints[math.floor(pos.X/8)..","..math.floor(pos.Y/8)]~=nil
-end
-function trainers.press(pos,hold,label,defer)
-    if trainers.pressing or os.clock()<(trainers.releaseUntil or 0) or not ready() or not supported or not virtual then return false end
-    local button=Enum.UserInputType.MouseButton1
-    if UIS:IsMouseButtonPressed(button) then
-        trainers.debug("Input","held","Waiting for mouse release • "..label,true)
-        return false
-    end
-    trainers.pressing=true
-    local function send(down)
-        local ok,err=pcall(function() virtual:SendMouseButton(pos,button,down,0) end)
-        if not ok then
-            trainers.debug("Input",label..tostring(down),label.." • "..(down and "press" or "release").." • "..tostring(err),true)
-        end
-        return ok,tostring(err)
-    end
-    local pressed,err=send(true)
-    if not pressed then
-        if err:find("CoreGUI",1,true) then
-            trainers.blockedPoints[math.floor(pos.X/8)..","..math.floor(pos.Y/8)]=os.clock()+8
-        elseif err:find("duplicate button state",1,true) and not UIS:IsMouseButtonPressed(button) then
-            -- Only reconcile the virtual device after it reports a duplicate down.
-            send(false)
-        end
-        trainers.releaseUntil=os.clock()+.3
-        trainers.pressing=false
-        return false
-    end
-    local released=false
-    local function release()
-        released=send(false)
-        if not released and UIS:IsMouseButtonPressed(button) then
-            task.wait(.08)
-            if UIS:IsMouseButtonPressed(button) then released=send(false) end
-        end
-        trainers.releaseUntil=os.clock()+(defer and 0 or .09)
-        trainers.pressing=false
-    end
-    if defer then task.defer(release); return true end
-    task.delay(hold,release)
-    repeat task.wait() until not trainers.pressing
-    return released
-end
-local function clickable(btn,x,y)
-    x,y=x or .5,y or .5
-    if not usable(btn) or not world.CurrentCamera then return nil end
-    local center=btn.AbsolutePosition+Vector2.new(btn.AbsoluteSize.X*x,btn.AbsoluteSize.Y*y)
-    if panelShown and menuFrame and menuFrame:IsA("GuiObject") and menuFrame.Visible then
-        local delta=center-menuFrame.AbsolutePosition
-        local size=menuFrame.AbsoluteSize
-        if delta.X>=0 and delta.Y>=0 and delta.X<size.X and delta.Y<size.Y then return nil end
-    end
-    local top=pg:GetGuiObjectsAtPosition(math.floor(center.X),math.floor(center.Y))
-    local found=false
-    for _,v in ipairs(top) do
-        if v==btn or v:IsDescendantOf(btn) then found=true; break end
-        if v:IsA("GuiButton") or (v.Active and not btn:IsDescendantOf(v)) then return nil end
-    end
-    if not found then return nil end
-    -- AbsolutePosition uses the Core UI origin even on DeviceSafeInsets screens.
-    center=center+Gui:GetGuiInset()
-    local size=world.CurrentCamera.ViewportSize
-    if center.X<0 or center.Y<0 or center.X>=size.X or center.Y>=size.Y then return nil end
-    if trainers.pointBlocked(center) then return nil end
-    return center
-end
-local clickPoints={{.5,.5}}
-local wideClickPoints={{.5,.5},{.25,.5},{.75,.5},{.12,.5},{.88,.5},{.5,.25},{.5,.75},{.25,.75},{.75,.75},{.35,.35},{.65,.35}}
 local function click(btn,guard,battleAction,pp)
-    if not btn or not ready() or os.clock()<busyUntil then return false end
-    if not usable(btn) then return false end
-    local wide=btn.Name:match("^Move%d$") or btn.Name=="Fight" or btn.Name=="Hit" or btn.Name=="Swap" or btn.Name=="YesButton" or btn.Name=="NoButton" or btn.Name=="PlayButton" or btn.Name=="PlayHit" or btn.Name=="Exit" or btn.Name:lower():find("continue") or btn.Name=="MenuClickCatcher"
-    local attempt=1
-    if pp and UIS.TouchEnabled then
-        if guard and not guard() then return false end
-        local prev=trainers.pendingMove
-        local now=os.clock()
-        if prev and prev.btn==btn and prev.pp==pp and prev.id==btn:GetAttribute("MoveId") and now-prev.at<6 then
-            if now-prev.at<1 then return false end
-            attempt=prev.attempt%4+1
-        end
-        trainers.pendingMove={btn=btn,id=btn:GetAttribute("MoveId"),pp=pp,at=now,attempt=attempt}
-        if attempt>1 then say("Move not confirmed • retry "..attempt.." • "..btn.Name) end
-        if attempt==3 and type(firesignal)=="function" then
-            if pcall(firesignal,btn.MouseButton1Click) then busyUntil=now+.3;return true end
-        end
-    end
-    if attempt==2 then
-        local point=clickable(btn)
-        if point and (not guard or guard()) then
-            local pressed=pcall(function()
-                game:GetService("VirtualInputManager"):SendTouchEvent(38,0,point.X,point.Y)
-            end)
-            if pressed then
-                task.wait(.06)
-                local released=pcall(function()
-                    game:GetService("VirtualInputManager"):SendTouchEvent(38,2,point.X,point.Y)
-                end)
-                if released then busyUntil=os.clock()+.3;return true end
-            end
-        end
-    end
-    local function fallback()
-        local ok,handled=pcall(trainers.signalClick,btn,guard,battleAction,attempt==2)
-        if ok and handled then
-            busyUntil=os.clock()+((opt.fastBattle and inBattle()) and .22 or .9)
-            return true
-        end
-        return false
-    end
-    local touch=battleAction and UIS.TouchEnabled
-    if touch and (attempt~=4 or not supported or not virtual) and fallback() then return true end
-    if not supported or not virtual then
-        if not touch and fallback() then return true end
-        say("Virtual input unavailable"); return false
-    end
-    for _,fraction in ipairs(wide and wideClickPoints or clickPoints) do
-        local pos=clickable(btn,fraction[1],fraction[2])
-        if pos then
-            busyUntil=os.clock()+((opt.fastBattle and inBattle()) and .22 or .9)
-            if guard and not guard() then return false end
-            if trainers.press(pos,.06,btn.Name) then return true end
-            busyUntil=os.clock()+.1
-        end
-    end
-    busyUntil=os.clock()+((opt.fastBattle and inBattle()) and .12 or .32)
-    if not touch and fallback() then return true end
+    if not btn or not ready() or os.clock()<busyUntil or not usable(btn) then return false end
+    if guard and not guard() then return false end
+    busyUntil=os.clock()+((opt.fastBattle and inBattle()) and .22 or .5)
+    local ok,handled=pcall(trainers.signalClick,btn,guard,battleAction)
+    if ok and handled then return true end
+    trainers.debug("Input","native-"..btn.Name,btn.Name.." • native handler unavailable; no screen input sent",true)
     return false
 end
 local templates=at(game:GetService("ReplicatedStorage"),"Assets","Animons","AnimonBattleModels")
@@ -1956,40 +1903,20 @@ local function advance(root)
     return false
 end
 function trainers.continueText(bubble)
-    if not ready() or os.clock()<busyUntil or not visible(bubble) then return end
-    if visible(at(mainUI("ConfirmBox_Ui"),"Box")) then return end
+    if not ready() or os.clock()<busyUntil or not visible(bubble) then return false end
+    if visible(at(mainUI("ConfirmBox_Ui"),"Box")) then return false end
     for _,v in ipairs(bubble.Parent:GetDescendants()) do
-        if (v.Name=="YesButton" or v.Name=="NoButton") and usable(v) then return end
+        if (v.Name=="YesButton" or v.Name=="NoButton") and usable(v) then return false end
     end
     local catcher=at(bubble.Parent,"MenuClickCatcher")
-    if usable(catcher) and (click(catcher) or os.clock()<busyUntil) then return end
-    if not supported or not virtual or not world.CurrentCamera then return end
-    local size=world.CurrentCamera.ViewportSize
-    local inset=Gui:GetGuiInset()
-    local function clear(pos)
-        local point=pos-inset
-        if panelShown and menuFrame and menuFrame.Visible then
-            local d=point-menuFrame.AbsolutePosition
-            local sz=menuFrame.AbsoluteSize
-            if d.X>=0 and d.Y>=0 and d.X<sz.X and d.Y<sz.Y then return false end
-        end
-        for _,v in ipairs(pg:GetGuiObjectsAtPosition(point.X,point.Y)) do
-            if v.Active or v:IsA("GuiButton") then return false end
-        end
-        return true
+    if usable(catcher) and click(catcher) then return true end
+    local close=at(game:GetService("ReplicatedStorage"),"Dialogue_ForceClose")
+    if close and close:IsA("BindableEvent") then
+        busyUntil=os.clock()+.65
+        return pcall(function() close:Fire() end)
     end
-    for _,x in ipairs({.12,.88,.22,.78,.5}) do
-        for _,y in ipairs({.32,.48,.64}) do
-            local pos=Vector2.new(math.floor(size.X*x),math.floor(size.Y*y))
-            if not trainers.pointBlocked(pos) and clear(pos) and visible(bubble) and not visible(at(mainUI("ConfirmBox_Ui"),"Box")) then
-                busyUntil=os.clock()+((opt.fastBattle and inBattle()) and .18 or .65)
-                local ok=trainers.press(pos,.05,"Dialogue")
-                if ok then return true end
-                return false
-            end
-        end
-    end
-    say("Dialogue • no clear input area")
+    trainers.debug("Input","dialogue-native","Dialogue • native advance unavailable; no screen input sent",true)
+    return false
 end
 function trainers.fastWildIntroAllowed()
     if not active or paused or not opt.fastBattle or not opt.farm or trainers.on or opt.sideQuest or trainers.eventFight or trainers.raidDrop or trainers.hunt.session then return false end
@@ -3036,58 +2963,39 @@ function trainers.prompt(box)
     return false
 end
 function trainers.clickWater(map,water,root,point,precise)
-    local cam=world.CurrentCamera
-    if not cam or not supported or not virtual or not ready() or os.clock()<busyUntil then return false end
-    if precise then
-        local pt,on=cam:WorldToViewportPoint(point)
-        if not on or pt.Z<=0 then return false end
-        local pixel=Vector2.new(pt.X,pt.Y)
-        local probe=at(game:GetService("ReplicatedStorage"),"SurfWaterAt")
-        if not probe or not probe:IsA("BindableFunction") then return false end
-        local ok,hit=pcall(function() return probe:Invoke(pixel) end)
-        if not ok or typeof(hit)~="Vector3" then return false end
-        local offset=hit-root.Position
-        if Vector3.new(offset.X,0,offset.Z).Magnitude>25 or -offset.Y>25 then return false end
-        busyUntil=os.clock()+.65
-        return trainers.press(pixel,.07,"Surf")
-    end
+    if not ready() or os.clock()<busyUntil or trainers.nativeSurfPending or not root or not water
+        or not map or map~=currentMap() or not water.Parent or typeof(point)~="Vector3" then return false end
+    local detector=water:FindFirstChildWhichIsA("ClickDetector",true)
+    if not detector then trainers.debug("Surf","native-detector","Waiting for native water detector",true);return false end
+    local roots=trainers.connectionFunctions(detector.MouseClick)
+    -- Clickable's wrapper -> map callback -> pointerClick -> onClick.
+    local fn=trainers.nativeFunction(roots,"onClick","World.SurfController",3)
+    if not fn then trainers.debug("Surf","native-handler","Native Surf handler unavailable; no screen input sent",true);return false end
     local params=RaycastParams.new()
     params.FilterType=Enum.RaycastFilterType.Exclude
-    params.FilterDescendantsInstances={player.Character,map.Surf.ShoreWalls,map.Surf.OceanBlockers}
-    local targets={}
-    if precise then
-        table.insert(targets,point)
-    else
+    params.FilterDescendantsInstances={player.Character,at(map,"Surf","ShoreWalls"),at(map,"Surf","OceanBlockers")}
+    local targets={point}
+    if not precise then
         for _,dx in ipairs({0,-4,4,-8,8}) do
-            for _,dz in ipairs({-8,-11,-14}) do
-                table.insert(targets,Vector3.new(root.Position.X+dx,point.Y,root.Position.Z+dz))
-            end
+            for _,dz in ipairs({-8,-11,-14}) do table.insert(targets,Vector3.new(root.Position.X+dx,point.Y,root.Position.Z+dz)) end
         end
     end
     for _,target in ipairs(targets) do
-            local pt,on=cam:WorldToViewportPoint(target)
-            if on and pt.Z>0 then
-                local pixel=Vector2.new(pt.X,pt.Y)
-                local ui=pixel-Gui:GetGuiInset()
-                local blocked=false
-                if panelShown and menuFrame and menuFrame.Visible then
-                    local off=ui-menuFrame.AbsolutePosition
-                    local size=menuFrame.AbsoluteSize
-                    blocked=off.X>=0 and off.Y>=0 and off.X<size.X and off.Y<size.Y
-                end
-                for _,v in ipairs(pg:GetGuiObjectsAtPosition(ui.X,ui.Y)) do
-                    if v.Active or v:IsA("GuiButton") then blocked=true; break end
-                end
-                local hit=not blocked and world:Raycast(cam.CFrame.Position,(target-cam.CFrame.Position)*1.2,params)
-                local offset=hit and (hit.Position-root.Position)
-                local inRange=offset and (precise and Vector3.new(offset.X,0,offset.Z).Magnitude<=25 and -offset.Y<=25 or not precise and offset.Magnitude<18)
-                if hit and hit.Instance:IsDescendantOf(water) and inRange then
-                    busyUntil=os.clock()+.65
-                    local ok=trainers.press(pixel,.07,"Surf")
-                if ok then return true end
-                end
-            end
+        local hit=world:Raycast(target+Vector3.new(0,40,0),Vector3.new(0,-90,0),params)
+        local offset=hit and hit.Position-root.Position
+        if hit and hit.Instance:IsDescendantOf(water) and Vector3.new(offset.X,0,offset.Z).Magnitude<=25 and -offset.Y<=25 then
+            busyUntil=os.clock()+.65
+            trainers.nativeSurfPending=true
+            task.spawn(function()
+                local ok,err=pcall(fn,water,hit.Position)
+                trainers.nativeSurfPending=nil
+                if not ok then trainers.debug("Surf","native-error",tostring(err),true) end
+            end)
+            trainers.debug("Surf","native-start","Native water interaction • waiting for Surf prompt")
+            return true
+        end
     end
+    trainers.debug("Surf","native-water","No valid water point within 25 studs",true)
     return false
 end
 function trainers.wildSea()
@@ -3112,18 +3020,12 @@ function trainers.startSurf(map,root,h)
     local pending=trainers.shoreClick
     if pending then
         trainers.shoreClick=nil
-        local detector=at(water,"ClickDetector")
         local dist=(root.Position-pending).Magnitude
         local attempt=trainers.shoreTries or 1
-        local sent=false
-        if attempt~=2 and detector and dist<=math.min(14,detector.MaxActivationDistance) then
-            local ok,result=pcall(fireclickdetector,detector)
-            sent=ok and result~=false
-            if not sent then trainers.debug("Surf","detector","Water click failed • "..tostring(result),true) end
-        end
-        if sent or (dist<=18 and trainers.clickWater(map,water,root,pending)) then
+        local sent=dist<=25 and trainers.clickWater(map,water,root,pending,true)
+        if sent then
             trainers.nextAt=os.clock()+7
-            trainers.debug("Surf","water"..attempt,(sent and "Detector" or "Virtual click").." • waiting for Surf • "..attempt.."/3")
+            trainers.debug("Surf","water"..attempt,"Native water handler • waiting for Surf • "..attempt.."/3")
             say("Surf • waiting for water prompt")
             return false
         end
@@ -3269,32 +3171,10 @@ function trainers.noteResponse(stage)
     end
 end
 function trainers.screenHit(npc,hit)
-    local cam=world.CurrentCamera
-    if not cam or not supported or not virtual then return false,"virtual input unavailable" end
-    local params=RaycastParams.new()
-    params.FilterType=Enum.RaycastFilterType.Exclude
-    params.FilterDescendantsInstances={player.Character}
-    for _,part in ipairs({hit,npc:FindFirstChild("Head"),npc.HumanoidRootPart}) do
-        local pt,on=cam:WorldToViewportPoint(part.Position)
-        if on and pt.Z>0 then
-            local pixel=Vector2.new(pt.X,pt.Y)
-            local ui=pixel-Gui:GetGuiInset()
-            local blocked=false
-            if panelShown and menuFrame and menuFrame.Visible then
-                local d=ui-menuFrame.AbsolutePosition
-                blocked=d.X>=0 and d.Y>=0 and d.X<menuFrame.AbsoluteSize.X and d.Y<menuFrame.AbsoluteSize.Y
-            end
-            for _,obj in ipairs(pg:GetGuiObjectsAtPosition(ui.X,ui.Y)) do
-                if obj.Active or obj:IsA("GuiButton") then blocked=true; break end
-            end
-            local ray=not blocked and world:Raycast(cam.CFrame.Position,(part.Position-cam.CFrame.Position)*1.05,params)
-            if ray and ray.Instance:IsDescendantOf(npc) and trainers.target==npc and not inBattle() then
-                busyUntil=os.clock()+.75
-                return trainers.press(pixel,.07,"NPC "..npc.Name),"virtual press failed"
-            end
-        end
-    end
-    return false,"NPC off screen or covered • face the trainer and clear the menu"
+    local detector=npc and npc:FindFirstChildWhichIsA("ClickDetector",true)
+    if not detector then return false,"Native NPC detector missing" end
+    local ok,result=pcall(trainers.detectorClick,detector)
+    return ok and result~=false,ok and "Native NPC callback" or tostring(result)
 end
 function trainers.trainerDelay(normal,fast)
     return opt.fastTrainerCycle and fast or normal
@@ -3302,7 +3182,7 @@ end
 function trainers.interact(npc,detector,hit,dist)
     local attempt=trainers.clicks+1
     local prefix=("%s • %.1f/%.1f studs • attempt %d/3 • "):format(npc.Name,dist,detector.MaxActivationDistance,attempt)
-    if not ready() or os.clock()<busyUntil or trainers.pressing or UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+    if not ready() or os.clock()<busyUntil or trainers.pressing then
         trainers.debug("NPC","busy",prefix.."waiting for input",true)
         trainers.nextAt=os.clock()+.5
         return
@@ -3311,10 +3191,10 @@ function trainers.interact(npc,detector,hit,dist)
     trainers.nextAt=os.clock()+trainers.trainerDelay(4,1.2)
     local ok,result,method
     if attempt<=2 then
-        method="ClickDetector (single argument)"
-        ok,result=pcall(function() return fireclickdetector(detector) end)
+        method="native detector"
+        ok,result=pcall(function() return trainers.detectorClick(detector) end)
     else
-        method="visible NPC"
+        method="native NPC callback"
         ok,result=trainers.screenHit(npc,hit)
     end
     if not ok or result==false then
@@ -3625,7 +3505,7 @@ local function navigate(root,h,questArea)
                 halt()
                 skipItem()
                 if pick:IsA("ClickDetector") then
-                    local ok,err=pcall(fireclickdetector,pick)
+                    local ok,err=pcall(trainers.detectorClick,pick)
                     if not ok then warn("[Aqua Item] "..tostring(err)) end
                 elseif pick.Enabled then
                     pick:InputHoldBegin()
@@ -5940,7 +5820,7 @@ function drops.step(root,h)
             if drops.held==input then drops.held=nil; if input.Parent then pcall(function() input:InputHoldEnd() end) end end
         end)
     else
-        pcall(fireclickdetector,d.input)
+        pcall(trainers.detectorClick,d.input)
     end
     if drops.priority then
         trainers.eventUntil=os.clock()+18
@@ -6467,9 +6347,8 @@ do
                     -- The same button becomes Skip during the initial spin only.
                     if not j.skipped and elapsed>=.18 and elapsed<.65 and player:GetAttribute("SkipRerolls")==true
                         and id==j.id and btn==j.button and ready() and not visible(at(mainUI("ConfirmBox_Ui"),"Box")) then
-                        local pos=clickable(btn)
-                        if pos and fx.Parent==j.stage and os.clock()-j.sentAt<.65 then
-                            j.skipped=trainers.press(pos,.05,"RShop Skip")
+                        if usable(btn) and fx.Parent==j.stage and os.clock()-j.sentAt<.65 then
+                            j.skipped=click(btn,function() return job==j and fx.Parent==j.stage and btn==j.button and os.clock()-j.sentAt<.65 end)
                             if j.skipped then trainers.debug("Roll","skip"..j.left,"Skip sent") end
                         end
                     end
@@ -6508,7 +6387,7 @@ do
         if reached(j.kind,value,j.target) then finish("Target reached • "..value); return true end
         if j.left<=0 then finish("Attempt limit reached • "..value); return true end
         if visible(at(mainUI("ConfirmBox_Ui"),"Box")) then finish("Review the game prompt before continuing."); return true end
-        if not usable(btn) or not ready() or not clickable(btn) then
+        if not usable(btn) or not ready() then
             say("Auto Roll • waiting for Reroll to be visible")
             return true
         end
@@ -7506,7 +7385,7 @@ function trainers.travelSurfLeg(leg,keepGoing)
                     attempt+=1
                     local detector=at(water,"ClickDetector")
                     if attempt%3==2 and detector and (root.Position-point).Magnitude<=detector.MaxActivationDistance then
-                        pcall(fireclickdetector,detector)
+                        pcall(trainers.detectorClick,detector)
                     elseif attempt%3==0 then
                         trainers.clickWater(map,water,root,point)
                     else
@@ -7651,7 +7530,7 @@ local function followMaps(path,dest,zone,heal,keepGoing)
                             if not active or paused or inBattle() or (keepGoing and not keepGoing()) then return end
                             if currentMap()==map and detector.Parent and not player:GetAttribute("InCutscene") then
                                 local distance=(root.Position-cf.Position).Magnitude
-                                if distance<=detector.MaxActivationDistance then fireclickdetector(detector) end
+                                if distance<=detector.MaxActivationDistance then trainers.detectorClick(detector) end
                             end
                         elseif confirmTransition and attempts>0 then
                             -- Re-enter from outside the trigger if the first touch was missed.
@@ -8833,7 +8712,7 @@ function recovery.directNurse(allowed,huntCheck)
         local r,h=rig()
         if not r or not h then return false end
         local sent=false
-        if (r.Position-nurse.Position).Magnitude<=distanceLimit then sent=pcall(fireclickdetector,detector) end
+        if (r.Position-nurse.Position).Magnitude<=distanceLimit then sent=pcall(trainers.detectorClick,detector) end
         trainers.debug("Heal","direct-nurse"..attempt,"Direct nurse visit "..attempt.."/3",not sent)
         local openedAt=os.clock()
         local deadline=openedAt+50
@@ -9005,7 +8884,7 @@ function recovery.perform(huntValid,huntCheck)
         phase("nurse "..attempt.."/3")
         local distance=(r.Position-nurse.Position).Magnitude
         local ok,result=false,"out of range"
-        if inside() and distance<=distanceLimit then ok,result=pcall(fireclickdetector,detector) end
+        if inside() and distance<=distanceLimit then ok,result=pcall(trainers.detectorClick,detector) end
         local sent=ok and result~=false
         trainers.debug("Heal","nurse"..attempt,string.format("Nurse %d/3 • %.1f studs • ",attempt,distance)..(sent and "waiting for dialogue" or tostring(result)),not sent)
         local started=false
@@ -9349,7 +9228,7 @@ function trainers.executionStep()
     root.AssemblyLinearVelocity=Vector3.zero
     h:MoveTo(target.Position)
     if target==clickBox then
-        local ok,err=pcall(fireclickdetector,detector)
+        local ok,err=pcall(trainers.detectorClick,detector)
         if not ok then trainers.debug("Execution","click",tostring(err),true) end
     end
     say(target==clickBox and "Execution • challenging King of the Pirates" or "Execution • entering guard encounter")
@@ -9476,7 +9355,7 @@ function trainers.clownStep()
     end
     if c.attempts>=3 then c.blocked=true;return true end
     c.attempts=c.attempts+1;c.nextAt=now+6;c.nextSync=0;c.inputAt=now;c.statue=statue
-    pcall(fireclickdetector,cd)
+    pcall(trainers.detectorClick,cd)
     say("Clown Pirate • starting statue encounter")
     return true
 end
@@ -10066,7 +9945,7 @@ function trainers.hunt.setup()
         if not valid() then return "Stopped" end
         local attempts,retryAt,saw=0,0,false
         if visible(inspectButton()) then saw=true
-        elseif spot and spot.detector then fireclickdetector(spot.detector)
+        elseif spot and spot.detector then trainers.detectorClick(spot.detector)
         elseif spot and spot.trigger and spot.trigger:IsA("BasePart") then player.Character:PivotTo(spot.trigger.CFrame+Vector3.new(0,2,0)) end
         local panel=waitUntil(function()
             local slots=pg:FindFirstChild("PartySlots",true)
@@ -10157,25 +10036,12 @@ function trainers.hunt.setup()
             return waitUntil(function() return c:GetAttribute("RaidMonKey")==key end,3,open)
         end
         local function swapSlots(src,dst)
+            if not ready() or not open() then return false end
             local a,z=circle(src),circle(dst)
-            local from,to=clickable(a),clickable(z)
-            if not from or not to or not ready() or not open() then return false end
+            if not usable(a) or not usable(z) then return false end
             local previous=z:GetAttribute("RaidMonKey")
-            local function touch(state,pos)
-                game:GetService("VirtualInputManager"):SendTouchEvent(37,state,pos.X,pos.Y)
-            end
-            local ok,err=pcall(function()
-                touch(0,from)
-                task.wait(.08)
-                for n=1,4 do
-                    if not open() then error("Lobby closed") end
-                    touch(1,from:Lerp(to,n/4))
-                    task.wait(.05)
-                end
-            end)
-            local released=pcall(touch,2,ok and to or from)
-            if not ok then log(b.." - touch drag failed: "..tostring(err),true) end
-            return released and waitUntil(function()
+            if not trainers.reorderRaid(src,dst) then return false end
+            return waitUntil(function()
                 return circle(dst):GetAttribute("RaidMonKey")==keys[dst] and circle(src):GetAttribute("RaidMonKey")==previous
             end,2,open)
         end
@@ -11157,7 +11023,7 @@ function trainers.presentVisit(priorityAllowed)
                         if trainers.presentApproach(d,allowed) then
                             if not allowed() then return end
                             trainers.presentNote("Collecting gift "..(sent+1))
-                            local fired=pcall(fireclickdetector,input)
+                            local fired=pcall(trainers.detectorClick,input)
                             if fired then
                                 sent+=1
                                 local untilAt=math.min(deadline,os.clock()+2.5)
@@ -11338,9 +11204,7 @@ function dance.travel()
     notify("AniDance machine not loaded")
 end
 local function dancePress(btn)
-    local pos=clickable(btn)
-    if not pos or not virtual or not supported then return false end
-    return trainers.press(pos,0,"AniDance",true)
+    return click(btn,nil,true)
 end
 function dance.tick()
     if not dance.on or not ready() or inBattle() then return end
@@ -11355,7 +11219,7 @@ function dance.tick()
         if root and d then
             local dist=(root.Position-d.Parent.Position).Magnitude
             if dist<=d.MaxActivationDistance then
-                fireclickdetector(d)
+                trainers.detectorClick(d)
             elseif dance.played and dist<45 and not root.Anchored then
                 dance.played=false
                 task.spawn(dance.travel)
@@ -11644,7 +11508,7 @@ function trainers.autoDiveTick()
     end
     s.board,s.retryAt=now+35,now+90
     trainers.submarineStatus("Starting free dive")
-    pcall(fireclickdetector,detector)
+    pcall(trainers.detectorClick,detector)
     return true
 end
 function trainers.submarineGo(auto)
@@ -11994,7 +11858,7 @@ if win.SelectTab then win:SelectTab(1) end
 local drawerAttempts={}
 local function openStats()
     if not inBattle() then table.clear(drawerAttempts); return false end
-    if not (opt.showDamage or (opt.weaken and (trainers.raidDrop or selected(opponent())))) or not ready() or not supported or not virtual then return false end
+    if not (opt.showDamage or (opt.weaken and (trainers.raidDrop or selected(opponent())))) or not ready() then return false end
     local b=battleUI()
     if not visible(b) or visible(at(pg,"Battle","SwapBattle","Main","Overview")) or visible(mainUI("AniCellSelect_Ui")) then return false end
     for _,side in ipairs({"EnemyPanel","EnemyPanel2","PlayerPanel","PlayerPanel2"}) do
@@ -12426,7 +12290,7 @@ function side.approach(x,root,h,trigger)
     side.attempts=side.attempts+1
     side.nextAt=os.clock()+4
     if cd and cd.MaxActivationDistance>0 then
-        pcall(fireclickdetector,cd)
+        pcall(trainers.detectorClick,cd)
     elseif prompt and prompt.Enabled then
         pcall(function()
             prompt:InputHoldBegin()
